@@ -94,14 +94,17 @@
   }
   const contentKinds = { post:['posts','post','Posts'], page:['pages','page','Pages'], wp_block:['blocks','pattern','Patterns'], wp_navigation:['navigation','menu','Navigation'] };
   async function posts() {
-    const [type, [, , heading]]=Object.entries(contentKinds).find(([,details])=>details[0]===page);
-    const canView=['post','page'].includes(type);
+    const type=page==='custom_posts' ? params.get('post_type') : Object.keys(contentKinds).find(key=>contentKinds[key][0]===page);
+    const details=await get('types/'+encodeURIComponent(type));
+    const endpoint=details.rest_base;
+    const heading=details.name;
+    const canView=type!=='wp_navigation' && type!=='wp_block';
     const status = params.get('post_status') || 'any';
     const search = params.get('s') || '';
-    const { data, count, pages } = await call(url(page, { context: 'edit', per_page: 20, page: params.get('paged') || 1, status, search, _fields: 'id,title,status,modified,link' }));
+    const { data, count, pages } = await call(url(endpoint, { context: 'edit', per_page: 20, page: params.get('paged') || 1, status, search, _fields: 'id,title,status,modified,link' }));
     const statuses = [['any','All'],['publish','Published'],['draft','Draft'],['pending','Pending review'],['future','Scheduled'],['private','Private'],['trash','Trash']];
-    panel.innerHTML = intro(heading + ' (' + count + ')',link(editUrl(type),'+ Add new','button')) +
-      `<form class="filter" method="get"><input type="hidden" name="post_type" value="${type}">
+    panel.innerHTML = intro(heading + ' (' + count + ')',(details.archive?link(details.archive,'View archive ↗'):'')+link(editUrl(type),'+ Add new','button')) +
+      `<form class="filter" method="get"><input type="hidden" name="post_type" value="${e(type)}">
       ${select('post_status','Status',statuses,status)}${input('s','Search',search,'search')}<button class="outline">Filter</button></form>` +
       table(['Title','Status','Last change',''],data.map(p => row([
         p.status === 'trash' ? e(p.title.raw) : link(editUrl(type,p.id),p.title.raw || '(untitled)'),
@@ -110,10 +113,10 @@
           (canView ? link(p.link,'View')+' ': '')+button('trash:'+p.id,'Trash','danger')
       ]))) + nav(pages);
     handle(async (op,id) => {
-      if (op === 'restore') await call(page + '/' + id,{ status:'draft' });
+      if (op === 'restore') await call(endpoint + '/' + id,{ status:'draft' });
       if (op === 'purge' || op === 'trash') {
         if (!confirm(op === 'purge' ? 'Permanently delete this item?' : 'Move this item to the trash?')) return;
-        await call(page + '/' + id + (op === 'purge' ? '?force=true':''),undefined,'DELETE');
+        await call(endpoint + '/' + id + (op === 'purge' ? '?force=true':''),undefined,'DELETE');
       }
       await posts();
     });
@@ -236,9 +239,12 @@
   }
   async function editor() {
     stopEditor?.();sourceMode();
-    const type = Object.keys(contentKinds).find(k=>k===params.get('post_type')) || 'post';
-    const [endpoint, label] = contentKinds[type];
-    const story = type==='post' || type==='page';
+    const type=params.get('post_type') || 'post';
+    const definition=await get('types/'+encodeURIComponent(type));
+    const endpoint=definition.rest_base;
+    const label=contentKinds[type]?.[1] || type;
+    const story=type!=='wp_block' && type!=='wp_navigation';
+    const taxKeys=definition.taxonomies.filter(k=>!['category','post_tag'].includes(k));
     const menu = type==='wp_navigation';
     const id = Number(params.get('post')) || 0;
     const [p,categories,allTags,revisions,photos,copies,patterns,targets] = await Promise.all([
@@ -251,9 +257,14 @@
       canEdit && story ? get('blocks?per_page=100&status=publish&_fields=id,title') : [],
       menu ? get('pages?status=publish&per_page=100&_fields=id,title') : []
     ]);
+    const extraTaxes=await Promise.all(taxKeys.map(async key=>{
+      const tax=await get('taxonomies/'+encodeURIComponent(key));
+      const terms=await get(tax.rest_base+'?per_page=100');
+      return {key,tax,terms};
+    }));
     const status = [['draft','Draft'],['pending','Pending review']];
     if (canPublish) status.push(['publish','Published'],['future','Scheduled'],['private','Private']);
-    const checks = (key,label,list,chosen) => list.length ? `<fieldset><legend>${label}</legend>${list.map(t =>
+    const checks = (key,label,list,chosen) => list.length ? `<fieldset><legend>${e(label)}</legend>${list.map(t =>
       `<label class="check"><input type="checkbox" name="${key}" value="${t.id}" ${chosen.includes(t.id)?'checked':''}>${e(t.name)}</label>`).join('')}</fieldset>` : '';
     const insert = (list,label,action) => list.length ? `<label>${label}<select id="insert-source">${list.map(t=>option(t.id,decode(t.title.rendered)||'#'+t.id,'')).join('')}</select></label>${button(action,'Insert')}` : '';
     const controls = menu
@@ -277,6 +288,8 @@
       ${type === 'page' ? input('parent','Parent page ID',p.parent || 0,'number','min="0"') + input('menu_order','Menu order',p.menu_order || 0,'number'):''}
       ${canPublish && story ? select('featured_media','Featured image',[[0,'None'],...photos.map(a=>[a.id,decode(a.title.rendered)])],p.featured_media || 0) : ''}
       ${checks('categories','Categories',categories,p.categories || [])}${checks('tags','Tags',allTags,p.tags || [])}
+      ${extraTaxes.map(({key,tax,terms})=>checks(key,tax.name,terms,p[key]||[])).join('')}
+      ${customFields(definition,p)}
       ${id ? button('autosave','Save working copy') : ''}<small role="status" data-copy-status>${id ? 'Title, content and excerpt autosave every 30 seconds after changes.' : 'Save a draft once to start autosaving.'}</small>
       </div></div></form>
       ${revisions.length ? '<h2>Revisions</h2>'+table(['Title','Saved',''],revisions.map(v=>row([e(v.title.raw),e(shortDate(v.date)),button('compare:'+v.id,'Compare')+' '+button('restore:'+v.id,'Restore')]))) : ''}
@@ -290,8 +303,14 @@
         d.password='';
       }else if(!d.password) delete d.password;
       delete d.remove_password;
-      for (const key of ['categories','tags']) {
-        if (form.querySelector('input[name="'+key+'"]')) d[key]=new FormData(form).getAll(key).map(Number);
+      collectFields(d,definition,p);
+      for (const key of ['categories','tags',...taxKeys]) {
+        const choices=[...form.querySelectorAll('input[name="'+key+'"]')];
+        if (choices.length) {
+          const shown=new Set(choices.map(entry=>Number(entry.value)));
+          const keep=(p[key]||[]).filter(id=>!shown.has(id));
+          d[key]=[...new FormData(form).getAll(key).map(Number),...keep];
+        }
       }
       if (!d.date_gmt) delete d.date_gmt;
       else if (d.date_gmt.length === 16) d.date_gmt += ':00';
@@ -370,16 +389,20 @@
     });
   }
   async function taxonomy(){
-    const { data, pages }=await call(url(page,{ per_page:30,page:params.get('paged') || 1 }));
-    panel.innerHTML=intro(page==='tags'?'Tags':'Categories')+
-      `<form class="card inline" id="new-term">${input('name','Name','','text','required')}${input('slug','Slug (optional)')}<button>Add term</button></form>`+
+    const custom=page==='custom_terms';
+    const id=custom ? params.get('taxonomy') : page==='tags'?'post_tag':'category';
+    const definition=await get('taxonomies/'+encodeURIComponent(id));
+    const route=definition.rest_base;
+    const { data, pages }=await call(url(route,{ per_page:30,page:params.get('paged') || 1 }));
+    panel.innerHTML=intro(definition.name)+
+      `<form class="card inline" id="new-term">${input('name','Name','','text','required')}${input('slug','Slug (optional)')}${definition.hierarchical ? input('parent','Parent ID',0,'number','min="0"') : ''}<button>Add term</button></form>`+
       table(['Name','Slug','Posts',''],data.map(t=>row([link(t.link,t.name),e(t.slug),t.count,button('edit:'+t.id,'Rename')+' '+button('delete:'+t.id,'Delete','danger')]))) + nav(pages);
-    submit('#new-term',async d => {if(!d.slug) delete d.slug;await call(page,d);await taxonomy();});
+    submit('#new-term',async d => {if(!d.slug) delete d.slug;await call(route,d);await taxonomy();});
     handle(async (op,id)=>{
-      if(op==='delete'&&confirm('Delete this term? Posts will be retained.')) await call(page+'/'+id+'?force=true',undefined,'DELETE');
+      if(op==='delete'&&confirm('Delete this term? Posts will be retained.')) await call(route+'/'+id+'?force=true',undefined,'DELETE');
       if(op==='edit'){
         const name=prompt('Name',data.find(t=>t.id===Number(id)).name);
-        if(name) await call(page+'/'+id,{name});
+        if(name) await call(route+'/'+id,{name});
       }
       await taxonomy();
     });
@@ -450,9 +473,58 @@
        ${t.status==='active'?pill('Active'):button('activate:'+t.stylesheet,'Activate')}</article>`).join('')}</div>`;
     handle(async (_,id)=>{await call('settings',{theme:id});await themes();show('Appearance updated.');});
   }
-  const views={dashboard,posts,pages:posts,blocks:posts,navigation:posts,editor,media,categories:taxonomy,tags:taxonomy,comments,users,profile,settings,themes};
+  async function plugins(){
+    const entries=await get('plugins');
+    panel.innerHTML=intro('Native plugins')+
+      '<p>Install a reviewed, local JSON manifest from the command line. No executable code is loaded.</p>'+
+      table(['Plugin','Registers','Status',''],entries.map(item=>{
+        const types=Object.keys(item.post_types).concat(Object.keys(item.taxonomies));
+        const fields=Object.entries(item.fields).flatMap(([kind,map])=>Object.keys(map).map(key=>kind+'.'+key));
+        const on=item.status==='active';
+        return row([`<strong>${e(item.name)}</strong><br><small>${e(item.version)}</small>`,e(types.concat(fields).join(', ')),pill(item.status),
+          button((on?'inactive:':'active:')+item.plugin,on?'Deactivate':'Activate')]);
+      }));
+    handle(async(status,id)=>{
+      const warning=status==='active'?'Enable the registered routes and public fields for this site?':'Hide the routes and registered fields? Stored data will remain.';
+      if(!confirm(warning)) return;
+      await call('plugins/'+encodeURIComponent(id),{status});
+      location.reload();
+    });
+  }
+  function customFields(definition,item){
+    const controls=Object.entries(definition.meta_fields||{}).map(([key,spec])=>{
+      const value=item.meta?.[key]??'';
+      const name='meta:'+key;
+      const label=spec.label+' · '+(spec.public?'public':'editor only');
+      if(spec.type==='boolean')return select(name,label,[['','Not set'],['true','Yes'],['false','No']],value);
+      if(spec.type==='string')return textarea(name,label,value,2);
+      return input(name,label,value,'number',spec.type==='integer'?'step="1"':'step="any"');
+    });
+    return controls.length ? `<fieldset><legend>Custom fields</legend>${controls.join('')}</fieldset>` : '';
+  }
+  function collectFields(d,definition,item){
+    const changes={};
+    for(const [key,spec] of Object.entries(definition.meta_fields||{})){
+      const name='meta:'+key;
+      const raw=d[name];
+      delete d[name];
+      if(raw===undefined || raw===String(item.meta?.[key]??'')) continue;
+      if(raw==='') changes[key]=null;
+      else if(spec.type==='string') changes[key]=raw;
+      else if(spec.type==='boolean') changes[key]=raw==='true';
+      else {
+        const value=Number(raw);
+        if(!Number.isFinite(value) || spec.type==='integer' && !Number.isSafeInteger(value)){
+          throw new Error('Check the number for '+spec.label+'.');
+        }
+        changes[key]=value;
+      }
+    }
+    if(Object.keys(changes).length) d.meta=changes;
+  }
+  const views={plugins,custom_posts:posts,custom_terms:taxonomy,dashboard,posts,pages:posts,blocks:posts,navigation:posts,editor,media,categories:taxonomy,tags:taxonomy,comments,users,profile,settings,themes};
   const view=views[page];
-  if(!canWrite && ['posts','editor'].includes(page)||!canEdit&&['pages','blocks','navigation','categories','tags','comments'].includes(page)||!isAdmin&&['themes','users','settings'].includes(page)){
+  if(!canWrite && ['posts','editor'].includes(page)||!canEdit&&['custom_posts','custom_terms','pages','blocks','navigation','categories','tags','comments'].includes(page)||!isAdmin&&['plugins','themes','users','settings'].includes(page)){
     panel.textContent='This page is not available to your account.';
   }else{
     view().catch(err=>{panel.textContent='';show(err.message,true);}).finally(()=>panel.setAttribute('aria-busy','false'));

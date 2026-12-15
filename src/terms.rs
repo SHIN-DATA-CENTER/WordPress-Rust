@@ -10,15 +10,18 @@ use axum::response::Response;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 
-pub fn route_name(tax: &str) -> &'static str {
-    if tax == "category" {
-        "categories"
-    } else {
-        "tags"
+pub fn route_name(tax: &str) -> &str {
+    match tax {
+        "category" => "categories",
+        "post_tag" => "tags",
+        other => other,
     }
 }
-pub fn path_name(tax: &str) -> &'static str {
-    if tax == "category" { "category" } else { "tag" }
+pub fn path_name(tax: &str) -> &str {
+    match tax {
+        "post_tag" => "tag",
+        other => other,
+    }
 }
 const COLUMNS: &str = "t.term_id,t.name,t.slug,x.taxonomy,x.description,x.parent,(SELECT count(*) FROM wp_term_relationships r JOIN wp_posts p ON p.ID=r.object_id WHERE r.term_taxonomy_id=x.term_taxonomy_id AND p.post_status='publish')";
 const FROM: &str = "wp_terms t JOIN wp_term_taxonomy x ON x.term_id=t.term_id";
@@ -46,7 +49,7 @@ impl Term {
     pub fn json(&self, c: &Ctx) -> Value {
         let mut v = json!({"id":self.id,"count":self.count,"description":self.description,"link":format!("{}/{}/{}/",c.base,path_name(&self.tax),self.slug),"name":self.name,"slug":self.slug,"taxonomy":self.tax,"meta":{},
             "_links":{"self":[{"href":format!("{}/wp-json/wp/v2/{}/{}",c.base,route_name(&self.tax),self.id)}],"collection":[{"href":format!("{}/wp-json/wp/v2/{}",c.base,route_name(&self.tax))}]}});
-        if self.tax == "category" {
+        if c.registry.hierarchical(&self.tax) {
             v["parent"] = json!(self.parent)
         }
         v
@@ -151,8 +154,8 @@ fn change(c: &Ctx, d: &Data, tax: &str, id: Option<i64>) -> Result<i64> {
         current.as_ref().map_or("", |x| &x.description),
     );
     let parent = d.number("parent", current.as_ref().map_or(0, |x| x.parent))?;
-    if parent != 0 && tax != "category" {
-        return Err(Fault::bad("Tags cannot have parents."));
+    if parent != 0 && !c.registry.hierarchical(tax) {
+        return Err(Fault::bad("A flat taxonomy cannot have parents."));
     }
     let mut next = parent;
     for _ in 0..64 {

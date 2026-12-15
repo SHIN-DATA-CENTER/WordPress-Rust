@@ -104,6 +104,9 @@ fn category(db: &Connection, p: &Post) -> Result<String> {
     Ok(path.join("/"))
 }
 pub fn relative(c: &Ctx, p: &Post) -> Result<String> {
+    if c.registry.types.contains_key(&p.kind) && p.status == "publish" {
+        return Ok(format!("/{}/{}/", p.kind, p.slug));
+    }
     if p.kind == "attachment" {
         return Ok(format!("/?attachment_id={}", p.id));
     }
@@ -176,6 +179,18 @@ pub fn resolve(c: &Ctx, path: &str) -> Result<Option<(Post, bool)>> {
     let path = path.trim_matches('/');
     let tail = path.rsplit('/').next().unwrap_or("");
     let mut candidates = vec![];
+    if let Some((kind, name)) = path.split_once('/')
+        && c.registry.types.contains_key(kind)
+        && !name.contains('/')
+    {
+        if let Some(id)=c.db.query_row("SELECT ID FROM wp_posts WHERE post_type=? AND post_name=? AND post_status='publish'",rusqlite::params![kind,name],|r|r.get::<_,i64>(0)).optional()? {
+            return Ok(Some((posts::get(c.db,kind,id)?,false)));
+        }
+        let old=c.db.query_row("SELECT p.ID FROM wp_postmeta m JOIN wp_posts p ON p.ID=m.post_id WHERE m.meta_key='_wpr_old_path' AND m.meta_value=? AND p.post_status='publish' AND p.post_type=? ORDER BY m.meta_id DESC LIMIT 1",rusqlite::params![path,kind],|r|r.get::<_,i64>(0)).optional()?;
+        return old
+            .map(|id| Ok((posts::get(c.db, kind, id)?, true)))
+            .transpose();
+    }
     if let Ok(id) = positive(tail)
         && let Ok(p) = posts::get(c.db, "post", id)
         && p.status == "publish"

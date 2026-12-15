@@ -207,6 +207,12 @@ fn query(c: &Ctx, kind: &str, a: &Value, limit: i64) -> Result<Vec<Post>> {
             q.set(key, json!(values));
         }
     }
+    for tax in c.registry.taxes(kind) {
+        let values = ids(&a["taxQuery"][tax]);
+        if !values.is_empty() {
+            q.set(tax, json!(values));
+        }
+    }
     // Do not forward arbitrary editor attributes: every visitor gets published items only.
     posts::listing_preview(c, kind, &q).map(|(_, items)| items)
 }
@@ -248,6 +254,31 @@ impl<'a, 'b> Renderer<'a, 'b> {
         for item in list {
             match item {
                 Block::Text(raw) => self.add(raw)?,
+                Block::Part { kind, attrs, inner }
+                    if matches!(kind.as_str(), "heading" | "paragraph" | "list-item")
+                        && attrs["metadata"]["bindings"]["content"]["source"]
+                            == "core/post-meta" =>
+                {
+                    self.operations = self
+                        .operations
+                        .checked_sub(1)
+                        .ok_or_else(|| Fault::bad("Block work limit reached."))?;
+                    let key = attrs["metadata"]["bindings"]["content"]["args"]["key"]
+                        .as_str()
+                        .unwrap_or("");
+                    if let Some(value) = self.c.registry.bind(self.c, post, key)? {
+                        let tag = match kind.as_str() {
+                            "heading" => format!("h{}", number(&attrs["level"], 2).clamp(1, 6)),
+                            "list-item" => "li".into(),
+                            _ => "p".into(),
+                        };
+                        // Bound text is data, not a second shortcode program.
+                        let safe = esc(&value).replace('[', "&#91;").replace(']', "&#93;");
+                        self.add(&format!("<{tag} class=\"wp-block-{kind}\">{safe}</{tag}>"))?;
+                    } else {
+                        self.render(inner, post, rows, depth + 1)?;
+                    }
+                }
                 Block::Part { kind, attrs, inner } if DYNAMIC.contains(&kind.as_str()) => {
                     self.operations = self
                         .operations
@@ -315,9 +346,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
                     let Ok(target) = posts::by_id(c.db, id) else {
                         return Ok(());
                     };
-                    if target.status != "publish"
-                        || !matches!(target.kind.as_str(), "post" | "page")
-                    {
+                    if target.status != "publish" || !c.registry.public(&target.kind) {
                         return Ok(());
                     }
                     url = target.link(c)?;
@@ -378,11 +407,12 @@ impl<'a, 'b> Renderer<'a, 'b> {
             "post-featured-image" => s = media::featured(c, p.featured)?,
             "post-excerpt" => s = p.summary(),
             "post-terms" if p.id > 0 => {
-                let tax = if a["term"] == "post_tag" {
-                    "post_tag"
-                } else {
-                    "category"
-                };
+                let tax = a["term"].as_str().unwrap_or("category");
+                if !matches!(tax, "post_tag" | "category")
+                    && !c.registry.taxes(&p.kind).any(|name| name == tax)
+                {
+                    return Ok(());
+                }
                 let mut out = vec![];
                 for id in terms::relationships(c.db, p.id, tax)?.into_iter().take(100) {
                     let t = terms::get(c.db, tax, id)?;
@@ -504,16 +534,12 @@ impl<'a, 'b> Renderer<'a, 'b> {
                     return Ok(());
                 }
                 let args = &a["query"];
-                let items = query(
-                    c,
-                    if args["postType"] == "page" {
-                        "page"
-                    } else {
-                        "post"
-                    },
-                    args,
-                    10,
-                )?;
+                let kind = args["postType"].as_str().unwrap_or("post");
+                let items = if c.registry.public(kind) {
+                    query(c, kind, args, 10)?
+                } else {
+                    vec![]
+                };
                 self.render(inner, p, Some(&items), depth)?;
             }
             "post-template" if rows.is_some() => {

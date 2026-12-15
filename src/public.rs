@@ -91,7 +91,10 @@ fn public_page(c: &Ctx, view: &str, title: &str, main: &str) -> Result<Response>
 }
 fn tags(c: &Ctx, p: &Post) -> Result<String> {
     let mut out = String::new();
-    for tax in ["category", "post_tag"] {
+    for tax in ["category", "post_tag"]
+        .into_iter()
+        .chain(c.registry.taxes(&p.kind))
+    {
         for id in terms::relationships(c.db, p.id, tax)? {
             let term = terms::get(c.db, tax, id)?;
             write!(
@@ -120,7 +123,7 @@ fn byline(c: &Ctx, p: &Post) -> Result<String> {
     ))
 }
 fn single(c: &Ctx, p: Post) -> Result<Response> {
-    if !p.visible(c) || !matches!(p.kind.as_str(), "page" | "post") || p.status == "trash" {
+    if !p.visible(c) || !c.registry.public(&p.kind) || p.status == "trash" {
         return Err(Fault::not_found());
     }
     if !p.unlocked(c) {
@@ -137,7 +140,7 @@ fn single(c: &Ctx, p: Post) -> Result<Response> {
     } else {
         ""
     };
-    let byline = if p.kind == "post" {
+    let byline = if p.kind != "page" {
         byline(c, &p)?
     } else {
         String::new()
@@ -147,8 +150,9 @@ fn single(c: &Ctx, p: Post) -> Result<Response> {
     } else {
         String::new()
     };
+    let extra = c.registry.display(c.db, &p)?;
     let markup = format!(
-        r#"<article class="single">{banner}<div class="tags">{}</div><h1>{title}</h1>{byline}{}<div class="prose">{}</div>{replies}</article>"#,
+        r#"<article class="single">{banner}<div class="tags">{}</div><h1>{title}</h1>{byline}{}<div class="prose">{}</div>{extra}{replies}</article>"#,
         tags(c, &p)?,
         media::featured(c, p.featured)?,
         crate::blocks::content(c, &p)?
@@ -189,6 +193,11 @@ fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str) -> Result<Res
         if n > 0 && n <= page.pages(total) {
             let mut params = url::form_urlencoded::Serializer::new(String::new());
             params.append_pair("paged", &n.to_string());
+            if path == "/"
+                && let Some(source) = q.0.get("post_type").and_then(|v| v.as_str())
+            {
+                params.append_pair("post_type", source);
+            }
             if q.has("search") {
                 params.append_pair("s", q.text("search", ""));
             }
@@ -216,13 +225,20 @@ fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str) -> Result<Res
         &markup,
     )
 }
-fn feeds(c: &Ctx, atom: bool) -> Result<Response> {
+fn feeds(c: &Ctx, kind: &str, atom: bool) -> Result<Response> {
+    if kind != "post" && !c.registry.types.contains_key(kind) {
+        return Err(Fault::not_found());
+    }
     let site = esc(&c.opt("blogname", "")?);
     let desc = esc(&c.opt("blogdescription", "")?);
-    let base = esc(&c.base);
+    let base = if kind == "post" {
+        esc(&c.base)
+    } else {
+        format!("{}/{kind}", esc(&c.base))
+    };
     let mut q = Data::default();
     q.set("per_page", c.opt("posts_per_rss", "10")?);
-    let posts = posts::listing(c, "post", &q)?.1;
+    let posts = posts::syndicated(c, kind, &q)?;
     let mut text = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
     if atom {
         let updated = posts
@@ -266,8 +282,10 @@ fn sitemap(c: &Ctx) -> Result<Response> {
         r#"<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>{}/</loc></url>"#,
         esc(&c.base)
     );
-    let mut statement=c.db.prepare("SELECT ID,post_modified FROM wp_posts WHERE post_status='publish' AND post_type IN ('post','page') ORDER BY ID LIMIT 49999")?;
-    let mut rows = statement.query([])?;
+    let types = c.registry.public_types();
+    let placeholders = vec!["?"; types.len()].join(",");
+    let mut statement=c.db.prepare(&format!("SELECT ID,post_modified FROM wp_posts WHERE post_status='publish' AND post_type IN ({placeholders}) ORDER BY ID LIMIT 49999"))?;
+    let mut rows = statement.query(rusqlite::params_from_iter(types))?;
     while let Some(r) = rows.next()? {
         write!(
             text,
@@ -287,7 +305,25 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     let path = r.path.trim_matches('/');
     if path.is_empty() {
         if r.q.has("feed") {
-            return feeds(c, r.q.text("feed", "") == "atom");
+            return feeds(
+                c,
+                r.q.text("post_type", "post"),
+                r.q.text("feed", "") == "atom",
+            );
+        }
+        if r.q.has("post_type") {
+            let kind = r.q.text("post_type", "");
+            if !c.registry.public(kind) {
+                return Err(Fault::not_found());
+            }
+            if !r.q.has("p") && !r.q.has("page_id") {
+                if r.q.has("s") {
+                    q.set("search", r.q.text("s", ""));
+                }
+                q.set("post_type", kind);
+                let title = c.registry.types.get(kind).map_or(kind, String::as_str);
+                return archive(c, &q, title, kind, "/");
+            }
         }
         if r.q.has("s") {
             let s = r.q.text("s", "");
@@ -362,8 +398,12 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     }
     let parts: Vec<_> = path.split('/').collect();
     match parts.as_slice() {
-        ["feed"] | ["feed", "rss2"] | ["rss"] | ["rss2"] => feeds(c, false),
-        ["feed", "atom"] | ["atom"] => feeds(c, true),
+        ["feed"] | ["feed", "rss2"] | ["rss"] | ["rss2"] => feeds(c, "post", false),
+        ["feed", "atom"] | ["atom"] => feeds(c, "post", true),
+        [kind, "feed"] | [kind, "feed", "rss2"] if c.registry.types.contains_key(*kind) => {
+            feeds(c, kind, false)
+        }
+        [kind, "feed", "atom"] if c.registry.types.contains_key(*kind) => feeds(c, kind, true),
         ["wp-sitemap.xml"] | ["sitemap.xml"] => sitemap(c),
         ["robots.txt"] => Ok(content(
             "text/plain; charset=utf-8",
@@ -380,6 +420,15 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
             q.set("page", positive(number)?);
             archive(c, &q, "Latest stories", "post", "/")
         }
+        [kind] if c.registry.types.contains_key(*kind) => {
+            archive(c, &q, &c.registry.types[*kind], kind, &r.path)
+        }
+        [tax, slug] if c.registry.taxonomies.contains_key(*tax) => {
+            let id = terms::by_slug(c.db, tax, slug)?.ok_or_else(Fault::not_found)?;
+            let term = terms::get(c.db, tax, id)?;
+            q.set(tax, id);
+            archive(c, &q, &term.name, "any", &r.path)
+        }
         [t @ ("category" | "tag"), slug] => {
             let tax = if *t == "category" {
                 "category"
@@ -392,9 +441,19 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
             archive(c, &q, &term.name, "post", &r.path)
         }
         ["author", slug] => {
-            let (id,name):(i64,String)=c.db.query_row("SELECT ID,display_name FROM wp_users u WHERE user_nicename=? AND EXISTS(SELECT 1 FROM wp_posts p WHERE p.post_author=u.ID AND p.post_status='publish' AND p.post_type='post')",[slug],|row|Ok((row.get(0)?,row.get(1)?))).optional()?.ok_or_else(Fault::not_found)?;
+            let (id, name): (i64, String) =
+                c.db.query_row(
+                    "SELECT ID,display_name FROM wp_users u WHERE user_nicename=?",
+                    [slug],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?
+                .ok_or_else(Fault::not_found)?;
             q.set("author", id);
-            archive(c, &q, &name, "post", &r.path)
+            if posts::listing(c, "any", &q)?.0 == 0 {
+                return Err(Fault::not_found());
+            }
+            archive(c, &q, &name, "any", &r.path)
         }
         _ => {
             let Some((p, redirect)) = crate::permalink::resolve(c, path)? else {

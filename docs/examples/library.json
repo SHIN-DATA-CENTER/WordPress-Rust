@@ -1,0 +1,21 @@
+{
+  "api_version": 1,
+  "id": "library",
+  "name": "Library",
+  "version": "1.0.0",
+  "post_types": { "book": "Books" },
+  "taxonomies": {
+    "genre": { "label": "Genres", "types": ["book"], "hierarchical": true }
+  },
+  "fields": {
+    "book": {
+      "isbn": { "label": "ISBN", "type": "string", "public": true, "display": true },
+      "year": { "label": "Edition year", "type": "integer", "public": true, "display": true },
+      "recommended": { "label": "Recommended", "type": "boolean", "public": true },
+      "review_score": { "label": "Editorial score", "type": "number" }
+    },
+    "post": {
+      "source": { "label": "Source", "type": "string", "public": true, "display": true }
+    }
+  }
+}

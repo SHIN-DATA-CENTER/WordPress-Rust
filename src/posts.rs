@@ -42,14 +42,14 @@ pub struct Post {
     pub mime: String,
     pub protected: bool,
 }
-pub fn endpoint(kind: &str) -> &'static str {
+pub fn endpoint(kind: &str) -> &str {
     match kind {
         "post" => "posts",
         "page" => "pages",
         "attachment" => "media",
         "wp_block" => "blocks",
         "wp_navigation" => "navigation",
-        _ => "posts",
+        _ => kind,
     }
 }
 pub fn type_name(endpoint: &str) -> Option<&'static str> {
@@ -66,7 +66,8 @@ fn editable_kind(kind: &str) -> Role {
     match kind {
         "page" | "wp_block" | "wp_navigation" => Role::Editor,
         "attachment" => Role::Author,
-        _ => Role::Contributor,
+        "post" => Role::Contributor,
+        _ => Role::Editor,
     }
 }
 pub fn render(value: &str) -> String {
@@ -216,6 +217,20 @@ impl Post {
             v["parent"] = json!(self.parent);
             v["menu_order"] = json!(self.menu_order)
         }
+        if !locked {
+            v["meta"] = c.registry.values(c.db, self, edit)?;
+        }
+        for tax in c.registry.taxes(&self.kind) {
+            v[tax] = json!(terms::relationships(c.db, self.id, tax)?);
+            let mut links = v["_links"]["wp:term"].take();
+            if !links.is_array() {
+                links = json!([]);
+            }
+            if let Some(items) = links.as_array_mut() {
+                items.push(json!({"taxonomy":tax,"embeddable":true,"href":format!("{api}/{tax}?post={}",self.id)}));
+            }
+            v["_links"]["wp:term"] = links;
+        }
         if self.kind == "attachment" {
             media::add_fields(c, self, &mut v, edit)?
         }
@@ -226,9 +241,13 @@ impl Post {
         if embed {
             let author = crate::users::get(c.db, self.author)?;
             v["_embedded"]["author"] = json!([author.json(c, false)]);
-            if self.kind == "post" {
+            if self.kind == "post" || c.registry.taxes(&self.kind).next().is_some() {
                 let mut groups = vec![];
-                for tax in ["category", "post_tag"] {
+                for tax in ["category", "post_tag"]
+                    .into_iter()
+                    .filter(|_| self.kind == "post")
+                    .chain(c.registry.taxes(&self.kind))
+                {
                     let mut group = vec![];
                     for term_id in terms::relationships(c.db, self.id, tax)? {
                         group.push(terms::get(c.db, tax, term_id)?.json(c))
@@ -270,6 +289,14 @@ pub fn by_slug(db: &Connection, name: &str) -> Result<Post> {
     db.query_row(&format!("SELECT {COLUMNS} FROM wp_posts WHERE post_name=? AND post_type IN ('post','page') AND post_status='publish'"),[name],Post::row).optional()?.ok_or_else(Fault::not_found)
 }
 pub fn unique_slug(db: &Connection, desired: &str, id: i64) -> Result<String> {
+    unique_slug_registered(db, &crate::extensions::Registry::load(db)?, desired, id)
+}
+pub(crate) fn unique_slug_registered(
+    db: &Connection,
+    registry: &crate::extensions::Registry,
+    desired: &str,
+    id: i64,
+) -> Result<String> {
     let mut root = slug(desired);
     if root.is_empty() {
         root = "untitled".into()
@@ -295,7 +322,7 @@ pub fn unique_slug(db: &Connection, desired: &str, id: i64) -> Result<String> {
         } else {
             format!("{root}-{i}")
         };
-        if reserved.contains(&s.as_str()) {
+        if reserved.contains(&s.as_str()) || registry.reserved(&s) {
             continue;
         }
         if !db.query_row(
@@ -310,6 +337,9 @@ pub fn unique_slug(db: &Connection, desired: &str, id: i64) -> Result<String> {
 }
 pub fn listing(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec<Post>)> {
     listing_select(c, kind, q, COLUMNS, true)
+}
+pub fn syndicated(c: &Ctx, kind: &str, q: &Data) -> Result<Vec<Post>> {
+    listing_select(c, kind, q, COLUMNS, false).map(|(_, posts)| posts)
 }
 /// Bound memory when a block only needs a short excerpt, not entire articles.
 pub(crate) fn listing_preview(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec<Post>)> {
@@ -332,7 +362,7 @@ fn listing_select(
         f.clause("NOT EXISTS(SELECT 1 FROM post_passwords WHERE post_id=wp_posts.ID)");
     }
     if kind == "any" {
-        f.clause("post_type IN ('post','page')")
+        f.any("post_type IN ({})", c.registry.public_types())
     } else {
         f.one("post_type=?", kind.to_owned())
     }
@@ -414,11 +444,19 @@ fn listing_select(
         q.text("search", ""),
         &["post_title", "post_content", "post_excerpt"],
     )?;
-    for (k, tax) in [("categories", "category"), ("tags", "post_tag")] {
-        for (key, neg) in [(k.to_owned(), ""), (format!("{k}_exclude"), "NOT ")] {
-            let ids = q.ids(&key)?;
-            f.any(&format!("{neg}EXISTS(SELECT 1 FROM wp_term_relationships r JOIN wp_term_taxonomy x USING(term_taxonomy_id) WHERE r.object_id=wp_posts.ID AND x.taxonomy='{tax}' AND x.term_id IN ({{}}))"),ids)
+    for tax in ["category", "post_tag"]
+        .into_iter()
+        .chain(c.registry.taxonomies.keys().map(String::as_str))
+    {
+        let key = terms::route_name(tax);
+        let ids = q.ids(key)?;
+        if !ids.is_empty()
+            && let Some(spec) = c.registry.taxonomies.get(tax)
+        {
+            f.any("post_type IN ({})", spec.types.clone());
         }
+        f.terms(tax, ids, false);
+        f.terms(tax, q.ids(&format!("{key}_exclude"))?, true);
     }
     let order = match q.text("orderby", "date") {
         "date" => "post_date",
@@ -473,9 +511,6 @@ fn clear_navigation(db: &Connection, p: &Post) -> Result<()> {
 }
 pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
     let actor = c.require(editable_kind(kind))?;
-    if d.has("meta") && d.0["meta"].as_object().is_none_or(|m| !m.is_empty()) {
-        return Err(Fault::bad("No writable custom fields registered."));
-    }
     let prior = id.map(|id| get(c.db, kind, id)).transpose()?;
     if let Some(old) = &prior {
         if !old.editable(actor) {
@@ -550,8 +585,9 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
         clear_navigation(c.db, &p)?;
     }
     let requested = d.text("slug", &p.slug);
-    p.slug = unique_slug(
+    p.slug = unique_slug_registered(
         c.db,
+        &c.registry,
         if requested.is_empty() {
             &p.title
         } else {
@@ -636,7 +672,7 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
     }
     let before = prior
         .as_ref()
-        .filter(|old| old.status == "publish" && matches!(kind, "post" | "page"))
+        .filter(|old| old.status == "publish" && c.registry.public(kind))
         .map(|old| crate::permalink::relative(c, old))
         .transpose()?;
     if let Some(old) = prior {
@@ -681,7 +717,8 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
             params![d.text("alt_text", ""), p.id],
         )?;
     }
-    crate::post_access::update(c.db, &p, d)?;
+    c.registry.update(c.db, &p, d)?;
+    crate::post_access::update(c, &p, d)?;
     let current = get(c.db, kind, p.id)?;
     if let Some(old) = before
         && crate::permalink::relative(c, &current)? != old

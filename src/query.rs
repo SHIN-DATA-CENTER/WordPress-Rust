@@ -25,6 +25,14 @@ impl Filter {
         self.clause(sql.replace("{}", &vec!["?"; args.len()].join(",")));
         self.args.extend(args.into_iter().map(Into::into))
     }
+    pub fn terms(&mut self, tax: &str, ids: Vec<i64>, exclude: bool) {
+        if ids.is_empty() {
+            return;
+        }
+        let neg = if exclude { "NOT " } else { "" };
+        self.args.push(Value::Text(tax.to_owned()));
+        self.any(&format!("{neg}EXISTS(SELECT 1 FROM wp_term_relationships r JOIN wp_term_taxonomy x USING(term_taxonomy_id) WHERE r.object_id=wp_posts.ID AND x.taxonomy=? AND x.term_id IN ({{}}))"),ids);
+    }
     pub fn ids(&mut self, q: &Data, col: &str) -> Result<()> {
         self.any(&format!("{col} IN ({{}})"), q.ids("include")?);
         self.any(&format!("{col} NOT IN ({{}})"), q.ids("exclude")?);

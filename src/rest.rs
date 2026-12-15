@@ -10,7 +10,8 @@ use crate::{
 use axum::{http::HeaderValue, response::Response};
 use serde_json::{Value, json};
 
-const ENDPOINTS: &[&str] = &[
+pub(crate) const ENDPOINTS: &[&str] = &[
+    "plugins",
     "posts",
     "pages",
     "media",
@@ -58,12 +59,33 @@ fn methods(route: &str) -> Vec<&'static str> {
 }
 fn index(c: &Ctx, namespace: bool) -> Result<Value> {
     let mut routes = json!({});
-    for &ep in ENDPOINTS {
+    for ep in ENDPOINTS.iter().copied().chain(
+        c.registry
+            .types
+            .keys()
+            .chain(c.registry.taxonomies.keys())
+            .map(String::as_str),
+    ) {
+        let group = if c.registry.types.contains_key(ep) {
+            "posts"
+        } else if c.registry.taxonomies.contains_key(ep) {
+            "categories"
+        } else {
+            ep
+        };
+        if ep == "plugins" {
+            if c.at_least(Role::Administrator) {
+                routes["/wp/v2/plugins"] = json!({"namespace":"wp/v2","methods":["GET"]});
+                routes["/wp/v2/plugins/(?P<plugin>[a-z0-9_-]+)"] =
+                    json!({"namespace":"wp/v2","methods":methods("plugins")});
+            }
+            continue;
+        }
         let name = format!("/wp/v2/{ep}");
-        routes[&name] = json!({"namespace":"wp/v2","methods":methods(ep).into_iter().filter(|m|*m!="DELETE").collect::<Vec<_>>(),"_links":{"self":[{"href":format!("{}/wp-json{}",c.base,name)}]}});
-        if methods(ep).contains(&"DELETE") {
+        routes[&name] = json!({"namespace":"wp/v2","methods":methods(group).into_iter().filter(|m|*m!="DELETE").collect::<Vec<_>>(),"_links":{"self":[{"href":format!("{}/wp-json{}",c.base,name)}]}});
+        if methods(group).contains(&"DELETE") {
             routes[format!("{name}/(?P<id>[\\d]+)")] =
-                json!({"namespace":"wp/v2","methods":methods(ep)})
+                json!({"namespace":"wp/v2","methods":methods(group)})
         }
     }
     if namespace {
@@ -156,6 +178,13 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                 "theme" => crate::themes::activate(c.db, text)?,
                 "permalink_structure" => {
                     crate::permalink::validate(text)?;
+                    if c.registry
+                        .reserved(text.trim_matches('/').split('/').next().unwrap_or(""))
+                    {
+                        return Err(Fault::conflict(
+                            "Permalink prefix belongs to an installed extension.",
+                        ));
+                    }
                     db::set(c.db, key, text)?;
                 }
                 "timezone" if text == "UTC" => {}
@@ -195,11 +224,17 @@ fn dictionary(c: &Ctx, ep: &str) -> Result<Value> {
             }
         }
         "taxonomies" => {
+            for (id, spec) in &c.registry.taxonomies {
+                dict[id] = json!({"name":spec.label,"slug":id,"description":"","hierarchical":spec.hierarchical,"rest_base":id,"rest_namespace":"wp/v2","types":spec.types,"visibility":{"public":true,"show_ui":true}});
+            }
             for (id, label) in [("category", "Categories"), ("post_tag", "Tags")] {
                 dict[id] = json!({"name":label,"slug":id,"description":"","hierarchical":id=="category","rest_base":terms::route_name(id),"rest_namespace":"wp/v2","types":["post"],"visibility":{"public":true,"show_ui":true}})
             }
         }
         "types" => {
+            for (id, label) in &c.registry.types {
+                dict[id] = json!({"name":label,"slug":id,"description":"","hierarchical":false,"rest_base":id,"rest_namespace":"wp/v2","taxonomies":[],"has_archive":true,"archive":format!("{}/{id}/",c.base)});
+            }
             for (id, label) in [
                 ("post", "Posts"),
                 ("page", "Pages"),
@@ -212,6 +247,19 @@ fn dictionary(c: &Ctx, ep: &str) -> Result<Value> {
                 }
                 dict[id] = json!({"name":label,"slug":id,"description":"","hierarchical":id=="page","rest_base":posts::endpoint(id),"rest_namespace":"wp/v2","taxonomies":if id=="post"{vec!["category","post_tag"]}else{vec![]},"has_archive":false})
             }
+            if let Some(types) = dict.as_object_mut() {
+                for (id, info) in types {
+                    let edit = if id == "post" {
+                        c.at_least(Role::Contributor)
+                    } else {
+                        c.at_least(Role::Editor)
+                    };
+                    info["meta_fields"] = c.registry.schema(id, edit);
+                    if let Some(taxes) = info["taxonomies"].as_array_mut() {
+                        taxes.extend(c.registry.taxes(id).map(|tax| json!(tax)));
+                    }
+                }
+            }
         }
         _ => return Err(Fault::not_found()),
     }
@@ -221,10 +269,13 @@ fn search(c: &Ctx, r: &Http) -> Result<Response> {
     if r.q.text("type", "post") != "post" {
         return Err(Fault::bad("Only post search is available."));
     }
-    let kind = r.q.only("subtype", &["any", "post", "page"], "any")?;
+    let kind = r.q.text("subtype", "any");
+    if kind != "any" && !c.registry.public(kind) {
+        return Err(Fault::bad("Unknown content subtype."));
+    }
     let mut q = r.q.clone();
     q.set("status", "publish");
-    let (total, list) = posts::listing(c, &kind, &q)?;
+    let (total, list) = posts::listing(c, kind, &q)?;
     let data=list.into_iter().map(|p|Ok(json!({"id":p.id,"title":p.title,"url":p.link(c)?,"type":"post","subtype":p.kind,
         "_links":{"self":[{"href":format!("{}/wp-json/wp/v2/{}/{}",c.base,posts::endpoint(&p.kind),p.id),"embeddable":true}]}}))).collect::<Result<Vec<_>>>()?;
     paged(&r.q, Page::new(&q)?, total, data)
@@ -251,11 +302,21 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     let parts: Vec<_> = tail.split('/').collect();
     let ep = parts[0];
     let rest = &parts[1..];
-    if !ENDPOINTS.contains(&ep) {
+    let group = if c.registry.types.contains_key(ep) {
+        "posts"
+    } else if c.registry.taxonomies.contains_key(ep) {
+        "categories"
+    } else if ENDPOINTS.contains(&ep) {
+        ep
+    } else {
         return Err(Fault::not_found());
-    }
+    };
     if r.method == axum::http::Method::OPTIONS {
-        let m = methods(ep);
+        let m = if ep == "plugins" && rest.is_empty() {
+            vec!["GET"]
+        } else {
+            methods(group)
+        };
         let mut response = ok(json!({"namespace":"wp/v2","methods":m,"endpoints":[{"methods":m}]}));
         response.headers_mut().insert(
             "allow",
@@ -263,8 +324,17 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         );
         return Ok(response);
     }
-    if !r.read() && !methods(ep).contains(&r.method.as_str()) {
+    if !r.read() && !methods(group).contains(&r.method.as_str()) {
         return Err(Fault::denied());
+    }
+    if ep == "plugins" {
+        return crate::extensions::route(c, r, rest);
+    }
+    if c.registry.types.contains_key(ep) {
+        return posts::route(c, r, ep, rest);
+    }
+    if c.registry.taxonomies.contains_key(ep) {
+        return terms::route(c, r, ep, rest);
     }
     if let Some(kind) = posts::type_name(ep) {
         return posts::route(c, r, kind, rest);

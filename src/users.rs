@@ -175,7 +175,13 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
                 if edit {
                     return Err(Fault::denied());
                 }
-                if !c.db.query_row("SELECT EXISTS(SELECT 1 FROM wp_posts WHERE post_author=? AND post_type IN ('post','page') AND post_status='publish')",[id],|row|row.get::<_,bool>(0))?{return Err(Fault::not_found())}
+                let mut statement=c.db.prepare("SELECT DISTINCT post_type FROM wp_posts WHERE post_author=? AND post_status='publish'")?;
+                let names = statement
+                    .query_map([id], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                if !names.iter().any(|kind| c.registry.public(kind)) {
+                    return Err(Fault::not_found());
+                }
             }
             return Ok(ok(r.q.project(user.json(c, edit))?));
         }
@@ -184,7 +190,7 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
         }
         let mut f = Filter::default();
         if !admin {
-            f.clause("EXISTS(SELECT 1 FROM wp_posts p WHERE p.post_author=wp_users.ID AND p.post_type IN ('post','page') AND p.post_status='publish')")
+            f.any("EXISTS(SELECT 1 FROM wp_posts p WHERE p.post_author=wp_users.ID AND p.post_type IN ({}) AND p.post_status='publish')",c.registry.public_types())
         }
         f.ids(&r.q, "ID")?;
         f.any("role IN ({})", r.q.list("roles")?);

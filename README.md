@@ -59,6 +59,10 @@ wordpress-rust backup PATH        新規ファイルに DB をバックアップ
 
 既存テーマは [オフライン変換ツール](docs/THEME-CONVERSION.md) の `theme convert SOURCE --dry-run` で互換性を確認できます。PHP の任意ロジックは実行せず、未対応部分をレポートします。
 
+## カスタム投稿・タクソノミー・フィールド
+
+[ネイティブ拡張 v1](docs/EXTENSIONS.md) のローカル JSON を登録して利用できます。例の `docs/examples/library.json` は書籍・ジャンル・ISBN・刊行年などの項目を登録します。管理画面、公開ページ、REST、フィード、WXR に対応します。既存の PHP プラグインをそのまま実行する機能ではありません。
+
 ## WordPress からのコンテンツ移行
 
 MySQL / MariaDB の既存 SQL ダンプは [オフライン移行ガイド](docs/MYSQL-IMPORT.md) の `import-mysql` を利用できます。DB サーバーに直接接続せず、ローカルファイルから読み取り、Rust 版の SQLite に取り込みます。実行前に `--dry-run` で件数・未対応項目を確認してください。

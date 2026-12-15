@@ -69,16 +69,36 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
             )
         });
     }
+    let kind = r.q.text("post_type", "post");
+    let tax = r.q.text("taxonomy", "category");
+    let custom = c.registry.types.contains_key(kind);
+    if matches!(
+        r.path.as_str(),
+        "/wp-admin/edit.php" | "/wp-admin/post.php" | "/wp-admin/post-new.php"
+    ) && !custom
+        && !matches!(kind, "post" | "page" | "wp_block" | "wp_navigation")
+    {
+        return Err(Fault::not_found());
+    }
+    if r.path == "/wp-admin/edit-tags.php"
+        && !c.registry.taxonomies.contains_key(tax)
+        && !matches!(tax, "category" | "post_tag")
+    {
+        return Err(Fault::not_found());
+    }
     let section = match r.path.as_str() {
         "/wp-admin/" | "/wp-admin" | "/wp-admin/index.php" => "dashboard",
         "/wp-admin/edit.php" if r.q.text("post_type", "") == "page" => "pages",
         "/wp-admin/edit.php" if r.q.text("post_type", "") == "wp_block" => "blocks",
         "/wp-admin/edit.php" if r.q.text("post_type", "") == "wp_navigation" => "navigation",
+        "/wp-admin/edit.php" if custom => "custom_posts",
         "/wp-admin/edit.php" => "posts",
         "/wp-admin/post.php" | "/wp-admin/post-new.php" => "editor",
         "/wp-admin/upload.php" => "media",
         "/wp-admin/edit-tags.php" if r.q.text("taxonomy", "") == "post_tag" => "tags",
+        "/wp-admin/edit-tags.php" if c.registry.taxonomies.contains_key(tax) => "custom_terms",
         "/wp-admin/edit-tags.php" => "categories",
+        "/wp-admin/plugins.php" => "plugins",
         "/wp-admin/edit-comments.php" => "comments",
         "/wp-admin/users.php" => "users",
         "/wp-admin/profile.php" => "profile",
@@ -96,6 +116,12 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         c.require(Role::Editor)?;
     } else if section == "editor" {
         c.require(Role::Contributor)?;
+    }
+    if section == "plugins" {
+        c.require(Role::Administrator)?;
+    }
+    if matches!(section, "custom_posts" | "custom_terms") || section == "editor" && custom {
+        c.require(Role::Editor)?;
     }
     let root = &c.prefix;
     let title = esc(&c.opt("blogname", "")?);
@@ -126,6 +152,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         ),
         ("comments", "edit-comments.php", "Comments", Role::Editor),
         ("themes", "themes.php", "Appearance", Role::Administrator),
+        ("plugins", "plugins.php", "Plugins", Role::Administrator),
         ("users", "users.php", "Users", Role::Administrator),
         (
             "settings",
@@ -146,6 +173,30 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         nav.push_str(&format!(
             "<a href=\"{root}/wp-admin/{href}\"{current}>{label}</a>"
         ))
+    }
+    if a.role >= Role::Editor {
+        for (key, label) in &c.registry.types {
+            let current = if section == "custom_posts" && kind == key {
+                " aria-current=\"page\""
+            } else {
+                ""
+            };
+            nav.push_str(&format!(
+                r#"<a href="{root}/wp-admin/edit.php?post_type={key}"{current}>{}</a>"#,
+                esc(label)
+            ));
+        }
+        for (key, spec) in &c.registry.taxonomies {
+            let current = if section == "custom_terms" && tax == key {
+                " aria-current=\"page\""
+            } else {
+                ""
+            };
+            nav.push_str(&format!(
+                r#"<a href="{root}/wp-admin/edit-tags.php?taxonomy={key}"{current}>{}</a>"#,
+                esc(&spec.label)
+            ));
+        }
     }
     let name = esc(&a.name);
     let nonce = esc(&a.nonce);

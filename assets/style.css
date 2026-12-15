@@ -177,6 +177,9 @@ td button,.photos button {padding:.35rem .55rem;font-size:.85rem}
   .card {padding:1rem}
   .actions {gap:.6rem}
 }
+.registered-fields {display:grid;grid-template-columns:minmax(7rem,auto) 1fr;gap:.5rem 1.2rem;padding-block:1rem;border-block:1px solid var(--rule)}
+.registered-fields dt {font-weight:650}
+.registered-fields dd {margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
 /* Editing history and navigation */
 .insert-tools {align-items:end; flex-wrap:wrap}
 .insert-tools label {margin:0;max-width:16rem}

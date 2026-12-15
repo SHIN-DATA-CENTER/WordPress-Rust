@@ -156,6 +156,7 @@ fn record_meta(db: &Connection, table: &str, id: i64, fields: &[(String, String)
     Ok(())
 }
 struct Import<'a> {
+    registry: crate::extensions::Registry,
     db: &'a Connection,
     base: &'a str,
     source: String,
@@ -441,15 +442,17 @@ impl Import<'_> {
         if !matches!(
             kind.as_str(),
             "attachment" | "post" | "page" | "wp_block" | "wp_navigation"
-        ) {
+        ) && !self.registry.types.contains_key(&kind)
+        {
             status = "private";
             self.report.unsupported_types_private += 1;
         }
         let title = value(node, None, "title");
         let raw_slug = field(node, "post_name");
         let candidate = normalized(&raw_slug);
-        let name = posts::unique_slug(
+        let name = posts::unique_slug_registered(
             self.db,
+            &self.registry,
             if candidate.is_empty() {
                 &title
             } else {
@@ -714,6 +717,7 @@ pub(crate) fn import_in_transaction(
     }
     let mut state = Import {
         db,
+        registry: crate::extensions::Registry::load(db)?,
         base,
         source,
         uploads: local.as_deref(),

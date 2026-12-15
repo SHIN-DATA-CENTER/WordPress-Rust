@@ -35,7 +35,8 @@ pub fn granted(db: &Connection, session: &str, header: &str) -> Result<Option<i6
         )
         .optional()?)
 }
-pub fn update(db: &Connection, p: &Post, d: &Data) -> Result<()> {
+pub fn update(c: &Ctx, p: &Post, d: &Data) -> Result<()> {
+    let db = c.db;
     if !d.has("password") {
         if p.protected && (p.sticky || p.status == "private") {
             return Err(Fault::bad(
@@ -47,9 +48,7 @@ pub fn update(db: &Connection, p: &Post, d: &Data) -> Result<()> {
     let key = d.0["password"]
         .as_str()
         .ok_or_else(|| Fault::bad("Use a string for the post password."))?;
-    if !matches!(p.kind.as_str(), "post" | "page")
-        || !key.is_empty() && (p.sticky || p.status == "private")
-    {
+    if !c.registry.public(&p.kind) || !key.is_empty() && (p.sticky || p.status == "private") {
         return Err(Fault::bad(
             "Passwords apply only to non-sticky posts or pages that are not private.",
         ));
@@ -87,7 +86,7 @@ pub fn unlock(c: &Ctx, r: &Http) -> Result<Response> {
     }
     let id = r.body.number("post_id", 0)?;
     let p = posts::by_id(c.db, id)?;
-    if !p.protected || p.status != "publish" || !matches!(p.kind.as_str(), "post" | "page") {
+    if !p.protected || p.status != "publish" || !c.registry.public(&p.kind) {
         return Err(Fault::not_found());
     }
     let token = auth::random();

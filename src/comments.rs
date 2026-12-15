@@ -84,7 +84,8 @@ pub fn listing(c: &Ctx, q: &Data) -> Result<(i64, Vec<Comment>)> {
         c.require(Role::Editor)?;
     }
     if !c.at_least(Role::Editor) || matches!(status, "approve" | "approved") {
-        f.clause("c.comment_approved='approved' AND p.post_status='publish' AND p.post_type IN ('post','page')")
+        f.clause("c.comment_approved='approved' AND p.post_status='publish'");
+        f.any("p.post_type IN ({})", c.registry.public_types())
     } else if status != "all" {
         f.one("c.comment_approved=?", status.to_owned())
     }
@@ -109,7 +110,7 @@ fn status(s: &str) -> Result<&'static str> {
 }
 pub fn create(c: &Ctx, d: &Data) -> Result<Comment> {
     let post = posts::by_id(c.db, d.number("post", 0)?)?;
-    if !matches!(post.kind.as_str(), "post" | "page")
+    if !c.registry.public(&post.kind)
         || post.status != "publish"
         || post.comments != "open"
         || !post.unlocked(c)
@@ -186,7 +187,7 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
                 && (!post.unlocked(c)
                     || item.status != "approved"
                     || post.status != "publish"
-                    || !matches!(post.kind.as_str(), "post" | "page"))
+                    || !c.registry.public(&post.kind))
             {
                 return Err(Fault::not_found());
             }

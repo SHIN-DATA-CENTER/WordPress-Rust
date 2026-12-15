@@ -6,6 +6,7 @@ pub mod comments;
 pub mod data;
 pub mod db;
 pub mod error;
+pub mod extensions;
 pub mod media;
 pub mod mysql;
 pub mod permalink;

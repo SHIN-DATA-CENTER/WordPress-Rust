@@ -70,6 +70,7 @@ pub struct Ctx<'a> {
     pub cookie: String,
     pub user: Option<Actor>,
     pub post_access: Option<i64>,
+    pub registry: crate::extensions::Registry,
 }
 impl Ctx<'_> {
     pub fn actor(&self) -> Result<&Actor> {
@@ -269,6 +270,7 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
     let user = auth::authenticate(&db, &r, &cookie)?;
     let c = Ctx {
         db: &db,
+        registry: crate::extensions::Registry::load(&db)?,
         post_access: crate::post_access::granted(&db, &cookie, r.header("cookie"))?,
         prefix,
         base,
