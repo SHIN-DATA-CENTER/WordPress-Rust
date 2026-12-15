@@ -24,6 +24,8 @@ async fn saved_site_language_localizes_only_supported_admin_content() {
         r#">設定</a>"#,
         r#"id="panel" lang="ja""#,
         "&quot;Settings&quot;:&quot;一般設定&quot;",
+        "カテゴリーベース",
+        "タグベース",
         "Testing &amp; Notes",
     ] {
         assert!(translated.contains(text), "missing {text}");

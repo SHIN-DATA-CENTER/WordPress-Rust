@@ -402,6 +402,7 @@ fn settings(
             "blogname" if !val.trim().is_empty() && val.len() <= 250 => Some(val.into()),
             "blogdescription" if val.len() <= 4096 => Some(val.into()),
             "permalink_structure" if permalink::validate(val).is_ok() => Some(val.into()),
+            "category_base" | "tag_base" => crate::terms::bases::normalize(name, val).ok(),
             "thread_comments" | "page_comments" if matches!(val, "0" | "1" | "") => {
                 Some(if val == "1" { "1".into() } else { "0".into() })
             }
@@ -461,6 +462,43 @@ fn settings(
     {
         values.remove("show_on_front");
         report.unsupported_settings.push("show_on_front".to_owned());
+    }
+    if values.contains_key("category_base")
+        || values.contains_key("tag_base")
+        || values.contains_key("permalink_structure")
+    {
+        let registry = crate::extensions::Registry::load(db)?;
+        let check = |values: &BTreeMap<&str, String>| {
+            crate::terms::bases::validate(
+                db,
+                &registry,
+                values.get("category_base").map(String::as_str),
+                values.get("tag_base").map(String::as_str),
+                values.get("permalink_structure").map(String::as_str),
+            )
+        };
+        // Prefix collisions are a review item, not permission to hijack a
+        // migrated page or silently discard an existing archive.
+        if let Err(error) = check(&values) {
+            if error.0 != axum::http::StatusCode::CONFLICT {
+                return Err(error);
+            }
+            for key in crate::terms::bases::KEYS {
+                if values.remove(key).is_some() {
+                    report.unsupported_settings.push(key.into());
+                }
+            }
+            if let Err(error) = check(&values) {
+                if error.0 != axum::http::StatusCode::CONFLICT
+                    || values.remove("permalink_structure").is_none()
+                {
+                    return Err(error);
+                }
+                report
+                    .unsupported_settings
+                    .push("permalink_structure".into());
+            }
+        }
     }
     for (k, value) in values {
         db::set(db, k, &value)?;

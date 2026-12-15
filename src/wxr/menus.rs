@@ -65,17 +65,21 @@ fn object_link(
         && (matches!(name, "category" | "post_tag") || state.registry.taxonomies.contains_key(name))
     {
         let target = state.db.query_row(
-            "SELECT t.term_id,t.name,t.slug FROM wxr_objects x JOIN wp_terms t ON t.term_id=x.local_id
+            "SELECT t.term_id,t.name,t.slug,tt.parent FROM wxr_objects x JOIN wp_terms t ON t.term_id=x.local_id
              JOIN wp_term_taxonomy tt ON tt.term_id=t.term_id
              WHERE x.source=? AND x.kind='term' AND x.external_id=? AND tt.taxonomy=?",
             params![state.source, external.to_string(), name],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)),
         ).optional()?;
-        return Ok(target.map(|(id, title, slug)| {
+        return Ok(target.map(|(id, title, slug, parent)| {
             (
                 id,
                 title,
-                format!("{}/{}/{slug}/", state.base, terms::path_name(name)),
+                format!(
+                    "{}{}",
+                    state.base,
+                    terms::term_path(state.db, &state.registry, name, id, parent, &slug)
+                ),
             )
         }));
     }

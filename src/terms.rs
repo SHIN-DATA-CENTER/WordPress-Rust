@@ -10,6 +10,9 @@ use axum::response::Response;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 
+mod archive;
+pub(crate) mod bases;
+pub(crate) use archive::{ancestry, archive_at, by_archive_slug, term_path};
 mod collection;
 pub(crate) use collection::listing_many;
 
@@ -81,7 +84,7 @@ impl Term {
         }
         let mut v = json!({
             "id":self.id,"count":self.count,"description":self.description,
-            "link":format!("{}/{}/{}/",c.base,path_name(&self.tax),self.slug),
+            "link":self.archive_link(c),
             "name":self.name,"slug":self.slug,"taxonomy":self.tax,"meta":{},"_links":links
         });
         if c.registry.hierarchical(&self.tax) {

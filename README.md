@@ -63,6 +63,8 @@ wordpress-rust backup PATH        新規ファイルに DB をバックアップ
 
 管理画面の投稿・固定ページで **Visual editor** を選ぶと、WordPress 7.2 同梱の Gutenberg を読み込みます。段落・見出しなどの編集、標準ブロック記法との切り替え、Rust 側の一部動的ブロック描画に対応しています。既存の HTML や未対応ブロックはソースモードのまま扱います。[範囲と制約](docs/BLOCK-EDITOR.md)
 
+[カテゴリ・分類アーカイブ](docs/OPERATIONS.md#hierarchical-archive-links) では親子の階層を URL に反映し、親の一覧やフィードにも子の投稿が出ます。旧形式の単一スラッグ URL も利用できます。
+
 [クエリーループ](docs/BLOCK-EDITOR.md#paginated-query-loops) は記事本文や同期パターンに配置できます。複数のループごとにページ番号を保持し、件数・範囲・前後リンクを Rust で描画します。アーカイブ全体の継承や JavaScript による部分更新は未対応です。
 
 [一般設定](docs/OPERATIONS.md#site-logo-and-icon) から、メディアの画像をロゴとサイトアイコンに指定できます。独自テーマでは `{{siteLogo}}` または `{{siteLogoImage}}` を配置してください。

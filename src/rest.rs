@@ -162,6 +162,8 @@ pub fn settings(c: &Ctx) -> Result<Value> {
     for (name, option) in [
         ("title", "blogname"),
         ("permalink_structure", "permalink_structure"),
+        ("category_base", "category_base"),
+        ("tag_base", "tag_base"),
         ("description", "blogdescription"),
         ("email", "admin_email"),
         ("date_format", "date_format"),
@@ -267,7 +269,10 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                     db::set(c.db, key, text)?
                 }
                 "theme" => crate::themes::activate(c.db, text)?,
-                "permalink_structure" => {
+                "category_base" | "tag_base" if raw.is_string() => {
+                    db::set(c.db, key, &crate::terms::bases::normalize(key, text)?)?;
+                }
+                "permalink_structure" if raw.is_string() => {
                     crate::permalink::validate(text)?;
                     if c.registry
                         .reserved(text.trim_matches('/').split('/').next().unwrap_or(""))
@@ -290,6 +295,9 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                     )));
                 }
             }
+        }
+        if d.has("permalink_structure") || d.has("category_base") || d.has("tag_base") {
+            crate::terms::bases::validate(c.db, &c.registry, None, None, None)?;
         }
         let front = c.opt("page_on_front", "0")?;
         let blog = c.opt("page_for_posts", "0")?;

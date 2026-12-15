@@ -48,14 +48,9 @@ struct Scope {
     title: String,
 }
 impl Scope {
-    fn term(&mut self, c: &Ctx, tax: &str, id: i64) -> Result<()> {
-        let term = terms::get(c.db, tax, id)?;
-        if c.registry.taxonomies.contains_key(tax) {
-            self.kind = "any".into();
-        }
-        self.query.set(terms::route_name(tax), id);
+    fn term(&mut self, c: &Ctx, term: terms::Term) {
+        self.kind = term.archive_filter(c, &mut self.query).into();
         self.title = term.name;
-        Ok(())
     }
     fn author(&mut self, c: &Ctx, id: i64) -> Result<()> {
         self.title = users::get(c.db, id)?.name;
@@ -89,7 +84,10 @@ impl Scope {
                 let id = positive(r.q.text("p", r.q.text("page_id", "")))?;
                 scope.replies(c, posts::by_id(c.db, id)?)?;
             } else if r.q.has("cat") {
-                scope.term(c, "category", positive(r.q.text("cat", ""))?)?;
+                scope.term(
+                    c,
+                    terms::get(c.db, "category", positive(r.q.text("cat", ""))?)?,
+                );
             } else if r.q.has("category_name") || r.q.has("tag") {
                 let tax = if r.q.has("tag") {
                     "post_tag"
@@ -99,9 +97,8 @@ impl Scope {
                 let slug = r.q.text("tag", r.q.text("category_name", ""));
                 scope.term(
                     c,
-                    tax,
-                    terms::by_slug(c.db, tax, slug)?.ok_or_else(Fault::not_found)?,
-                )?;
+                    terms::by_archive_slug(c, tax, slug)?.ok_or_else(Fault::not_found)?,
+                );
             } else if r.q.has("author") {
                 scope.author(c, positive(r.q.text("author", ""))?)?;
             } else if r.q.has("post_type") {
@@ -124,6 +121,11 @@ impl Scope {
                 }
                 scope.query.set("format", fmt);
             }
+        } else if let Some((term, page)) = terms::archive_at(c, root)? {
+            if let Some(n) = page {
+                scope.query.set("page", n);
+            }
+            scope.term(c, term);
         } else {
             let parts = root.split('/').collect::<Vec<_>>();
             match parts.as_slice() {
@@ -142,14 +144,6 @@ impl Scope {
                         .optional()?
                         .ok_or_else(Fault::not_found)?;
                     scope.author(c, id)?;
-                }
-                [base, slug]
-                    if matches!(*base, "category" | "tag")
-                        || c.registry.taxonomies.contains_key(*base) =>
-                {
-                    let tax = if *base == "tag" { "post_tag" } else { *base };
-                    let id = terms::by_slug(c.db, tax, slug)?.ok_or_else(Fault::not_found)?;
-                    scope.term(c, tax, id)?;
                 }
                 ["search", text] => {
                     scope.query.set("search", *text);

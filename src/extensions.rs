@@ -482,10 +482,11 @@ pub fn install(db: &Connection, raw: &[u8]) -> Result<()> {
         .map_err(|_| Fault::bad("Expected a native v1 plugin manifest, not a script or ZIP."))?;
     db::atomic(db, || {
         let mut entries = installed(db)?;
+        let archives = crate::terms::bases::reserved_roots(db)?;
         for slug in manifest.post_types.keys().chain(manifest.taxonomies.keys()) {
-            if db.query_row("SELECT EXISTS(SELECT 1 FROM wp_posts WHERE post_name=? AND post_type IN ('post','page'))",[slug],|r|r.get::<_,bool>(0))? ||
+            if archives.contains(slug) || db.query_row("SELECT EXISTS(SELECT 1 FROM wp_posts WHERE post_name=? AND post_type IN ('post','page'))",[slug],|r|r.get::<_,bool>(0))? ||
                 db::opt(db,"permalink_structure","")?.trim_matches('/').split('/').next()==Some(slug.as_str()){
-                return Err(Fault::conflict("Route conflicts with an existing post, page or permalink prefix."));
+                return Err(Fault::conflict("Route conflicts with an existing post, page, archive or permalink prefix."));
             }
         }
         entries.push(Installed {

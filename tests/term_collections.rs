@@ -277,7 +277,11 @@ async fn subsite_resource_links_and_embedded_parents_stay_with_their_database() 
     let next = reply.headers["link"].to_str().unwrap();
     assert!(next.starts_with(&format!("<{root}/wp-json/wp/v2/categories?")));
     assert_eq!(page[0]["_embedded"]["up"][0]["name"], "Local");
-    assert_eq!(page[0]["link"], format!("{root}/category/news/"));
+    assert_eq!(page[0]["link"], format!("{root}/category/local/news/"));
+    s.visit("/sites/journal/category/local/news/")
+        .await
+        .expect(200);
+    s.visit("/sites/journal/category/news/").await.expect(200);
     for rel in ["self", "collection", "about", "up", "wp:post_type"] {
         assert!(
             page[0]["_links"][rel][0]["href"]

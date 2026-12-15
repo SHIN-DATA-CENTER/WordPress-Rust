@@ -74,7 +74,7 @@ impl<'a> Provider<'a> {
             ),
             Self::Taxonomies(tax) => {
                 args.push(tax.into());
-                format!("SELECT t.term_id,t.slug FROM wp_terms t JOIN wp_term_taxonomy x USING(term_id) WHERE EXISTS(
+                format!("SELECT t.term_id,t.slug,x.parent FROM wp_terms t JOIN wp_term_taxonomy x USING(term_id) WHERE EXISTS(
                     SELECT 1 FROM wp_term_relationships r JOIN wp_posts p ON p.ID=r.object_id WHERE r.term_taxonomy_id=x.term_taxonomy_id AND {visible}
                 ) AND x.taxonomy=?")
             }
@@ -156,7 +156,11 @@ impl<'a> Provider<'a> {
                     )
                 }
                 Self::Taxonomies(tax) => (
-                    permalink::archive_url(c, terms::path_name(tax), &slug),
+                    format!(
+                        "{}{}",
+                        c.base,
+                        terms::term_path(c.db, &c.registry, tax, id, row.get(2)?, &slug)
+                    ),
                     String::new(),
                 ),
                 Self::Users => (permalink::archive_url(c, "author", &slug), String::new()),

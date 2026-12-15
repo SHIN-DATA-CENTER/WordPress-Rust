@@ -99,6 +99,8 @@ const OPTIONS: &[&str] = &[
     "page_on_front",
     "page_for_posts",
     "permalink_structure",
+    "category_base",
+    "tag_base",
     "blog_public",
     "site_icon",
     "site_logo",

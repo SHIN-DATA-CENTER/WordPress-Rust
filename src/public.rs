@@ -159,10 +159,9 @@ fn tags(c: &Ctx, p: &Post) -> Result<String> {
             let term = terms::get(c.db, tax, id)?;
             write!(
                 out,
-                "<a class=\"term\" href=\"{}/{}/{}/\">{}{}</a>",
+                "<a class=\"term\" href=\"{}{}\">{}{}</a>",
                 c.prefix,
-                terms::path_name(tax),
-                esc(&term.slug),
+                esc(&term.archive_path(c)),
                 if tax == "post_tag" { "#" } else { "" },
                 esc(&term.name)
             )
@@ -374,15 +373,14 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
             } else {
                 "category"
             };
-            let id = if r.q.has("cat") {
-                positive(r.q.text("cat", ""))?
+            let term = if r.q.has("cat") {
+                terms::get(c.db, tax, positive(r.q.text("cat", ""))?)?
             } else {
-                terms::by_slug(c.db, tax, r.q.text("category_name", r.q.text("tag", "")))?
+                terms::by_archive_slug(c, tax, r.q.text("category_name", r.q.text("tag", "")))?
                     .ok_or_else(Fault::not_found)?
             };
-            let term = terms::get(c.db, tax, id)?;
-            q.set(terms::route_name(tax), id);
-            return archive(c, &q, &term.name, "post", "/");
+            let kind = term.archive_filter(c, &mut q);
+            return archive(c, &q, &term.name, kind, &term.archive_path(c));
         }
         if r.q.has("p") || r.q.has("page_id") {
             return single(
@@ -418,6 +416,13 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
         }
         return archive(c, &q, "Latest stories", "post", "/");
     }
+    if let Some((term, page)) = terms::archive_at(c, path)? {
+        if let Some(n) = page {
+            q.set("page", n);
+        }
+        let kind = term.archive_filter(c, &mut q);
+        return archive(c, &q, &term.name, kind, &term.archive_path(c));
+    }
     let parts: Vec<_> = path.split('/').collect();
     match parts.as_slice() {
         ["robots.txt"] => Ok(content(
@@ -437,23 +442,6 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
         }
         [kind] if c.registry.types.contains_key(*kind) => {
             archive(c, &q, &c.registry.types[*kind], kind, &r.path)
-        }
-        [tax, slug] if c.registry.taxonomies.contains_key(*tax) => {
-            let id = terms::by_slug(c.db, tax, slug)?.ok_or_else(Fault::not_found)?;
-            let term = terms::get(c.db, tax, id)?;
-            q.set(tax, id);
-            archive(c, &q, &term.name, "any", &r.path)
-        }
-        [t @ ("category" | "tag"), slug] => {
-            let tax = if *t == "category" {
-                "category"
-            } else {
-                "post_tag"
-            };
-            let id = terms::by_slug(c.db, tax, slug)?.ok_or_else(Fault::not_found)?;
-            let term = terms::get(c.db, tax, id)?;
-            q.set(terms::route_name(tax), id);
-            archive(c, &q, &term.name, "post", &r.path)
         }
         ["author", slug] => {
             let (id, name): (i64, String) =

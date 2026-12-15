@@ -79,6 +79,25 @@ Additional whole-segment tags: `%author%`, `%category%`, `%hour%`, `%minute%`, `
 
 A page path is resolved one public parent at a time. `/map/north/` and `/atlas/north/` can coexist with `/north/`. A second sibling receives a suffix such as `north-2`. `/?pagename=atlas/north` uses the full path; a bare ambiguous child name never picks a random record. Root pages and posts still share the native unprefixed namespace. Moving or renaming a published parent records redirects for its published descendants. Permanently deleting a parent moves children up and resolves sibling collisions. When an ancestor is not public, a still-published child's canonical URL uses its numeric ID instead of exposing the ancestor or shadowing a root URL.
 
+## Hierarchical archive links
+
+A nested category such as **Weather → Winter → Snow** publishes its [term link](https://developer.wordpress.org/reference/functions/get_term_link/) as `/category/weather/winter/snow/`. The REST term representation, post terms, category blocks, navigation items pointing to a term, feeds and XML sitemap use the same hierarchy. Registered hierarchical taxonomies use their own archive prefix. Paths are UTF-8 percent encoded and scoped to the current site.
+
+- `/category/weather/` includes published items under Winter and Snow. `/?cat=ID`, `/?category_name=weather/winter` and a scoped `/feed/` use the same descendant filter. REST `?categories=ID` still selects direct assignments; use [structured filters](REST.md) for descendants.
+- Human-readable `/page/2/` and `?paged=2` work within the archive. A real nested term with the exact slugs `page/2` takes precedence. Generated page links use the unambiguous query form.
+- Older flat links such as `/category/snow/` remain usable because this importer requires unique slugs within each taxonomy. Explicit paths require the full, current lineage. Reparenting does not retain stale ancestor paths. Tags stay flat.
+- Ancestor work is bounded to 64 parents and descendant filters to 1,000 terms. Corrupt chains fall back to leaf links instead of inferring another parent. These rules are not a general WordPress rewrite engine or support for identically named child slugs in one taxonomy.
+
+See [WordPress category path lookup](https://developer.wordpress.org/reference/functions/get_category_by_path/) and the pinned [taxonomy query source](../wp-includes/class-wp-tax-query.php). Run `cargo test --test term_archives --test term_collections`.
+
+### Custom category and tag bases
+
+In **Settings** set **Category base** to `library/topics` and **Tag base** to `library/labels`, then save. The corresponding administrator-only REST `settings` keys are `category_base` and `tag_base`. Clear a field to restore the default. As in the [WordPress permalink screen](https://wordpress.org/documentation/article/settings-permalinks-screen/), these are local path prefixes, not complete URLs.
+
+- Use one to four normalized slug segments, up to 240 UTF-8 bytes total. Outer slashes are optional. Japanese slugs and their UTF-8 percent-encoded equivalents are accepted.
+- The final pair is checked together. Shared leading segments are allowed, but one base cannot equal or enclose the other. Reserved system prefixes, occupied root posts/pages and registered extension routes are rejected. An invalid update rolls back the whole settings request.
+- The default `/category/` and `/tag/` aliases continue to work, but retired custom prefixes are not saved as redirects. If changing a live migration, review external links first. Wildcards, plugin rewrite rules and ambiguity with arbitrary dynamic permalink structures are not resolved.
+
 ## Feeds and sitemap discovery
 
 The [WordPress feed formats](https://developer.wordpress.org/advanced-administration/wordpress/feeds/) are served as XML by Rust. Site, archive and comment examples:

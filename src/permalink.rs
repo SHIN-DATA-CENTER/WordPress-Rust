@@ -86,21 +86,11 @@ fn chain(db: &Connection, p: &Post) -> Result<Option<String>> {
     Ok(Some(path.join("/")))
 }
 fn category(db: &Connection, p: &Post) -> Result<String> {
-    let mut id = terms::relationships(db, p.id, "category")?
+    let id = terms::relationships(db, p.id, "category")?
         .into_iter()
         .min()
         .unwrap_or(positive(&db::opt(db, "default_category", "1")?)?);
-    let mut path = vec![];
-    while id != 0 {
-        if path.len() >= 64 {
-            return Err(Fault::conflict("Category hierarchy too deep."));
-        }
-        let term = terms::get(db, "category", id)?;
-        path.push(term.slug);
-        id = term.parent;
-    }
-    path.reverse();
-    Ok(path.join("/"))
+    terms::ancestry(db, "category", id)
 }
 pub fn relative(c: &Ctx, p: &Post) -> Result<String> {
     if c.registry.types.contains_key(&p.kind) && p.status == "publish" {
@@ -162,13 +152,15 @@ pub fn relative(c: &Ctx, p: &Post) -> Result<String> {
     }
     Ok(v)
 }
-pub(crate) fn archive_url(c: &Ctx, resource: &str, slug: &str) -> String {
+pub(crate) fn archive_path(resource: &str, slug: &str) -> String {
     format!(
-        "{}/{}/{}/",
-        c.base,
-        resource,
+        "/{}/{}/",
+        utf8_percent_encode(resource, PATH),
         utf8_percent_encode(slug, PATH)
     )
+}
+pub(crate) fn archive_url(c: &Ctx, resource: &str, slug: &str) -> String {
+    format!("{}{}", c.base, archive_path(resource, slug))
 }
 pub fn link(c: &Ctx, p: &Post) -> Result<String> {
     let path = relative(c, p)?;

@@ -123,15 +123,7 @@ impl Destination {
                     Err(Fault(StatusCode::NOT_FOUND, _, _)) => return Ok(None),
                     Err(e) => return Err(e),
                 };
-                (
-                    Some(format!(
-                        "{}/{}/{}/",
-                        c.base,
-                        terms::path_name(entity),
-                        term.slug
-                    )),
-                    term.name,
-                )
+                (Some(term.archive_link(c)), term.name)
             }
             "post-type-archive" => {
                 let Some(title) = c.registry.types.get(entity) else {

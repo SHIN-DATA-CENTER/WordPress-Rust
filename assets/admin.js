@@ -790,6 +790,9 @@
       ${select('language',t('Site language'),[['en_US','English'],['ja','日本語']],s.language)}
       ${select('start_of_week',t('Week starts on'),['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].map((day,i)=>[i,t(day)]),s.start_of_week)}
       ${input('permalink_structure',t('Permalink format (blank for plain links)'),s.permalink_structure)}
+      ${input('category_base',t('Category base'),s.category_base,'text','maxlength="240" placeholder="category"')}
+      ${input('tag_base',t('Tag base'),s.tag_base,'text','maxlength="240" placeholder="tag"')}
+      <p>${e(t('Use local paths like library/topics. Blank restores the default.'))}</p>
       ${input('posts_per_page',t('Posts per page'),s.posts_per_page,'number','min="1" max="100" required')}
       ${input('posts_per_rss',t('Items per feed'),s.posts_per_rss,'number','min="1" max="100" required')}
       ${select('rss_use_excerpt',t('Feed content'),[[false,t('Full articles')],[true,t('Excerpts only')]],s.rss_use_excerpt)}

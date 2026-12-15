@@ -405,10 +405,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 let mut out = vec![];
                 for id in terms::relationships(c.db, p.id, tax)?.into_iter().take(100) {
                     let t = terms::get(c.db, tax, id)?;
-                    out.push(link(
-                        &format!("{}/{}/{}/", c.base, terms::path_name(tax), t.slug),
-                        &t.name,
-                    ));
+                    out.push(link(&t.archive_link(c), &t.name));
                 }
                 s = out.join(&esc(a["separator"].as_str().unwrap_or(", ")))
             }
@@ -455,15 +452,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 q.set("hide_empty", !yes(&a["showEmpty"]));
                 write!(s, "<ul class=\"wp-block-{k}\">").unwrap();
                 for t in terms::listing(c, tax, &q)?.1 {
-                    write!(
-                        s,
-                        "<li>{}",
-                        link(
-                            &format!("{}/{}/{}/", c.base, terms::path_name(tax), t.slug),
-                            &t.name
-                        )
-                    )
-                    .unwrap();
+                    write!(s, "<li>{}", link(&t.archive_link(c), &t.name)).unwrap();
                     if yes(&a["showPostCounts"]) || yes(&a["showTagCounts"]) {
                         write!(s, " ({})", t.count).unwrap();
                     }

@@ -101,6 +101,11 @@ pub(crate) fn unique_slug_registered(
         }
         _ => "SELECT EXISTS(SELECT 1 FROM wp_posts WHERE post_name=?1 AND ID<>?2 )",
     };
+    let archive_roots = if kind == "post" || kind == "page" && parent == 0 {
+        Some(crate::terms::bases::reserved_roots(db)?)
+    } else {
+        None
+    };
     let mut occupied = db.prepare_cached(query)?;
     for i in 1..=10000 {
         let s = if i == 1 {
@@ -108,7 +113,12 @@ pub(crate) fn unique_slug_registered(
         } else {
             format!("{root}-{i}")
         };
-        if reserved.contains(&s.as_str()) || registry.reserved(&s) {
+        if reserved.contains(&s.as_str())
+            || registry.reserved(&s)
+            || archive_roots
+                .as_ref()
+                .is_some_and(|roots| roots.contains(&s))
+        {
             continue;
         }
         let taken = if matches!(kind, "post" | "page") {

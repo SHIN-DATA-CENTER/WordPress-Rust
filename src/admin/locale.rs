@@ -191,6 +191,13 @@ const JAPANESE: &[(&str, &str, &str)] = &[
         "Permalink format (blank for plain links)",
         "パーマリンク形式（基本形式の場合は空欄）",
     ),
+    ("settings", "Category base", "カテゴリーベース"),
+    ("settings", "Tag base", "タグベース"),
+    (
+        "settings",
+        "Use local paths like library/topics. Blank restores the default.",
+        "library/topics のようなサイト内パスを指定します。空欄で既定値に戻ります。",
+    ),
     ("settings", "Posts per page", "1ページに表示する投稿数"),
     ("settings", "Items per feed", "フィードに表示する投稿数"),
     ("settings", "Feed content", "フィードの表示内容"),
