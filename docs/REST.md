@@ -41,3 +41,26 @@ See [Term collections](REST-TERMS.md) for taxonomy-specific visibility, direct a
 For clients unable to issue normal verbs, submit **POST** to the resource with one `X-HTTP-Method-Override` header or one `_method` query parameter (`PUT`, `PATCH`, or `DELETE`). The underlying endpoint still enforces the ordinary origin, authentication, nonce and role checks. Overrides on GET are refused, and no JavaScript callback/JSONP mode is provided.
 
 The implementation is not a complete reproduction of WordPress schemas, compound queries, PHP hooks, route filters, error shapes, CORS, client discovery or provider-specific embed behavior. The [official global-parameter](https://developer.wordpress.org/rest-api/using-the-rest-api/global-parameters/), [pagination](https://developer.wordpress.org/rest-api/using-the-rest-api/pagination/) and [search](https://developer.wordpress.org/rest-api/reference/search-results/) references describe upstream, not a guarantee of full parity. See `tests/transport.rs` and `tests/rest.rs` for executable examples.
+
+## Batch writes
+
+`POST /wp-json/batch/v1` runs up to 25 local writes for an authenticated user. `OPTIONS` returns the request shape; inspect `endpoints[].allow_batch.v1` on the individual write endpoints. Use an interactive REST nonce or an application password on the **outer** request. `/?rest_route=/batch/v1` and outer `_envelope` also work. The inner paths start with `/wp/v2/` even for a subsite. No network request, cross-site dispatch, arbitrary header forwarding or nested batch occurs.
+
+Example with only unpublished drafts; as usual, retries of a create are not idempotent:
+
+```json
+{
+  "validation": "require-all-validate",
+  "requests": [
+    { "path": "/wp/v2/posts", "body": { "title": "Field journal", "status": "draft" } },
+    { "method": "POST", "path": "/wp/v2/pages", "body": { "title": "About", "status": "draft" } }
+  ]
+}
+```
+
+- The maximum JSON body size is 2 MiB. The outer structure, supported write methods and maximum count are checked before execution. The allowed resources are posts, pages, categories and tags. POST creates on a collection. POST, PUT and PATCH update an item identified by a numeric path suffix. DELETE targets items only; term deletion requires explicit `force=true`. Use the current post/page `version` on edits and deletes to detect conflicts. Pass deletion flags in the query **or** the body, not both. Other writes take fields only in the body. For credentials, extension fields, media, user changes and history operations, use the individual route instead.
+- The outer status is **207**, not a success indication for every item. Inspect `responses` in request order; each entry carries `status`, selected headers and the actual endpoint's `body`. `normal` runs the eligible items even if another item has invalid parameters. `require-all-validate` first checks routes and supported argument shapes. If that phase fails it returns `failed: "validation"`, the offending errors and `null` for valid entries, with **no writes**. A malformed outer request is instead a single 400 or 413.
+- This is **not an all-or-nothing transaction**. Permissions, object existence, conflicts, date and record constraints are enforced by the ordinary endpoint on each execution. Each successful item commits separately. A later failure does not undo it. Once 16 MiB of result bodies have accumulated, the crossing receipt is retained; further eligible entries return 413 without execution. Split larger batches. Never blindly resend a partially completed batch.
+- Only an optional JSON `Accept` or `Content-Type` descriptor is recognized on a subrequest. Batch credentials, origin and site come only from the authenticated outer request. There is no general HTTP proxy, method tunneling inside a batch or automatic retry.
+
+See the [WordPress Core framework](https://make.wordpress.org/core/2020/11/20/rest-api-batch-framework-in-wordpress-5-6/), [server reference](https://developer.wordpress.org/reference/classes/wp_rest_server/serve_batch_request_v1/) and [pinned 7.2 server source](../wp-includes/rest-api/class-wp-rest-server.php). The native allowlist is intentionally narrower. Regression coverage: `cargo test --locked --test rest_batch`.

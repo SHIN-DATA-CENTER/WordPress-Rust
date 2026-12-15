@@ -81,6 +81,13 @@ impl Resource {
                 "methods":group, "args":post_schema::arguments(kind,self,group[0]),
             })).collect::<Vec<_>>(),
         });
+        if matches!(self, Collection | Item)
+            && let Some(entries) = route["endpoints"].as_array_mut()
+        {
+            for entry in entries.iter_mut().skip(1) {
+                entry["allow_batch"] = json!({"v1":true});
+            }
+        }
         if self == Collection {
             route["_links"] = json!({"self":[{"href":format!("{}/wp-json/wp/v2/{}", c.base,posts::endpoint(kind))}]});
         }

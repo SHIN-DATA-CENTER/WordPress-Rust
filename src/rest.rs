@@ -10,6 +10,7 @@ use crate::{
 use axum::{http::HeaderValue, response::Response};
 use serde_json::{Value, json};
 
+mod batch;
 mod post_routes;
 mod post_schema;
 mod search;
@@ -139,9 +140,16 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
                 json!({"namespace":"wp/v2","methods":methods(group)})
         }
     }
+    for ep in ["categories", "tags"] {
+        let base = format!("/wp/v2/{ep}");
+        let key = format!(r"{base}/(?P<id>[\d]+)");
+        routes[&base]["endpoints"] = batch::term_endpoints(false);
+        routes[&key]["endpoints"] = batch::term_endpoints(true);
+    }
     if namespace {
         return Ok(json!({"namespace":"wp/v2","routes":routes}));
     }
+    routes["/batch/v1"] = batch::describe();
     let mut info = json!({"name":c.opt("blogname","")?,"description":c.opt("blogdescription","")?,"url":c.base,"home":c.base,
         "gmt_offset":c.clock.zone.hours(),"timezone_string":c.clock.zone.name(),"namespaces":["wp/v2"],"authentication":{},"routes":routes,
         "_links":{"help":[{"href":"https://developer.wordpress.org/rest-api/"}]}});
@@ -370,6 +378,9 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
 }
 fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     let path = r.path.trim_end_matches('/');
+    if path == "/wp-json/batch/v1" {
+        return batch::route(c, r);
+    }
     if matches!(path, "/wp-json" | "/wp-json/wp/v2") && r.read() {
         return Ok(ok(r.q.project(index(
             c,
@@ -404,6 +415,9 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
         return Err(Fault::denied());
     }
     if r.method == axum::http::Method::OPTIONS {
+        if matches!(ep, "categories" | "tags") {
+            return batch::term_options(c, r, rest);
+        }
         let m = if ep == "plugins" && rest.is_empty() {
             vec!["GET"]
         } else {
