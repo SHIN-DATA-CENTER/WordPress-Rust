@@ -77,6 +77,8 @@ wordpress-rust backup PATH        新規ファイルに DB をバックアップ
 
 ## WordPress からのコンテンツ移行
 
+移行前の[プラグイン由来データの棚卸し](docs/PLUGIN-INVENTORY.md)は `plugin-inventory wxr FILE` または `plugin-inventory mysql FILE [--prefix wp_]`。DB を開かず、項目名・値を表示せず、ACF の参照候補や WooCommerce 系の対象外テーブルなどを件数で確認できます。プラグインを実行・変換する機能ではありません。
+
 MySQL / MariaDB の既存 SQL ダンプは [オフライン移行ガイド](docs/MYSQL-IMPORT.md) の `import-mysql` を利用できます。DB サーバーに直接接続せず、ローカルファイルから読み取り、Rust 版の SQLite に取り込みます。実行前に `--dry-run` で件数・未対応項目を確認してください。
 
 Rust 版同士では [WXR と添付ファイルをまとめた移行](docs/MIGRATION.md#portable-media-bundles) ができます。`export-bundle NEW_DIR` → `verify-bundle DIR` → 移行先で `import-bundle DIR --dry-run`。件数と未解決リンクを確認し、問題なければ `--dry-run` を外します。非公開本文や個人情報を含み、暗号化されません。DB の完全な複製には `backup` を使ってください。

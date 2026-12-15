@@ -89,6 +89,60 @@ fn sticky(raw: &str) -> Result<HashSet<i64>> {
     Ok(list)
 }
 type OptionsMap<'a> = HashMap<&'a str, &'a str>;
+fn transient(row: &Row) -> bool {
+    row.text("post_status") == "auto-draft"
+        || matches!(
+            row.text("post_type"),
+            "customize_changeset"
+                | "oembed_cache"
+                | "user_request"
+                | "wp_font_face"
+                | "wp_font_family"
+        )
+}
+pub(crate) fn inventory(input: &str, prefix: &str) -> Result<crate::plugin_inventory::Inventory> {
+    let mut info = crate::plugin_inventory::Mysql::default();
+    let dump = sql::read_mode(input, prefix, Some(&mut info))?;
+    info.ignored_inserts = dump.ignored_inserts;
+    info.excluded_options = dump.discarded_options;
+    let mut report = crate::plugin_inventory::Inventory::new("mysql");
+    let posts = keyed(dump.rows("posts"), "id")?;
+    for post in posts.values() {
+        report.post(post.text("post_type"));
+    }
+    for (id, group) in groups(dump.rows("postmeta"), "post_id")? {
+        let kind = match posts.get(&id) {
+            Some(post) if post.text("post_type") != "revision" && !transient(post) => {
+                post.text("post_type")
+            }
+            _ => {
+                info.postmeta_without_importable_owner += group.len();
+                ""
+            }
+        };
+        report.postmeta.owner(
+            kind,
+            group
+                .iter()
+                .map(|row| (row.text("meta_key"), row.text("meta_value"))),
+        );
+    }
+    for (meta, table, key) in [
+        (&mut report.termmeta, "termmeta", "term_id"),
+        (&mut report.commentmeta, "commentmeta", "comment_id"),
+    ] {
+        for group in groups(dump.rows(table), key)?.values() {
+            meta.owner(
+                "",
+                group
+                    .iter()
+                    .map(|row| (row.text("meta_key"), row.text("meta_value"))),
+            );
+        }
+    }
+    report.mysql = Some(info);
+    Ok(report)
+}
 fn to_wxr(dump: &Dump, source: &str, opts: &OptionsMap, report: &mut Report) -> Result<String> {
     let mut out = wxr::header();
     tag(&mut out, "link", source);
@@ -144,16 +198,7 @@ fn to_wxr(dump: &Dump, source: &str, opts: &OptionsMap, report: &mut Report) -> 
         if row.text("post_type") == "revision" {
             continue;
         }
-        if row.text("post_status") == "auto-draft"
-            || matches!(
-                row.text("post_type"),
-                "customize_changeset"
-                    | "oembed_cache"
-                    | "user_request"
-                    | "wp_font_face"
-                    | "wp_font_family"
-            )
-        {
+        if transient(row) {
             report.ignored_transient_posts += 1;
             continue;
         }

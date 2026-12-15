@@ -75,7 +75,7 @@ pub struct Registry {
     fields: Map<String, Fields>,
     reserved: Set<String>,
 }
-fn id_ok(s: &str, max: usize) -> bool {
+pub(crate) fn id_ok(s: &str, max: usize) -> bool {
     s.len() <= max
         && s.starts_with(|c: char| c.is_ascii_lowercase())
         && s.bytes()

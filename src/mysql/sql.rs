@@ -1,6 +1,9 @@
 //! A bounded reader of *data literals*, not an SQL interpreter. No source text
 //! is ever passed to SQLite or to a shell. See docs/MYSQL-IMPORT.md.
-use crate::error::{Fault, Result};
+use crate::{
+    error::{Fault, Result},
+    plugin_inventory::Mysql,
+};
 use std::collections::{BTreeMap, HashSet};
 
 const ROW_LIMIT: usize = 200_000;
@@ -264,7 +267,12 @@ impl Reader<'_> {
             }
         }
     }
-    fn insert(&mut self, dump: &mut Dump, prefix: &str) -> Result<()> {
+    fn insert(
+        &mut self,
+        dump: &mut Dump,
+        prefix: &str,
+        mut inventory: Option<&mut Mysql>,
+    ) -> Result<()> {
         if !self.word()?.eq_ignore_ascii_case("INTO") {
             return Err(self.error());
         }
@@ -275,6 +283,18 @@ impl Reader<'_> {
             .copied()
         else {
             dump.ignored_inserts += 1;
+            if let Some(info) = inventory {
+                match table.strip_prefix(prefix) {
+                    Some(
+                        "wc_orders"
+                        | "wc_order_addresses"
+                        | "wc_order_operational_data"
+                        | "wc_orders_meta",
+                    ) => info.woo_hpos_inserts += 1,
+                    Some("usermeta") => info.usermeta_inserts += 1,
+                    _ => (),
+                }
+            }
             return self.skip_statement();
         };
         let defaults = schema.split_ascii_whitespace().collect::<Vec<_>>();
@@ -308,6 +328,17 @@ impl Reader<'_> {
                 }
                 let keep = match (name, field) {
                     (_, None) => false,
+                    // A separate projection, even for reordered complete inserts:
+                    // no account, content, password or option values in inventory rows.
+                    (_, Some(key)) if inventory.is_some() => match name {
+                        "posts" => matches!(key, "id" | "post_type" | "post_status"),
+                        "postmeta" | "termmeta" | "commentmeta" => matches!(
+                            key,
+                            "post_id" | "term_id" | "comment_id" | "meta_key" | "meta_value"
+                        ),
+                        "options" => key == "option_name",
+                        _ => false,
+                    },
                     ("users", Some(key)) => {
                         matches!(key, "id" | "user_login" | "user_email" | "display_name")
                     }
@@ -332,6 +363,13 @@ impl Reader<'_> {
             }
             if name == "options" && !OPTIONS.contains(&row.text("option_name")) {
                 dump.discarded_options += 1;
+                if let Some(info) = inventory.as_deref_mut()
+                    && ["acf_", "woocommerce_", "wc_", "wpseo", "yoast_"]
+                        .iter()
+                        .any(|prefix| row.text("option_name").starts_with(prefix))
+                {
+                    info.plugin_like_excluded_options += 1;
+                }
             } else {
                 if row.values().any(|s| {
                     s.bytes()
@@ -351,6 +389,13 @@ impl Reader<'_> {
     }
 }
 pub(super) fn read(input: &str, prefix: &str) -> Result<Dump> {
+    read_mode(input, prefix, None)
+}
+pub(super) fn read_mode(
+    input: &str,
+    prefix: &str,
+    mut inventory: Option<&mut Mysql>,
+) -> Result<Dump> {
     if input.len() as u64 > FILE_LIMIT
         || prefix.is_empty()
         || prefix.len() > 64
@@ -374,7 +419,7 @@ pub(super) fn read(input: &str, prefix: &str) -> Result<Dump> {
             continue;
         }
         match reader.word()?.to_ascii_uppercase().as_str() {
-            "INSERT" => reader.insert(&mut dump, prefix)?,
+            "INSERT" => reader.insert(&mut dump, prefix, inventory.as_deref_mut())?,
             "SET" | "LOCK" | "UNLOCK" | "DROP" | "ALTER" | "CREATE" | "START" | "COMMIT"
             | "BEGIN" => {
                 reader.skip_statement()?;

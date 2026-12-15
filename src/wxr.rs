@@ -160,11 +160,14 @@ fn local_file(root: &Path, relative: &str) -> Result<Option<Vec<u8>>> {
     }
     Ok(Some(limited_read(&checked, MAX_FILE)?))
 }
+pub(crate) fn retained_key(key: &str) -> bool {
+    !key.is_empty() && key != "_edit_lock" && !key.starts_with("_wpr_")
+}
+fn raw_meta(n: Element, tag: &'static str) -> impl Iterator<Item = (String, String)> {
+    children(n, Some(WP), tag).map(|m| (field(m, "meta_key"), field(m, "meta_value")))
+}
 fn meta(n: Element, tag: &'static str) -> Vec<(String, String)> {
-    children(n, Some(WP), tag)
-        .map(|m| (field(m, "meta_key"), field(m, "meta_value")))
-        .filter(|(k, _)| !k.is_empty() && k != "_edit_lock" && !k.starts_with("_wpr_"))
-        .collect()
+    raw_meta(n, tag).filter(|(k, _)| retained_key(k)).collect()
 }
 fn metadata(m: &[(String, String)], k: &str) -> String {
     m.iter()
@@ -796,6 +799,57 @@ pub fn import(
     }
     Ok(report)
 }
+fn document(text: &str) -> Result<Document<'_>> {
+    if text.len() as u64 > MAX_XML {
+        return Err(Fault::bad("WXR is too large."));
+    }
+    Document::parse_with_options(
+        text,
+        ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: 1_000_000,
+            ..Default::default()
+        },
+    )
+    .map_err(|_| Fault::bad("Malformed or unsupported WXR XML."))
+}
+fn channel(root: Element<'_>) -> Result<Element<'_>> {
+    let channel = children(root, None, "channel")
+        .next()
+        .ok_or_else(|| Fault::bad("Missing WXR channel."))?;
+    if field(channel, "wxr_version") != "1.2" {
+        return Err(Fault::bad("Expected WordPress WXR 1.2."));
+    }
+    Ok(channel)
+}
+pub(crate) fn inventory(text: &str) -> Result<crate::plugin_inventory::Inventory> {
+    fn count(
+        result: &mut crate::plugin_inventory::Metadata,
+        kind: &str,
+        n: Element,
+        tag: &'static str,
+    ) {
+        let rows = raw_meta(n, tag).collect::<Vec<_>>();
+        result.owner(kind, rows.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    }
+    let doc = document(text)?;
+    let channel = channel(doc.root_element())?;
+    let mut report = crate::plugin_inventory::Inventory::new("wxr");
+    for tag in ["category", "tag", "term"] {
+        for term in children(channel, Some(WP), tag) {
+            count(&mut report.termmeta, "", term, "termmeta");
+        }
+    }
+    for item in children(channel, None, "item") {
+        let kind = field(item, "post_type");
+        report.post(&kind);
+        count(&mut report.postmeta, &kind, item, "postmeta");
+        for comment in children(item, Some(WP), "comment") {
+            count(&mut report.commentmeta, "", comment, "commentmeta");
+        }
+    }
+    Ok(report)
+}
 pub(crate) fn import_in_transaction(
     db: &Connection,
     base: &str,
@@ -808,24 +862,8 @@ pub(crate) fn import_in_transaction(
     if db.is_autocommit() {
         return Err(Fault::conflict("An import transaction is required."));
     }
-    if text.len() as u64 > MAX_XML {
-        return Err(Fault::bad("WXR is too large."));
-    }
-    let doc = Document::parse_with_options(
-        text,
-        ParsingOptions {
-            allow_dtd: false,
-            nodes_limit: 1_000_000,
-            ..Default::default()
-        },
-    )
-    .map_err(|_| Fault::bad("Malformed or unsupported WXR XML."))?;
-    let channel = children(doc.root_element(), None, "channel")
-        .next()
-        .ok_or_else(|| Fault::bad("Missing WXR channel."))?;
-    if field(channel, "wxr_version") != "1.2" {
-        return Err(Fault::bad("Expected WordPress WXR 1.2."));
-    }
+    let doc = document(text)?;
+    let channel = channel(doc.root_element())?;
     let mut source = field(channel, "base_blog_url");
     if source.is_empty() {
         source = value(channel, None, "link")
