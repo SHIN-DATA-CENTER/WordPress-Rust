@@ -365,3 +365,8 @@ td button,.photos button {padding:.35rem .55rem;font-size:.85rem}
 @media (max-width:500px) {
  .wp-block-latest-posts__list.is-grid:not(.columns-1) {grid-template-columns:1fr}
 }
+.wp-block-breadcrumbs ol {list-style:none;display:flex;flex-wrap:wrap;gap:.35rem;padding-inline-start:0}
+.wp-block-breadcrumbs .wpr-separator {margin-inline-end:.35rem;opacity:.7}
+.wp-block-post-time-to-read.has-text-align-right {text-align:right}
+.wp-block-post-time-to-read.has-text-align-left {text-align:left}
+.wp-block-post-time-to-read.has-text-align-center {text-align:center}

@@ -4,7 +4,7 @@ use crate::terms::Term;
 use std::{collections::HashMap, fmt::Write};
 
 const MAX_DEPTH: usize = 12;
-fn label(s: &str) -> String {
+pub(super) fn label(s: &str) -> String {
     // Names are data, not shortcode source.
     esc(s).replace('[', "&#91;").replace(']', "&#93;")
 }

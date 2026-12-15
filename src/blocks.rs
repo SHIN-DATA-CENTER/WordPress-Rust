@@ -2,11 +2,14 @@
 mod archives;
 mod author;
 mod bindings;
+mod breadcrumbs;
 pub(crate) mod controls;
 mod latest;
 mod menus;
 mod query_loop;
+mod reading;
 mod term_lists;
+mod term_query;
 use crate::{
     auth::Role,
     data::{Data, esc},
@@ -107,6 +110,8 @@ const DYNAMIC: &[&str] = &[
     "loginout",
     "post-title",
     "post-date",
+    "post-time-to-read",
+    "breadcrumbs",
     "post-author",
     "post-author-name",
     "post-author-biography",
@@ -123,6 +128,11 @@ const DYNAMIC: &[&str] = &[
     "page-list",
     "tag-cloud",
     "categories",
+    "terms-query",
+    "term-template",
+    "term-name",
+    "term-count",
+    "term-description",
     "archives",
     "calendar",
     "latest-comments",
@@ -197,9 +207,11 @@ struct Renderer<'a, 'b> {
     operations: usize,
     shortcode_budget: usize,
     pages: query_loop::Request,
+    reading: reading::Cache,
     forms: controls::Forms,
     overrides: bindings::Overrides,
     inside_row: bool,
+    term_scope: Option<term_query::Scope>,
 }
 impl<'a, 'b> Renderer<'a, 'b> {
     fn new(c: &'a Ctx<'b>) -> Self {
@@ -211,9 +223,11 @@ impl<'a, 'b> Renderer<'a, 'b> {
             operations: 512,
             shortcode_budget: crate::extensions::shortcode::LIMIT,
             pages: query_loop::Request::default(),
+            reading: reading::Cache::default(),
             forms: controls::Forms::default(),
             overrides: bindings::Overrides::default(),
             inside_row: false,
+            term_scope: None,
         }
     }
     fn reserve(&mut self, s: &str) -> Result<()> {
@@ -390,6 +404,13 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 };
                 s = format!("<{tag} class=\"wp-block-{k}\">{body}</{tag}>")
             }
+            "post-time-to-read" => {
+                let row = rows.is_some()
+                    || self.inside_row
+                    || self.refs.first().is_some_and(|id| *id != p.id);
+                s = self.reading(p, a, row)?;
+            }
+            "breadcrumbs" => s = self.breadcrumbs(p, a)?,
             "post-date" => {
                 let binding = bindings::datetime(c, p, a, &self.overrides)?;
                 if binding.as_deref() == Some("") {
@@ -483,6 +504,9 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 }
             }
             "latest-comments" => return self.latest_comments(a),
+            "terms-query" => return self.terms_query(a, inner, p, rows, depth),
+            "term-template" => return self.term_template(inner, p, rows, depth),
+            "term-name" | "term-description" | "term-count" => s = self.term_field(k, a),
             "query" => {
                 if rows.is_some() {
                     return Ok(());
@@ -726,6 +750,15 @@ pub(crate) fn remap(
             "image" | "audio" | "video" | "file" | "cover" => &[("id", "post")],
             "media-text" => &[("mediaId", "post")],
             "gallery" => &[("ids", "post")],
+            "terms-query" => {
+                if let Some(items) = attrs
+                    .get_mut("termQuery")
+                    .and_then(|q| q.get_mut("include"))
+                {
+                    rewrite("term", items)?;
+                }
+                &[]
+            }
             "navigation-link" | "navigation-submenu"
                 if bindings::nav_kind(&attrs) == "post-type" =>
             {

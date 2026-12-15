@@ -39,6 +39,54 @@ Reference: [content boundaries](https://developer.wordpress.org/reference/functi
 - **[Tag cloud](https://developer.wordpress.org/reference/functions/wp_tag_cloud/)** takes 1–100 terms with the most directly assigned published posts and displays them alphabetically (default 45, taxonomy `post_tag`). `showTagCounts` adds direct counts. Sizes use a logarithmic scale with predeclared CSS classes, not arbitrary inline styles. Positive `pt` or `px` endpoints are rounded to the 8–32pt scale; other units fall back to 8pt and 22pt. This is not pixel-identical to PHP themes.
 - `cargo test --test public_lists` exercises saved blocks, admin previews, public routes, registrations, visibility changes, import ID collisions and feeds. The runtime does not call PHP.
 
+## Terms Query
+
+A [Terms Query block](https://wordpress.org/documentation/article/terms-query-block/)
+inside an article or a pattern renders one `core/term-template` card per category,
+tag, or active registered taxonomy term. The surrounding post or Query Loop
+row stays in scope. A template can contain a linked `core/term-name` (paragraph
+or heading levels 1–6), `core/term-description` (plain text), and
+`core/term-count` with round, square, curly, angle, or no brackets. Counts
+refer to published articles, not drafts. Names link to local term archives.
+
+The selection follows the [pinned 7.2 template](../wp-includes/blocks/term-template.php)
+where applicable: `termQuery.taxonomy` defaults to `category`, `hideEmpty` to
+true, `showNested` to false, and `perPage` to 10. Sort by name, ID, slug, count,
+description or term group, ascending or descending. A non-empty `include`
+preserves the chosen order (even children) and removes duplicates. WXR import
+translates those IDs; an unresolved selection never expands to all terms.
+
+Each query is bounded to 100 terms (also for an unlimited request) and the
+existing block render budget. No nested Terms Query, archive inheritance,
+pagination UI, PHP filters, exact block styling or remote term lookups. Empty
+and unknown selections omit the query rather than inventing placeholders.
+Run `cargo test --test terms_query` to exercise public rendering and an actual
+export/import round trip with colliding IDs.
+
+## Breadcrumbs and reading time
+
+The singular content renderer supplies a [Breadcrumbs block](https://wordpress.org/documentation/article/breadcrumbs-block/)
+with home/current visibility, front page opt-in, and a text separator (32
+characters maximum, never CSS). Pages use their public ancestors; posts
+include the configured posts page, then the first assigned category and its
+ancestors, or a tag. Active custom types can use their own archive and
+taxonomies. `prefersTaxonomy` selects registered terms on a page that has a
+taxonomy. Draft, protected and missing parent page trails are omitted. This
+is not an archive, search, paging or 404 template breadcrumb engine.
+
+[Time to Read](https://wordpress.org/documentation/article/time-to-read-block/)
+uses the [7.2 block source](../wp-includes/blocks/post-time-to-read.php):
+`displayMode` is `time` or `words`; `averageReadingSpeed` defaults to 189 per
+minute, and `displayAsRange` defaults to true. English counts words; this
+runtime's Japanese setting counts non-space Unicode scalar values. This is
+an estimate, not an accessibility or language comprehension score. HTML,
+block comments, punctuation and entities follow the corresponding counting
+mode. A split article counts its rendered source segment. Query Loop cards
+load the full published unprotected body once per ID on demand, not a
+4096-character excerpt; the per-render scan budget is 16 MiB. No external
+language service or recursive shortcode expansion is used. Run
+`cargo test --test article_context` for examples.
+
 ## Archives
 
 ```html
