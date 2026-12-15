@@ -12,6 +12,53 @@ Use a privately stored, consistent data-only export from a single site. Ask for 
 - Prefer a minimal export. Never put a dump in the repository: it may contain account hashes, personal information, API keys, sessions and private material even when this reader discards those columns. Post, comment and term metadata can itself be sensitive and is preserved as inert data. Protect the destination and any later WXR exports as carefully as the source.
 - Supported input is uncompressed UTF-8, up to **64 MiB**, 200,000 recognized table rows, 8 MiB per retained value plus the [WXR](MIGRATION.md) document and media limits. Keep enough memory for the dump, mapped rows and intermediate XML. No multiple databases, network-level multisite merge, custom SQL expressions, sql-mode emulation, binary blobs, hex constants or general DDL support. Comments and common schema/session wrappers are skipped; unknown table INSERTs are counted and never executed. Unsupported syntax aborts.
 
+## Optional source permalinks
+
+A dump normally contains no canonical `link` for each item. By default the
+importer maps known numeric links and media, not arbitrary pretty URLs. For
+a complete single-site export using **core** rewrites, first check the old
+site's known URLs and then try this on a disposable empty site:
+
+```text
+wordpress-rust import-mysql export.sql --source-permalinks --dry-run
+```
+
+Use the same prefix, source URL and upload flags as for the real trial below.
+This switch is independent of `--settings`. It uses the **source** post ID,
+stored local `post_date` (never the server clock or a GMT substitute), original
+slug, first category by numeric term ID plus its parents, and public author
+`user_nicename` as needed. The additional author slug projection is used only
+in this mode and never substitutes a login. It does not import passwords.
+Hierarchical pages use original parent IDs, even if a parent occurs later in
+the dump. The original base path and trailing-slash convention are respected.
+See [get_permalink](https://developer.wordpress.org/reference/functions/get_permalink/),
+[get_page_link](https://developer.wordpress.org/reference/functions/get_page_link/)
+and [the pinned source](../wp-includes/link-template.php).
+
+- Review `source_permalinks_indexed` (candidates, not hits),
+  `source_permalinks_unavailable` (eligible posts/pages lacking reliable
+  components) and `source_front_pages_skipped`. Only public unprotected posts
+  and pages qualify. The site root is deliberately never remapped.
+- Selected links pass through [the existing WXR resolver](MIGRATION.md#which-urls-are-updated).
+  Review `content.content_urls_rewritten` and `content.ambiguous_urls`; conflicting
+  targets stay unchanged. Fragments are kept. No query suffix guessing, GUID
+  fallback, source rewrite rules, plugin filters or HTTP requests. This changes
+  links in imported content; it does not create server-wide redirects.
+- The [native permalink subset](OPERATIONS.md#permalinks) must be present in
+  the dump, use whole segments, and end in `%postname%` or `%post_id%`. Incomplete
+  or unsupported structures are refused in this mode. URL components must
+  be simple alphanumeric, hyphen or underscore slugs (also percent-encoded
+  UTF-8). Paths are limited to 64 ancestors and 4096 bytes per absolute URL;
+  the derived URL index is limited to 16 MiB. Do not rely on partial term
+  data, custom redirects or guessed aliases.
+- Compare a representative set of source and target paths after a real
+  isolated trial. Re-importing an already imported item will not rewrite
+  its contents. Start with a fresh site or restore a verified pre-import
+  backup if the first trial omitted this option.
+- `cargo test --test source_permalinks` covers an actual CLI dry run,
+  ID collisions, local/GMT date boundaries, conflicting targets, public
+  HTTP rendering with synthetic rows.
+
 ## Procedure
 
 1. Choose a protected, empty `WP_DATA_DIR`, initialize with `WP_EMPTY=1` and your own admin credentials. Set `WP_ORIGIN` to the intended local review URL. Stop other writers, and make a separately protected backup.

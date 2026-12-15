@@ -108,6 +108,7 @@ const OPTIONS: &[&str] = &[
     "upload_url_path",
 ];
 struct Reader<'a> {
+    source_links: bool,
     bytes: &'a [u8],
     at: usize,
 }
@@ -358,6 +359,7 @@ impl Reader<'_> {
                     },
                     ("users", Some(key)) => {
                         matches!(key, "id" | "user_login" | "user_email" | "display_name")
+                            || self.source_links && key == "user_nicename"
                     }
                     ("options", Some(key)) => matches!(key, "option_name" | "option_value"),
                     ("comments", Some("comment_agent" | "comment_author_ip")) => false,
@@ -414,16 +416,20 @@ pub(super) fn read(input: &str, prefix: &str) -> Result<Dump> {
     read_mode(input, prefix, None)
 }
 pub(super) fn read_mode(input: &str, prefix: &str, inventory: Option<&mut Mysql>) -> Result<Dump> {
-    project(input, prefix, inventory, false)
+    project(input, prefix, inventory, false, false)
 }
 pub(super) fn read_widgets(input: &str, prefix: &str) -> Result<Dump> {
-    project(input, prefix, None, true)
+    project(input, prefix, None, true, false)
+}
+pub(super) fn read_for_links(input: &str, prefix: &str) -> Result<Dump> {
+    project(input, prefix, None, false, true)
 }
 fn project(
     input: &str,
     prefix: &str,
     mut inventory: Option<&mut Mysql>,
     widgets: bool,
+    source_links: bool,
 ) -> Result<Dump> {
     if input.len() as u64 > FILE_LIMIT
         || prefix.is_empty()
@@ -437,6 +443,7 @@ fn project(
         ));
     }
     let mut reader = Reader {
+        source_links,
         bytes: input.trim_start_matches('\u{feff}').as_bytes(),
         at: 0,
     };
@@ -502,6 +509,12 @@ mod tests {
         );
         assert_eq!(parsed.rows("posts")[1].text("post_title"), "日本語");
         assert_eq!(parsed.rows("users")[0].len(), 4);
+        assert!(!parsed.rows("users")[0].contains_key("user_nicename"));
+        let reviewed = read_for_links(s, "wp_").unwrap();
+        let user = &reviewed.rows("users")[0];
+        assert_eq!(user.len(), 5);
+        assert_eq!(user.text("user_nicename"), "member");
+        assert!(!user.contains_key("user_pass") && !user.contains_key("user_activation_key"));
         assert!(parsed.rows("options").is_empty());
         assert!(
             read(

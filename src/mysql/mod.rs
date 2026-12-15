@@ -1,6 +1,7 @@
 //! Offline, single-site WordPress database import from MySQL/MariaDB data dumps.
 //! Accept only inert literal rows; share WordPress object remapping and transaction
 //! semantics with WXR. The source database and its users are never contacted.
+mod source_links;
 mod sql;
 pub mod widgets;
 use self::sql::{Dump, Fields, Row};
@@ -31,6 +32,9 @@ pub struct Report {
     pub revisions: usize,
     pub skipped_existing_revisions: usize,
     pub orphan_revisions: usize,
+    pub source_permalinks_indexed: usize,
+    pub source_permalinks_unavailable: usize,
+    pub source_front_pages_skipped: usize,
     pub missing_relationships: usize,
     pub applied_settings: Vec<String>,
     pub unsupported_settings: Vec<String>,
@@ -39,6 +43,7 @@ pub struct Report {
 pub struct Options<'a> {
     pub prefix: Option<&'a str>,
     pub source_url: Option<&'a str>,
+    pub source_permalinks: bool,
     pub uploads: Option<&'a Path>,
     pub dry_run: bool,
     pub settings: bool,
@@ -144,7 +149,13 @@ pub(crate) fn inventory(input: &str, prefix: &str) -> Result<crate::plugin_inven
     report.mysql = Some(info);
     Ok(report)
 }
-fn to_wxr(dump: &Dump, source: &str, opts: &OptionsMap, report: &mut Report) -> Result<String> {
+fn to_wxr(
+    dump: &Dump,
+    source: &str,
+    opts: &OptionsMap,
+    report: &mut Report,
+    source_permalinks: bool,
+) -> Result<String> {
     let mut out = wxr::header();
     tag(&mut out, "link", source);
     wp(&mut out, "wxr_version", "1.2");
@@ -195,7 +206,21 @@ fn to_wxr(dump: &Dump, source: &str, opts: &OptionsMap, report: &mut Report) -> 
             return Err(Fault::bad("Expanded post data too large."));
         }
     }
-    for (&id, row) in &keyed(dump.rows("posts"), "id")? {
+    let posts = keyed(dump.rows("posts"), "id")?;
+    let links = if source_permalinks {
+        source_links::Source {
+            posts: &posts,
+            authors: &authors,
+            terms: &terms,
+            tax: &taxonomy,
+            relationships: &relationships,
+            options: opts,
+        }
+        .index(source, report)?
+    } else {
+        BTreeMap::new()
+    };
+    for (&id, row) in &posts {
         if row.text("post_type") == "revision" {
             continue;
         }
@@ -218,6 +243,9 @@ fn to_wxr(dump: &Dump, source: &str, opts: &OptionsMap, report: &mut Report) -> 
             .map(|u| u.text("user_login"))
             .unwrap_or("");
         tag(&mut out, "title", row.text("post_title"));
+        if let Some(link) = links.get(&id) {
+            tag(&mut out, "link", link);
+        }
         tag(&mut out, "dc:creator", login);
         tag(&mut out, "guid", row.text("guid"));
         tag(&mut out, "content:encoded", row.text("post_content"));
@@ -534,7 +562,12 @@ fn source_zone(options: &OptionsMap) -> Result<Option<crate::clock::Zone>> {
     .map(Some)
 }
 pub fn import(db: &Connection, base: &str, sql: &str, options: &Options) -> Result<Report> {
-    let dump = sql::read(sql, options.prefix.unwrap_or("wp_"))?;
+    let prefix = options.prefix.unwrap_or("wp_");
+    let dump = if options.source_permalinks {
+        sql::read_for_links(sql, prefix)?
+    } else {
+        sql::read(sql, prefix)?
+    };
     let mut report = Report {
         core_rows: dump.rows,
         ignored_inserts: dump.ignored_inserts,
@@ -568,7 +601,7 @@ pub fn import(db: &Connection, base: &str, sql: &str, options: &Options) -> Resu
             "Specify a valid --source-url or include the home option in the dump.",
         ));
     }
-    let xml = to_wxr(&dump, source, &opts, &mut report)?;
+    let xml = to_wxr(&dump, source, &opts, &mut report, options.source_permalinks)?;
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
     if options.settings
         && db.query_row("SELECT EXISTS(SELECT 1 FROM wp_posts)", [], |r| {
@@ -611,6 +644,7 @@ pub fn command(db: &Connection, base: &str, args: &[String]) -> Result<()> {
         match flag.as_str() {
             "--dry-run" => options.dry_run = true,
             "--settings" => options.settings = true,
+            "--source-permalinks" => options.source_permalinks = true,
             "--prefix" => options.prefix = Some(value()?),
             "--source-url" => options.source_url = Some(value()?),
             "--uploads" => options.uploads = Some(Path::new(value()?)),
