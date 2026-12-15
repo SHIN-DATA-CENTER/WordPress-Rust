@@ -1,5 +1,15 @@
 # Native site operations
 
+## Native DB upgrades
+
+New installs start on schema 2. A v1 database from an earlier **Rust** build is not silently modified by HTTP, check or import. Stop **all** writers and the server before upgrading. Run `wordpress-rust upgrade-db /private/path/before-v2.sqlite` with the correct `WP_DATA_DIR` and `WP_SITE` for each existing site, using a separate new filename for each. This is **not** for a MySQL dump or a PHP WordPress database. The command creates and checks a private SQLite snapshot before applying the migration in a transaction; existing destinations and unknown versions are refused. Run `wordpress-rust check` and inspect a local preview before resuming writes. For rollback, keep the upgraded DB and its sidecars intact, restore a copy of the verified snapshot into a fresh private data directory and run the matching old binary. Keep backups protected like credentials.
+
+## Protected posts and pages
+
+Use the editor's password field or send a `password` string (12+ characters) on an authenticated REST save. Omit the key to retain the current password; send an empty string explicitly to remove it. Private visibility or sticky status cannot be combined with a password. Edit-capable users may view the content. A visitor submits the form at the article URL; the server stores an Argon2id hash and grants one article for an hour using an opaque, HttpOnly cookie. Opening another protected article replaces the active grant in this browser. Password rotation or removal revokes previous grants. Five failures pause new attempts for this post for five minutes; still apply perimeter rate controls.
+
+The title, URL, author and taxonomy remain discoverable. The archive and public REST view withhold body and excerpt from locked readers. Search, feeds and dynamic query blocks omit protected content; associated comments require access. **Media URLs remain public**. This mode is for casual access control, not confidential documents. Passwords are never returned in REST or accepted as query parameters, and WordPress PHP cookies are not imported. See [migration notes](MIGRATION.md) before using WXR.
+
 ## Accounts
 
 ```text

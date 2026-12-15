@@ -937,6 +937,11 @@ pub fn export(db: &Connection, base: &str) -> Result<String> {
             tag(&mut out, "content:encoded", &p.content);
             tag(&mut out, "excerpt:encoded", &p.excerpt);
             wp(&mut out, "post_id", id);
+            let export_status = if p.protected {
+                "private".to_owned()
+            } else {
+                p.status.clone()
+            };
             for (key, v) in [
                 ("post_date", &p.date),
                 ("post_date_gmt", &p.date),
@@ -945,7 +950,7 @@ pub fn export(db: &Connection, base: &str) -> Result<String> {
                 ("comment_status", &p.comments),
                 ("ping_status", &p.pings),
                 ("post_name", &p.slug),
-                ("status", &p.status),
+                ("status", &export_status),
                 ("post_type", &p.kind),
             ] {
                 wp(&mut out, key, v)

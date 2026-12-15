@@ -4,9 +4,9 @@ Baseline: [WordPress 7.2 source](https://github.com/WordPress/WordPress/tree/7.2
 
 | Area | Native implementation in this branch | Gaps |
 |---|---|---|
-| Installation, persistence | CLI or setup-key form, SQLite WAL, per-site file, consistency checks and online backups | Not MySQL/MariaDB storage compatible; do not point it at an existing database |
+| Installation, persistence | CLI or setup-key form, SQLite WAL, per-site file, consistency checks, online backups and [explicit schema upgrades](OPERATIONS.md) | Not MySQL/MariaDB storage compatible; do not point it at an existing database |
 | Login, roles | Argon2id, opaque cookie sessions, REST nonce, revocable scoped-to-user application passwords, five built-in roles, operator-initiated reset, subscriber registration and session revocation | No WordPress cookie or password migration, recovery email or custom capabilities |
-| Posts, pages | Publish, draft, pending, private, scheduled, trash, author, slug, featured image, taxonomy, revision and autosave records | Partial permalink and REST query semantics; no protected post passwords, parity with custom post types or full Gutenberg editing |
+| Posts, pages | Publish, draft, pending, private, scheduled, trash, author, slug, featured image, taxonomy, revision and autosave records, [password protection](OPERATIONS.md) | Partial permalink and REST query semantics; no legacy password cookies, parity with custom post types or full Gutenberg editing |
 | Terms and comments | Categories, tags, relationships, moderation, public reply form | No custom taxonomy registration, pingbacks, moderation email or full anti-spam pipeline |
 | Media | [Multipart and raw upload](OPERATIONS.md), JPEG/PNG/GIF/WebP resizing, non-destructive image edits, selected audio/video formats, byte ranges, PDF downloads and common media shortcodes | Static first frame, no EXIF preservation, transcoding, malware scanning or general embed provider; uploads are public |
 | Admin, themes | Rust-rendered shell, browser JS client, opt-in [official Gutenberg components](BLOCK-EDITOR.md) and two native CSS themes, [TypeScript/JS Theme API v1](THEMES.md), validated Rust layouts, trusted browser assets, CLI install/rollback, admin switching; basic settings and user administration | Not the complete WordPress UI, full block editor, customizer, theme.json pipeline or package updater |

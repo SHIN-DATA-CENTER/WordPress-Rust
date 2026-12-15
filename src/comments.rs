@@ -73,6 +73,12 @@ pub fn listing(c: &Ctx, q: &Data) -> Result<(i64, Vec<Comment>)> {
         q.text("search", ""),
         &["c.comment_author", "c.comment_content"],
     )?;
+    if !c.at_least(Role::Editor) {
+        f.one(
+            "(p.ID=? OR NOT EXISTS(SELECT 1 FROM post_passwords WHERE post_id=p.ID))",
+            c.post_access.unwrap_or(0),
+        );
+    }
     let status = q.text("status", "approve");
     if !matches!(status, "approve" | "approved") || q.text("context", "view") == "edit" {
         c.require(Role::Editor)?;
@@ -106,6 +112,7 @@ pub fn create(c: &Ctx, d: &Data) -> Result<Comment> {
     if !matches!(post.kind.as_str(), "post" | "page")
         || post.status != "publish"
         || post.comments != "open"
+        || !post.unlocked(c)
     {
         return Err(Fault::denied());
     }
@@ -176,7 +183,8 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
             let item = get(c.db, id)?;
             let post = posts::by_id(c.db, item.post)?;
             if !c.at_least(Role::Editor)
-                && (item.status != "approved"
+                && (!post.unlocked(c)
+                    || item.status != "approved"
                     || post.status != "publish"
                     || !matches!(post.kind.as_str(), "post" | "page"))
             {

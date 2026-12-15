@@ -69,6 +69,7 @@ pub struct Ctx<'a> {
     pub base: String,
     pub cookie: String,
     pub user: Option<Actor>,
+    pub post_access: Option<i64>,
 }
 impl Ctx<'_> {
     pub fn actor(&self) -> Result<&Actor> {
@@ -268,6 +269,7 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
     let user = auth::authenticate(&db, &r, &cookie)?;
     let c = Ctx {
         db: &db,
+        post_access: crate::post_access::granted(&db, &cookie, r.header("cookie"))?,
         prefix,
         base,
         cookie,
@@ -277,6 +279,9 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
         return rest::route(&c, &r);
     }
     match r.path.as_str() {
+        "/wp-login.php" if r.q.text("action", "") == "postpass" => {
+            crate::post_access::unlock(&c, &r)
+        }
         "/wp-login.php" => crate::accounts::login(&c, &r),
         p if p.starts_with("/assets/themes/") && r.read() => {
             crate::themes::asset(&c, &p["/assets/themes/".len()..])

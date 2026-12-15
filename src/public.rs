@@ -120,6 +120,14 @@ fn single(c: &Ctx, p: Post) -> Result<Response> {
     if !p.visible(c) || !matches!(p.kind.as_str(), "page" | "post") || p.status == "trash" {
         return Err(Fault::not_found());
     }
+    if !p.unlocked(c) {
+        return public_page(
+            c,
+            if p.kind == "page" { "page" } else { "single" },
+            &p.title,
+            &crate::post_access::form(c, &p, false),
+        );
+    }
     let title = esc(&p.title);
     let banner = if p.status != "publish" {
         "<p class=\"badge\">Private preview</p>"
@@ -167,6 +175,10 @@ fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str) -> Result<Res
     }
     for p in list {
         let href = esc(&p.link(c)?);
+        if !p.unlocked(c) {
+            write!(markup,r#"<article class="story"><div><h2><a href="{href}">Protected: {}</a></h2><p>This content is password protected.</p></div></article>"#,esc(&p.title)).unwrap();
+            continue;
+        }
         write!(markup,r#"<article class="story">{}<div><div class="tags">{}</div><h2><a href="{href}">{}</a></h2>{}<div class="summary">{}</div><a class="more" href="{href}">Continue reading <span aria-hidden="true">↗</span></a></div></article>"#,media::featured(c,p.featured)?,tags(c,&p)?,esc(&p.title),byline(c,&p)?,p.summary()).unwrap();
     }
     markup.push_str("</div><nav class=\"pagination\" aria-label=\"Pagination\">");
@@ -219,6 +231,9 @@ fn feeds(c: &Ctx, atom: bool) -> Result<Response> {
         write!(text,r#"<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>{site}</title><description>{desc}</description><link>{base}/</link>"#).unwrap();
     }
     for p in posts {
+        if p.protected {
+            continue;
+        }
         let title = esc(&p.title);
         let url = esc(&p.link(c)?);
         let guid = esc(&p.guid);

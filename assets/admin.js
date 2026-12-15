@@ -176,6 +176,9 @@
       ${textarea('excerpt','Excerpt',p.excerpt?.raw,3)}</div>
       <div class="card">${select('status','Visibility',status,p.status || 'draft')}
       ${input('slug','Permalink slug',p.slug)}
+      ${input('password',p.content?.protected?'Change post password':'Post password (optional)','','password','minlength="12" maxlength="1024" autocomplete="new-password"')}
+      ${p.content?.protected?'<label class="check"><input type="checkbox" name="remove_password">Remove password protection</label>':''}
+      <small>A password hides the text, not linked media files.</small>
       ${input('date_gmt','Publish date (UTC)',p.date_gmt || '','datetime-local','step="1"')}
       ${select('comment_status','Comments',[['open','Open'],['closed','Closed']],p.comment_status || (type === 'page'?'closed':'open'))}
       ${type === 'page' ? input('parent','Parent page ID',p.parent || 0,'number','min="0"') + input('menu_order','Menu order',p.menu_order || 0,'number'):''}
@@ -185,6 +188,11 @@
       ${revisions.length ? '<h2>Revisions</h2>'+table(['Title','Saved',''],revisions.map(v=>row([e(v.title.raw),e(shortDate(v.date)),button('restore:'+v.id,'Restore')]))) : ''}`;
     submit('#editor',async (d,form) => {
       if (id) d.version=p.version;
+      if(d.remove_password) {
+        if(d.password)throw new Error('Change or remove the password, not both.');
+        d.password='';
+      }else if(!d.password) delete d.password;
+      delete d.remove_password;
       for (const key of ['categories','tags']) {
         if (form.querySelector('input[name="'+key+'"]')) d[key]=new FormData(form).getAll(key).map(Number);
       }
@@ -201,7 +209,9 @@
       if(op==='restore'&&confirm('Restore this revision? Any unsaved edits will be discarded.')) {
         await call(endpoint+'/'+id+'/revisions/'+rid+'/restore',{});await editor();show('Revision restored.');
       } else if(op==='autosave'){
-        await call(endpoint+'/'+id+'/autosaves',Object.fromEntries(new FormData(panel.querySelector('#editor'))));show('Working copy saved.');
+        const copy=new FormData(panel.querySelector('#editor'));
+        const fields=Object.fromEntries(['title','content','excerpt'].map(k=>[k,copy.get(k)]));
+        await call(endpoint+'/'+id+'/autosaves',fields);show('Working copy saved.');
       }
     });
   }

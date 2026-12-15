@@ -26,7 +26,24 @@ pub fn site_path(root: &Path, key: &str) -> Result<PathBuf> {
     }
     Ok(root.join(format!("site-{key}.sqlite")))
 }
+const SCHEMA_VERSION: i64 = 2;
+const MIGRATION_2: &str = include_str!("migrations/002-post-access.sql");
 pub fn open(path: &Path, create: bool) -> Result<Connection> {
+    let db = connect(path, create)?;
+    let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == SCHEMA_VERSION || create && version == 0 {
+        return Ok(db);
+    }
+    if version == 1 {
+        return Err(Fault::conflict(
+            "Stop writers and use upgrade-db NEW_BACKUP_FILE before opening this site.",
+        ));
+    }
+    Err(Fault::conflict(
+        "Unsupported or uninitialized site database.",
+    ))
+}
+fn connect(path: &Path, create: bool) -> Result<Connection> {
     if !create && !path.is_file() {
         return Err(Fault::not_found());
     }
@@ -44,13 +61,37 @@ pub fn open(path: &Path, create: bool) -> Result<Connection> {
     if create {
         db.pragma_update(None, "journal_mode", "WAL")?
     }
+    Ok(db)
+}
+/// Caller must stop all writers. Never silently upgrade during an HTTP read,
+/// an import dry run, or an ordinary consistency check.
+pub fn upgrade(path: &Path, backup: &Path) -> Result<()> {
+    let db = connect(path, false)?;
     let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 1 || (!create && version != 1) {
+    if version != 1 {
         return Err(Fault::conflict(
-            "Unsupported or uninitialized site database.",
+            "Only version 1 sites require this upgrade.",
         ));
     }
-    Ok(db)
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(backup)?;
+    drop(file);
+    db.backup(rusqlite::MAIN_DB, backup, None)?;
+    let saved = connect(backup, false)?;
+    if saved.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0))? != "ok"
+        || saved.prepare("PRAGMA foreign_key_check")?.exists([])?
+    {
+        return Err(Fault::conflict("Pre-upgrade backup verification failed."));
+    }
+    atomic(&db, || {
+        db.execute_batch(MIGRATION_2)?;
+        if db.prepare("PRAGMA foreign_key_check")?.exists([])? {
+            return Err(Fault::conflict("Post-upgrade check failed."));
+        }
+        Ok(())
+    })
 }
 pub fn opt(db: &Connection, k: &str, default: &str) -> Result<String> {
     Ok(db
@@ -98,6 +139,7 @@ pub fn install(path: &Path, site_url: &str, d: &Data, password: &str) -> Result<
             ));
         }
         db.execute_batch(include_str!("schema.sql"))?;
+        db.execute_batch(MIGRATION_2)?;
         for (name, value) in [
             ("blogname", title),
             ("blogdescription", ""),
@@ -145,6 +187,7 @@ pub fn install(path: &Path, site_url: &str, d: &Data, password: &str) -> Result<
 pub fn cron(db: &Connection) -> Result<usize> {
     atomic(db, || {
         db.execute("DELETE FROM sessions WHERE expires<=unixepoch()", [])?;
+        db.execute("DELETE FROM post_grants WHERE expires<=unixepoch()", [])?;
         db.execute("DELETE FROM failed_logins WHERE until<=unixepoch()", [])?;
         Ok(db.execute("UPDATE wp_posts SET post_status='publish', version=version+1, post_modified=CURRENT_TIMESTAMP WHERE post_status='future' AND post_date<=CURRENT_TIMESTAMP",[])?)
     })

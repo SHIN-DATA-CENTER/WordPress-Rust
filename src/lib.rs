@@ -9,6 +9,7 @@ pub mod error;
 pub mod media;
 pub mod mysql;
 pub mod permalink;
+pub mod post_access;
 pub mod posts;
 pub mod public;
 pub mod query;

@@ -12,7 +12,7 @@ use axum::response::Response;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 
-const COLUMNS: &str = "ID,post_type,post_status,post_author,post_date,post_modified,post_name,post_title,post_content,post_excerpt,post_parent,menu_order,comment_status,ping_status,guid,featured_media,sticky,version,template,post_format,post_mime_type";
+const COLUMNS: &str = "ID,post_type,post_status,post_author,post_date,post_modified,post_name,post_title,post_content,post_excerpt,post_parent,menu_order,comment_status,ping_status,guid,featured_media,sticky,version,template,post_format,post_mime_type,EXISTS(SELECT 1 FROM post_passwords WHERE post_id=wp_posts.ID)";
 const STATUSES: &[&str] = &[
     "publish", "draft", "pending", "future", "private", "trash", "inherit",
 ];
@@ -40,6 +40,7 @@ pub struct Post {
     pub template: String,
     pub format: String,
     pub mime: String,
+    pub protected: bool,
 }
 pub fn endpoint(kind: &str) -> &'static str {
     match kind {
@@ -132,6 +133,7 @@ impl Post {
             template: r.get(18)?,
             format: r.get(19)?,
             mime: r.get(20)?,
+            protected: r.get(21)?,
         })
     }
     pub fn link(&self, c: &Ctx) -> Result<String> {
@@ -139,6 +141,11 @@ impl Post {
     }
     pub fn editable(&self, user: &Actor) -> bool {
         user.role >= editable_kind(&self.kind) && user.can_edit(self.author, &self.status)
+    }
+    pub fn unlocked(&self, c: &Ctx) -> bool {
+        !self.protected
+            || c.post_access == Some(self.id)
+            || c.user.as_ref().is_some_and(|actor| self.editable(actor))
     }
     pub fn visible(&self, c: &Ctx) -> bool {
         if matches!(self.kind.as_str(), "wp_block" | "wp_navigation") {
@@ -166,6 +173,17 @@ impl Post {
         if edit && !self.editable(c.actor()?) {
             return Err(Fault::denied());
         }
+        let locked = !self.unlocked(c);
+        let content = if locked {
+            String::new()
+        } else {
+            crate::blocks::content(c, self)?
+        };
+        let summary = if locked {
+            String::new()
+        } else {
+            self.summary()
+        };
         let route = endpoint(&self.kind);
         let api = format!("{}/wp-json/wp/v2", c.base);
         let collection = format!("{api}/{route}");
@@ -173,8 +191,8 @@ impl Post {
         let mut v = json!({
             "id":self.id,"date":iso(&self.date),"date_gmt":iso(&self.date),"modified":iso(&self.modified),"modified_gmt":iso(&self.modified),
             "guid":{"rendered":esc(&self.guid)},"slug":self.slug,"status":self.status,"type":self.kind,"link":self.link(c)?,
-            "title":{"rendered":esc(&self.title)},"content":{"rendered":crate::blocks::content(c,self)?,"protected":false},
-            "excerpt":{"rendered":self.summary(),"protected":false},"author":self.author,"featured_media":self.featured,
+            "title":{"rendered":esc(&self.title)},"content":{"rendered":content,"protected":self.protected},
+            "excerpt":{"rendered":summary,"protected":self.protected},"author":self.author,"featured_media":if locked{0}else{self.featured},
             "comment_status":self.comments,"ping_status":self.pings,"template":self.template,"meta":{},
             "_links":{"self":[{"href":item}],"collection":[{"href":collection}],"about":[{"href":format!("{api}/types/{}",self.kind)}],
                 "author":[{"embeddable":true,"href":format!("{api}/users/{}",self.author)}],"replies":[{"embeddable":true,"href":format!("{api}/comments?post={}",self.id)}],
@@ -201,7 +219,7 @@ impl Post {
         if self.kind == "attachment" {
             media::add_fields(c, self, &mut v, edit)?
         }
-        if self.featured > 0 {
+        if !locked && self.featured > 0 {
             v["_links"]["wp:featuredmedia"] =
                 json!([{"embeddable":true,"href":format!("{api}/media/{}",self.featured)}])
         }
@@ -219,7 +237,8 @@ impl Post {
                 }
                 v["_embedded"]["wp:term"] = json!(groups);
             }
-            if self.featured > 0
+            if !locked
+                && self.featured > 0
                 && let Ok(p) = get(c.db, "attachment", self.featured)
                 && p.visible(c)
             {
@@ -290,7 +309,7 @@ pub fn unique_slug(db: &Connection, desired: &str, id: i64) -> Result<String> {
     Err(Fault::conflict("Could not allocate a unique slug."))
 }
 pub fn listing(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec<Post>)> {
-    listing_select(c, kind, q, COLUMNS)
+    listing_select(c, kind, q, COLUMNS, true)
 }
 /// Bound memory when a block only needs a short excerpt, not entire articles.
 pub(crate) fn listing_preview(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec<Post>)> {
@@ -298,10 +317,20 @@ pub(crate) fn listing_preview(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec
         "post_content,post_excerpt",
         "substr(post_content,1,4096),substr(post_excerpt,1,2048)",
     );
-    listing_select(c, kind, q, &columns)
+    listing_select(c, kind, q, &columns, false)
 }
-fn listing_select(c: &Ctx, kind: &str, q: &Data, columns: &str) -> Result<(i64, Vec<Post>)> {
+fn listing_select(
+    c: &Ctx,
+    kind: &str,
+    q: &Data,
+    columns: &str,
+    include_protected: bool,
+) -> Result<(i64, Vec<Post>)> {
     let mut f = Filter::default();
+    if !include_protected || !q.text("search", "").is_empty() && q.text("context", "view") != "edit"
+    {
+        f.clause("NOT EXISTS(SELECT 1 FROM post_passwords WHERE post_id=wp_posts.ID)");
+    }
     if kind == "any" {
         f.clause("post_type IN ('post','page')")
     } else {
@@ -415,11 +444,6 @@ fn listing_select(c: &Ctx, kind: &str, q: &Data, columns: &str) -> Result<(i64, 
 }
 pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
     let actor = c.require(editable_kind(kind))?;
-    if d.has("password") && !d.text("password", "").is_empty() {
-        return Err(Fault::bad(
-            "Password-protected posts are not supported; use private visibility.",
-        ));
-    }
     if d.has("meta") && d.0["meta"].as_object().is_none_or(|m| !m.is_empty()) {
         return Err(Fault::bad("No writable custom fields registered."));
     }
@@ -620,6 +644,7 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
             params![d.text("alt_text", ""), p.id],
         )?;
     }
+    crate::post_access::update(c.db, &p, d)?;
     let current = get(c.db, kind, p.id)?;
     if let Some(old) = before
         && crate::permalink::relative(c, &current)? != old

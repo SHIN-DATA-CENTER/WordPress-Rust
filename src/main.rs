@@ -11,7 +11,7 @@ use wordpress_rust::{
     web::App,
 };
 
-const HELP: &str = "wordpress-rust [serve|install|site-list|cron|check|user SUBCOMMAND|theme SUBCOMMAND|backup TARGET|export FILE|import-mysql FILE [--prefix wp_] [--source-url URL] [--uploads DIR] [--settings] [--dry-run]|import FILE [--dry-run] [--uploads DIR]|help]
+const HELP: &str = "wordpress-rust [serve|install|site-list|cron|check|upgrade-db NEW_BACKUP_FILE|user SUBCOMMAND|theme SUBCOMMAND|backup TARGET|export FILE|import-mysql FILE [--prefix wp_] [--source-url URL] [--uploads DIR] [--settings] [--dry-run]|import FILE [--dry-run] [--uploads DIR]|help]
 Configuration: WP_DATA_DIR (var), WP_LISTEN (127.0.0.1:8787), WP_ORIGIN (http://127.0.0.1:8787).
 Installation: set WP_TITLE, WP_ADMIN_USER, WP_ADMIN_EMAIL and WP_ADMIN_PASSWORD.
 Optional: WP_SITE=slug for an isolated /sites/slug/ site, WP_EMPTY=1 for no samples.
@@ -181,6 +181,17 @@ async fn execute() -> Result<()> {
                 "{}",
                 serde_json::to_string_pretty(&report).map_err(Fault::internal)?
             );
+        }
+        "upgrade-db" => {
+            let backup = args
+                .next()
+                .ok_or_else(|| Fault::bad("Expected a new pre-upgrade backup path."))?;
+            if args.next().is_some() {
+                return Err(Fault::bad("Unexpected upgrade argument."));
+            }
+            db::upgrade(&path, Path::new(&backup))?;
+            check(&path)?;
+            println!("Schema upgraded to version 2. Keep the verified prior database private.");
         }
         "check" => check(&path)?,
         "backup" => backup(

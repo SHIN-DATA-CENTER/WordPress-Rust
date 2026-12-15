@@ -265,7 +265,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
             return Ok(());
         }
         let stored = match posts::get(self.c.db, kind, id) {
-            Ok(p) if p.status == "publish" => p,
+            Ok(p) if p.status == "publish" && !p.protected => p,
             Ok(_) | Err(Fault(axum::http::StatusCode::NOT_FOUND, _, _)) => return Ok(()),
             Err(e) => return Err(e),
         };
@@ -479,7 +479,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 s.push_str("</ul>");
             }
             "latest-comments" => {
-                let mut st=c.db.prepare("SELECT comment_ID,comment_post_ID,comment_author,substr(comment_content,1,480) FROM wp_comments JOIN wp_posts ON wp_posts.ID=comment_post_ID WHERE comment_approved='approved' AND post_status='publish' AND post_type IN ('post','page') ORDER BY comment_date DESC,comment_ID DESC LIMIT ?")?;
+                let mut st=c.db.prepare("SELECT comment_ID,comment_post_ID,comment_author,substr(comment_content,1,480) FROM wp_comments JOIN wp_posts ON wp_posts.ID=comment_post_ID WHERE comment_approved='approved' AND post_status='publish' AND post_type IN ('post','page') AND NOT EXISTS(SELECT 1 FROM post_passwords WHERE post_id=wp_posts.ID) ORDER BY comment_date DESC,comment_ID DESC LIMIT ?")?;
                 let mut cursor = st.query([number(&a["commentsToShow"], 5).clamp(1, 20)])?;
                 s.push_str(r#"<ol class="wp-block-latest-comments">"#);
                 while let Some(r) = cursor.next()? {
