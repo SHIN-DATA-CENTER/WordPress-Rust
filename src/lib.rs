@@ -14,6 +14,7 @@ pub mod extensions;
 mod footnotes;
 pub mod health;
 pub mod layouts;
+pub mod legacy_links;
 pub mod media;
 pub mod mysql;
 pub mod network;

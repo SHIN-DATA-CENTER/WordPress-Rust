@@ -16,6 +16,7 @@ const HELP: &str = "wordpress-rust [serve|install|site-list|network SUBCOMMAND|c
 Offline: version | package-runtime NEW_DIR | verify-runtime DIR
 Authors: user imported-authors SOURCE_URL | user reassign-import SOURCE_URL FROM_ID TO_ID [--include-nonpublic] [--dry-run | --apply PLAN_SHA256]
 Inventory: plugin-inventory wxr FILE | plugin-inventory mysql FILE [--prefix wp_]
+Old paths: import-redirects wxr|mysql FILE [--prefix wp_] [--source-url URL] [--remove] [--dry-run | --apply PLAN_SHA256]
 Widget drafts: import-widgets FILE --author ADMIN_ID [--prefix wp_] [--dry-run | --apply SHA256 [--allow-partial]]
 wordpress-rust reconcile-attachments DIR [--prepare SOURCE_URL | --dry-run | --apply MANIFEST_SHA256]
 Configuration: WP_DATA_DIR (var), WP_LISTEN (127.0.0.1:8787), WP_ORIGIN (http://127.0.0.1:8787).
@@ -235,6 +236,12 @@ async fn execute() -> Result<()> {
             wordpress_rust::wxr::export_file(&db::open(&path, false)?, &url, Path::new(&out))?;
             println!("WXR 1.2 exported (content only, not a database backup).");
         }
+        "import-redirects" => wordpress_rust::legacy_links::command(
+            &db::open(&path, false)?,
+            &url,
+            &root,
+            &args.collect::<Vec<_>>(),
+        )?,
         "import-widgets" => wordpress_rust::mysql::widgets::command(
             &db::open(&path, false)?,
             &url,

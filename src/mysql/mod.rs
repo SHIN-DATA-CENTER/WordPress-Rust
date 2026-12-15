@@ -561,6 +561,47 @@ fn source_zone(options: &OptionsMap) -> Result<Option<crate::clock::Zone>> {
     )
     .map(Some)
 }
+fn source_options<'a>(
+    dump: &'a Dump,
+    source_url: Option<&'a str>,
+) -> Result<(OptionsMap<'a>, &'a str)> {
+    let mut opts = OptionsMap::new();
+    for row in dump.rows("options") {
+        if opts
+            .insert(row.text("option_name"), row.text("option_value"))
+            .is_some()
+        {
+            return Err(Fault::bad(
+                "Repeated option: expected a single source site.",
+            ));
+        }
+    }
+    let source = source_url
+        .or_else(|| opts.get("home").copied())
+        .or_else(|| opts.get("siteurl").copied())
+        .unwrap_or_default()
+        .trim_end_matches('/');
+    if source.is_empty()
+        || source.len() > 2048
+        || source.contains(['#', '?'])
+        || link(source).is_err()
+    {
+        return Err(Fault::bad(
+            "Specify a valid --source-url or include the home option in the dump.",
+        ));
+    }
+    Ok((opts, source))
+}
+pub(crate) fn redirect_input(
+    sql: &str,
+    prefix: &str,
+    source_url: Option<&str>,
+) -> Result<crate::legacy_links::Input> {
+    let dump = sql::read_for_links(sql, prefix)?;
+    let (opts, source) = source_options(&dump, source_url)?;
+    let xml = to_wxr(&dump, source, &opts, &mut Report::default(), true)?;
+    wxr::redirect_input(&xml)
+}
 pub fn import(db: &Connection, base: &str, sql: &str, options: &Options) -> Result<Report> {
     let prefix = options.prefix.unwrap_or("wp_");
     let dump = if options.source_permalinks {
@@ -575,32 +616,7 @@ pub fn import(db: &Connection, base: &str, sql: &str, options: &Options) -> Resu
         discarded_options: dump.discarded_options,
         ..Default::default()
     };
-    let mut opts = OptionsMap::new();
-    for row in dump.rows("options") {
-        if opts
-            .insert(row.text("option_name"), row.text("option_value"))
-            .is_some()
-        {
-            return Err(Fault::bad(
-                "Repeated option: expected a single source site.",
-            ));
-        }
-    }
-    let source = options
-        .source_url
-        .or_else(|| opts.get("home").copied())
-        .or_else(|| opts.get("siteurl").copied())
-        .unwrap_or_default()
-        .trim_end_matches('/');
-    if source.is_empty()
-        || source.len() > 2048
-        || source.contains(['#', '?'])
-        || link(source).is_err()
-    {
-        return Err(Fault::bad(
-            "Specify a valid --source-url or include the home option in the dump.",
-        ));
-    }
+    let (opts, source) = source_options(&dump, options.source_url)?;
     let xml = to_wxr(&dump, source, &opts, &mut report, options.source_permalinks)?;
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
     if options.settings

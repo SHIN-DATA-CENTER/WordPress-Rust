@@ -44,6 +44,8 @@ and [the pinned source](../wp-includes/link-template.php).
   targets stay unchanged. Fragments are kept. No query suffix guessing, GUID
   fallback, source rewrite rules, plugin filters or HTTP requests. This changes
   links in imported content; it does not create server-wide redirects.
+  For visitors with old bookmarks, separately review [inbound redirects](MIGRATION.md#reviewed-inbound-redirects)
+  after import. This optional step uses the same complete source row requirements.
 - The [native permalink subset](OPERATIONS.md#permalinks) must be present in
   the dump, use whole segments, and end in `%postname%` or `%post_id%`. Incomplete
   or unsupported structures are refused in this mode. URL components must

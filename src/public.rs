@@ -592,16 +592,22 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
                 if let Some((post, number)) = posts::sections::suffix(c, path)? {
                     return singular_page(c, post, r, Some(number));
                 }
+                if let Some(url) = crate::legacy_links::resolve(c, path)? {
+                    return moved(&url);
+                }
                 return date_archive(c, &mut q, &parts, &r.path);
             };
             if redirect {
-                let mut resp = crate::web::redirect(&p.link(c)?)?;
-                *resp.status_mut() = axum::http::StatusCode::MOVED_PERMANENTLY;
-                return Ok(resp);
+                return moved(&p.link(c)?);
             }
             single(c, p, r)
         }
     }
+}
+fn moved(url: &str) -> Result<Response> {
+    let mut resp = crate::web::redirect(url)?;
+    *resp.status_mut() = axum::http::StatusCode::MOVED_PERMANENTLY;
+    Ok(resp)
 }
 fn date_archive(c: &Ctx, q: &mut Data, parts: &[&str], path: &str) -> Result<Response> {
     dates::range(c, q, parts)?;

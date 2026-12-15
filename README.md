@@ -12,7 +12,7 @@
 
 ## ローカル起動
 
-以前の Rust 版（DB スキーマ v1 / v2）を使っていた場合は、書き込みとサーバーを停止し、各サイトで [バックアップ付き更新](docs/OPERATIONS.md) を実施してください。新規環境では不要です。
+以前の Rust 版（DB スキーマ v1 / v2 / v3）を使っていた場合は、書き込みとサーバーを停止し、各サイトで [バックアップ付き更新](docs/OPERATIONS.md) を実施してください。新規環境では不要です。
 
 Rust stable、C コンパイラ、リンカが必要です（SQLite はビルドに同梱）。以下は PowerShell 7 の例です。新規検証用ディレクトリを使い、管理者パスワードや実サイトの秘密情報は Git に入れないでください。
 
@@ -91,6 +91,8 @@ wordpress-rust backup PATH        新規ファイルに DB をバックアップ
 移行前の[プラグイン由来データの棚卸し](docs/PLUGIN-INVENTORY.md)は `plugin-inventory wxr FILE` または `plugin-inventory mysql FILE [--prefix wp_]`。DB を開かず、項目名・値を表示せず、ACF の参照候補や WooCommerce 系の対象外テーブルなどを件数で確認できます。プラグインを実行・変換する機能ではありません。
 
 MySQL / MariaDB の既存 SQL ダンプは [オフライン移行ガイド](docs/MYSQL-IMPORT.md) の `import-mysql` を利用できます。DB サーバーに直接接続せず、ローカルファイルから読み取り、Rust 版の SQLite に取り込みます。実行前に `--dry-run` で件数・未対応項目を確認してください。
+
+移行元の URL を引き継ぐには、SQL 取込時の [本文内リンク変換](docs/MYSQL-IMPORT.md#optional-source-permalinks) と、WXR / SQL 取込後の [旧パスからの 301 転送](docs/MIGRATION.md#reviewed-inbound-redirects) を別々に確認してください。後者は `import-redirects` の計画を確認し、対象 URL と SHA-256 が一致した場合だけ追加・解除します。
 
 著者の対応付けは [user imported-authors / reassign-import](docs/MIGRATION.md#reassign-reviewed-bylines) で、検証済みローカルアカウントに移管する記事を確認し、承認した範囲のみ反映できます。公開済みのものが既定で、非公開分は別途確認します。パスワード・権限・次回の取り込み先は変更しません。
 

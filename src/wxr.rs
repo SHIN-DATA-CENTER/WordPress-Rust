@@ -876,6 +876,54 @@ fn channel(root: Element<'_>) -> Result<Element<'_>> {
     }
     Ok(channel)
 }
+fn source_name(channel: Element) -> Result<String> {
+    let mut source = field(channel, "base_blog_url");
+    if source.is_empty() {
+        source = value(channel, None, "link")
+    }
+    if source.is_empty() {
+        return Err(Fault::bad("Missing source URL."));
+    }
+    Ok(link(&source)?.trim_end_matches('/').to_owned())
+}
+pub(crate) fn redirect_input(text: &str) -> Result<crate::legacy_links::Input> {
+    use crate::legacy_links::{Entry, Input};
+    let doc = document(text)?;
+    let channel = channel(doc.root_element())?;
+    let source = source_name(channel)?;
+    let mut items = vec![];
+    let mut seen = HashSet::new();
+    for item in children(channel, None, "item") {
+        if items.len() >= 2000 {
+            return Err(Fault::bad(
+                "Review at most 2,000 source items in one redirects file.",
+            ));
+        }
+        let external_id = integer(item, "post_id")?;
+        if external_id == 0 || external_id > i64::MAX / 2 || !seen.insert(external_id) {
+            return Err(Fault::bad("Missing, oversized or repeated WXR post ID."));
+        }
+        if children(item, None, "link").count() > 1
+            || ["post_id", "post_type", "status", "post_password"]
+                .iter()
+                .any(|key| children(item, Some(WP), key).count() > 1)
+        {
+            return Err(Fault::bad("Ambiguous WXR fields in redirect input."));
+        }
+        let kind = field(item, "post_type");
+        let public = matches!(kind.as_str(), "post" | "page")
+            && field(item, "status") == "publish"
+            && children(item, Some(WP), "post_password").next().is_some()
+            && field(item, "post_password").is_empty();
+        items.push(Entry {
+            external_id,
+            kind,
+            public,
+            link: value(item, None, "link"),
+        });
+    }
+    Ok(Input { source, items })
+}
 pub(crate) fn inventory(text: &str) -> Result<crate::plugin_inventory::Inventory> {
     fn count(
         result: &mut crate::plugin_inventory::Metadata,
@@ -918,14 +966,7 @@ pub(crate) fn import_in_transaction(
     }
     let doc = document(text)?;
     let channel = channel(doc.root_element())?;
-    let mut source = field(channel, "base_blog_url");
-    if source.is_empty() {
-        source = value(channel, None, "link")
-    }
-    if source.is_empty() {
-        return Err(Fault::bad("Missing source URL."));
-    }
-    let source = link(&source)?.trim_end_matches('/').to_owned();
+    let source = source_name(channel)?;
     let local = uploads.map(crate::paths::ordinary).transpose()?;
     if local.as_ref().is_some_and(|p| !p.is_dir()) {
         return Err(Fault::bad("Expected a directory for local media."));

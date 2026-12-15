@@ -147,6 +147,60 @@ fn no_implicit_opt_in_no_partial_urls_or_fallback_to_a_login_or_gmt_date() {
     );
 }
 
+#[tokio::test]
+async fn old_sql_inbound_path_can_be_reviewed_even_when_body_rewrites_were_not_requested() {
+    let s = Site::new(false);
+    let input = fixture().replace("wp_", "sample_");
+    let file = s.temp.path().join("legacy.sql");
+    std::fs::write(&file, &input).unwrap();
+    let opts = Options {
+        prefix: Some("sample_"),
+        ..Default::default()
+    };
+    mysql::import(&s.db(), BASE, &input, &opts).unwrap();
+    let before = posts::by_slug(&s.db(), "leaf").unwrap();
+    assert!(before.content.contains(PATH));
+    let run = |flags: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_wordpress-rust"))
+            .env("WP_ORIGIN", BASE)
+            .env("WP_DATA_DIR", s.temp.path())
+            .env_remove("WP_SITE")
+            .args(["import-redirects", "mysql"])
+            .arg(&file)
+            .args(["--prefix", "sample_", "--source-url", SOURCE])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let plan = run(&["--dry-run"]);
+    assert_eq!(plan["paths"].as_array().unwrap().len(), 1, "{plan}");
+    assert_eq!(plan["paths"][0]["path"], PATH.trim_matches('/'));
+    assert_eq!(plan["skipped"]["already_served"], 2);
+    assert_eq!(plan["skipped"]["nonpublic_or_unsupported"], 2);
+    assert_eq!(plan["skipped"]["outside_or_invalid"], 1);
+    s.visit(&format!("/{PATH}")).await.expect(404);
+    let applied = run(&["--apply", plan["plan_sha256"].as_str().unwrap()]);
+    assert_eq!(applied["changed"], 1);
+    assert_eq!(
+        s.visit(&format!("/{PATH}")).await.expect(301).headers["location"],
+        format!("{BASE}/story/")
+    );
+    assert!(s.visit("/story/").await.expect(200).text().contains("Jump"));
+    assert_eq!(
+        posts::by_id(&s.db(), before.id).unwrap().content,
+        before.content
+    );
+    // A dump-specific path is scoped beneath the destination site, not
+    // additionally prefixed by the source's old /wiki/ subdirectory.
+    s.visit(&format!("/wiki/{PATH}")).await.expect(404);
+}
+
 #[test]
 fn ambiguous_paths_remain_original_and_no_slash_sites_do_not_guess_aliases() {
     let s = Site::new(true);
