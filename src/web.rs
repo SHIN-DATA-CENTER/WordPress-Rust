@@ -75,6 +75,19 @@ pub struct Ctx<'a> {
     pub clock: crate::clock::Clock,
 }
 impl Ctx<'_> {
+    pub(crate) fn anonymous(&self) -> Self {
+        Self {
+            root: self.root,
+            db: self.db,
+            prefix: self.prefix.clone(),
+            base: self.base.clone(),
+            cookie: String::new(),
+            user: None,
+            post_access: None,
+            registry: self.registry.clone(),
+            clock: self.clock.clone(),
+        }
+    }
     pub fn actor(&self) -> Result<&Actor> {
         self.user.as_ref().ok_or_else(Fault::login)
     }
@@ -378,10 +391,9 @@ async fn handle(
     .await;
     let mut response = task.unwrap_or_else(IntoResponse::into_response);
     let headers = response.headers_mut();
-    headers.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, no-store"),
-    );
+    headers
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("private, no-store"));
     headers.insert(
         "x-content-type-options",
         HeaderValue::from_static("nosniff"),

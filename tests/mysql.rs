@@ -80,6 +80,8 @@ async fn cli_import_rolls_back_then_preserves_relationships_and_serves_the_new_s
     assert_eq!(db::opt(&db, "users_can_register", "").unwrap(), "0");
     assert_eq!(db::opt(&db, "blogname", "").unwrap(), "テスト移行 & Notes");
     assert_eq!(db::opt(&db, "posts_per_page", "").unwrap(), "23");
+    assert_eq!(db::opt(&db, "posts_per_rss", "").unwrap(), "5");
+    assert_eq!(db::opt(&db, "rss_use_excerpt", "").unwrap(), "1");
     let term = terms::by_slug(&db, "category", "books").unwrap().unwrap();
     assert_eq!(
         db::opt(&db, "default_category", "").unwrap(),

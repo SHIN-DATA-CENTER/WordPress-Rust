@@ -68,7 +68,13 @@ async fn wordpress_style_permalinks_round_trip_across_supported_settings() {
                 .text()
                 .contains("Original story")
         );
-        for doc in ["/", "/feed/", "/feed/atom/", "/wp-sitemap.xml"] {
+        for doc in [
+            "/",
+            "/feed/",
+            "/feed/atom/",
+            "/wp-sitemap-posts-post-1.xml",
+            "/sitemap.xml",
+        ] {
             assert!(
                 site.visit(doc).await.expect(200).text().contains(&link),
                 "URL {link} absent from {doc}"

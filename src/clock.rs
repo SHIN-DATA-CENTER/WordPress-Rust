@@ -180,6 +180,7 @@ impl Zone {
     }
 }
 
+#[derive(Clone)]
 pub struct Clock {
     pub zone: Zone,
     pub date_format: String,

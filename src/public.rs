@@ -1,6 +1,9 @@
+mod feeds;
+mod sitemap;
+mod xml;
 use crate::{
     comments,
-    data::{Data, Page, esc, iso, positive, rfc2822},
+    data::{Data, Page, esc, iso, positive},
     error::{Fault, Result},
     media,
     posts::{self, Post},
@@ -38,6 +41,15 @@ fn resource_page(
             )
         })
         .unwrap_or_default();
+    let comments_feed =
+        if let Some(post) = resource.filter(|p| p.comments == "open" && !p.protected) {
+            format!(
+                r#"<link rel="alternate" type="application/rss+xml" title="Comments" href="{}">"#,
+                esc(&feeds::replies_link(&post.link(c)?))
+            )
+        } else {
+            String::new()
+        };
     let site = esc(&c.opt("blogname", "WordPress")?);
     let desc = esc(&c.opt("blogdescription", "")?);
     let theme = crate::themes::active(c.db)?;
@@ -101,7 +113,7 @@ fn resource_page(
     let page = format!(
         r##"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title><meta name="description" content="{desc}">{robots}
-<link href="{root}/assets/style.css" rel="stylesheet"><link rel="alternate" type="application/rss+xml" href="{root}/feed/"><link rel="https://api.w.org/" href="{root}/wp-json/">{alternate_head}{}{style_link}
+<link href="{root}/assets/style.css" rel="stylesheet"><link rel="alternate" type="application/rss+xml" href="{root}/feed/"><link rel="alternate" type="application/atom+xml" href="{root}/feed/atom/">{comments_feed}<link rel="https://api.w.org/" href="{root}/wp-json/">{alternate_head}{}{style_link}
 </head><body class="site {}"{}><a class="skip" href="#content">Skip to content</a>
 {}
 </body></html>"##,
@@ -263,79 +275,6 @@ fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str) -> Result<Res
         &markup,
     )
 }
-fn feeds(c: &Ctx, kind: &str, atom: bool) -> Result<Response> {
-    if kind != "post" && !c.registry.types.contains_key(kind) {
-        return Err(Fault::not_found());
-    }
-    let site = esc(&c.opt("blogname", "")?);
-    let desc = esc(&c.opt("blogdescription", "")?);
-    let base = if kind == "post" {
-        esc(&c.base)
-    } else {
-        format!("{}/{kind}", esc(&c.base))
-    };
-    let mut q = Data::default();
-    q.set("per_page", c.opt("posts_per_rss", "10")?);
-    let posts = posts::syndicated(c, kind, &q)?;
-    let mut text = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
-    if atom {
-        let updated = posts
-            .first()
-            .map(|p| iso(&p.modified))
-            .unwrap_or_else(|| iso(&crate::data::now()));
-        write!(text,r#"<feed xmlns="http://www.w3.org/2005/Atom"><id>{base}/</id><title>{site}</title><link rel="self" href="{base}/feed/atom/"/><link href="{base}/"/><updated>{updated}Z</updated>"#).unwrap();
-    } else {
-        write!(text,r#"<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>{site}</title><description>{desc}</description><link>{base}/</link>"#).unwrap();
-    }
-    for p in posts {
-        if p.protected {
-            continue;
-        }
-        let title = esc(&p.title);
-        let url = esc(&p.link(c)?);
-        let guid = esc(&p.guid);
-        let body = esc(&crate::blocks::content(c, &p)?);
-        if atom {
-            let author = esc(&users::get(c.db, p.author)?.name);
-            write!(text,r#"<entry><title>{title}</title><id>{guid}</id><link href="{url}"/><author><name>{author}</name></author><updated>{}Z</updated><published>{}Z</published><content type="html">{body}</content></entry>"#,iso(&p.modified),iso(&p.date)).unwrap();
-        } else {
-            write!(text,r#"<item><title>{title}</title><link>{url}</link><guid isPermaLink="false">{guid}</guid><pubDate>{}</pubDate><description>{}</description><content:encoded>{body}</content:encoded></item>"#,rfc2822(&p.date)?,esc(&p.summary())).unwrap()
-        }
-    }
-    text.push_str(if atom { "</feed>" } else { "</channel></rss>" });
-    Ok(content(
-        if atom {
-            "application/atom+xml; charset=utf-8"
-        } else {
-            "application/rss+xml; charset=utf-8"
-        },
-        text,
-    ))
-}
-fn sitemap(c: &Ctx) -> Result<Response> {
-    if c.opt("blog_public", "1")? == "0" {
-        return Err(Fault::not_found());
-    }
-    let mut text = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>{}/</loc></url>"#,
-        esc(&c.base)
-    );
-    let types = c.registry.public_types();
-    let placeholders = vec!["?"; types.len()].join(",");
-    let mut statement=c.db.prepare(&format!("SELECT ID,post_modified FROM wp_posts WHERE post_status='publish' AND post_type IN ({placeholders}) ORDER BY ID LIMIT 49999"))?;
-    let mut rows = statement.query(rusqlite::params_from_iter(types))?;
-    while let Some(r) = rows.next()? {
-        write!(
-            text,
-            "<url><loc>{}</loc><lastmod>{}Z</lastmod></url>",
-            esc(&posts::by_id(c.db, r.get(0)?)?.link(c)?),
-            iso(&r.get::<_, String>(1)?)
-        )
-        .unwrap()
-    }
-    text.push_str("</urlset>");
-    Ok(content("application/xml; charset=utf-8", text))
-}
 pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     match page_route(c, r) {
         Err(Fault(axum::http::StatusCode::NOT_FOUND, _, _)) => {
@@ -359,14 +298,17 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
     q.set("per_page", c.opt("posts_per_page", "10")?);
     q.set("page", r.q.number("paged", 1)?);
     let path = r.path.trim_matches('/');
+    if path == "wp-sitemap.xml"
+        || path == "sitemap.xml"
+        || path.starts_with("wp-sitemap-") && path.ends_with(".xml")
+        || path.is_empty() && r.q.has("sitemap")
+    {
+        return sitemap::route(c, r, path);
+    }
+    if let Some((root, key)) = feeds::detect(path, &r.q) {
+        return feeds::route(c, r, root, key);
+    }
     if path.is_empty() {
-        if r.q.has("feed") {
-            return feeds(
-                c,
-                r.q.text("post_type", "post"),
-                r.q.text("feed", "") == "atom",
-            );
-        }
         if r.q.has("post_format") {
             let format = r.q.text("post_format", "");
             if !posts::FORMATS.contains(&format) {
@@ -462,13 +404,6 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
     }
     let parts: Vec<_> = path.split('/').collect();
     match parts.as_slice() {
-        ["feed"] | ["feed", "rss2"] | ["rss"] | ["rss2"] => feeds(c, "post", false),
-        ["feed", "atom"] | ["atom"] => feeds(c, "post", true),
-        [kind, "feed"] | [kind, "feed", "rss2"] if c.registry.types.contains_key(*kind) => {
-            feeds(c, kind, false)
-        }
-        [kind, "feed", "atom"] if c.registry.types.contains_key(*kind) => feeds(c, kind, true),
-        ["wp-sitemap.xml"] | ["sitemap.xml"] => sitemap(c),
         ["robots.txt"] => Ok(content(
             "text/plain; charset=utf-8",
             if c.opt("blog_public", "1")? == "0" {
@@ -539,6 +474,10 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
     }
 }
 fn date_archive(c: &Ctx, q: &mut Data, parts: &[&str], path: &str) -> Result<Response> {
+    date_range(c, q, parts)?;
+    archive(c, q, &parts.join("/"), "post", path)
+}
+fn date_range(c: &Ctx, q: &mut Data, parts: &[&str]) -> Result<()> {
     use chrono::{Months, NaiveDate};
     if !(1..=3).contains(&parts.len())
         || parts[0].len() != 4
@@ -568,5 +507,5 @@ fn date_archive(c: &Ctx, q: &mut Data, parts: &[&str], path: &str) -> Result<Res
     .ok_or_else(Fault::not_found)?;
     q.set("after", c.clock.zone.boundary(start, true)?);
     q.set("before", c.clock.zone.boundary(end, false)?);
-    archive(c, q, &parts.join("/"), "post", path)
+    Ok(())
 }

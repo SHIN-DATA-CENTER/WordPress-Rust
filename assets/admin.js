@@ -526,6 +526,8 @@
       ${select('start_of_week','Week starts on',['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].map((day,i)=>[i,day]),s.start_of_week)}
       ${input('permalink_structure','Permalink format (blank for plain links)',s.permalink_structure)}
       ${input('posts_per_page','Posts per page',s.posts_per_page,'number','min="1" max="100" required')}
+      ${input('posts_per_rss','Items per feed',s.posts_per_rss,'number','min="1" max="100" required')}
+      ${select('rss_use_excerpt','Feed content',[[false,'Full articles'],[true,'Excerpts only']],s.rss_use_excerpt)}
       ${select('primary_navigation','Header menu',[[0,'Automatic page list'],...menus.map(menu=>[menu.id,decode(menu.title.rendered)])],s.primary_navigation)}
       ${select('show_on_front','Homepage',[['posts','Latest posts'],['page','A static page']],s.show_on_front)}
       ${input('page_on_front','Homepage ID (0 = none)',s.page_on_front,'number','min="0"')}

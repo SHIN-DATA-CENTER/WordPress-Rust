@@ -138,7 +138,8 @@ async fn declarative_types_fields_taxonomy_and_visibility_are_persistent() {
         "/author/admin/",
         "/genre/science-fiction/",
         "/?s=Orbiting",
-        "/wp-sitemap.xml",
+        "/wp-sitemap-posts-book-1.xml",
+        "/sitemap.xml",
     ] {
         let html = site.visit(path).await.expect(200).text();
         assert!(html.contains("/book/a-story/"), "{path}");

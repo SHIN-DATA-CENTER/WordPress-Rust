@@ -10,6 +10,8 @@ INSERT INTO `lab_options` (`option_id`, `option_name`, `option_value`, `autoload
 (6,'page_on_front','2','yes'),
 (7,'show_on_front','page','yes'),
 (8,'posts_per_page','23','yes'),
+(12,'posts_per_rss','5','yes'),
+(13,'rss_use_excerpt','1','yes'),
 (9,'users_can_register','1','yes'),
 (10,'sticky_posts','a:1:{i:0;i:4;}','yes'),
 (11,'admin_email','ignored@example.test','yes');

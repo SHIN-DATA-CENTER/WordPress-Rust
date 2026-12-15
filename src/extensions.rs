@@ -68,7 +68,7 @@ enum Scalar {
     Number,
     Boolean,
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Registry {
     pub types: Map<String, String>,
     pub taxonomies: Map<String, Taxonomy>,

@@ -158,6 +158,7 @@ pub fn settings(c: &Ctx) -> Result<Value> {
     }
     for name in [
         "posts_per_page",
+        "posts_per_rss",
         "start_of_week",
         "default_category",
         "page_on_front",
@@ -166,7 +167,12 @@ pub fn settings(c: &Ctx) -> Result<Value> {
     ] {
         result[name] = json!(c.opt(name, "0")?.parse::<i64>().map_err(Fault::internal)?)
     }
-    for name in ["comment_moderation", "blog_public", "users_can_register"] {
+    for name in [
+        "comment_moderation",
+        "blog_public",
+        "users_can_register",
+        "rss_use_excerpt",
+    ] {
         result[name] = json!(c.opt(name, "0")? == "1")
     }
     Ok(result)
@@ -186,7 +192,7 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                 {
                     db::set(c.db, key, text)?
                 }
-                "posts_per_page" if (1..=100).contains(&d.number(key, 0)?) => {
+                "posts_per_page" | "posts_per_rss" if (1..=100).contains(&d.number(key, 0)?) => {
                     db::set(c.db, key, &d.number(key, 0)?.to_string())?
                 }
                 "start_of_week" if (0..=6).contains(&d.number(key, -1)?) => {
@@ -213,7 +219,7 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                     }
                     db::set(c.db, key, &id.to_string())?
                 }
-                "comment_moderation" | "blog_public" | "users_can_register" => {
+                "comment_moderation" | "blog_public" | "users_can_register" | "rss_use_excerpt" => {
                     db::set(c.db, key, if d.flag(key, false)? { "1" } else { "0" })?
                 }
                 "language" if matches!(text, "en_US" | "ja") => db::set(c.db, "WPLANG", text)?,

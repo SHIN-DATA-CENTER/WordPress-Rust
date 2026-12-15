@@ -158,6 +158,14 @@ pub fn relative(c: &Ctx, p: &Post) -> Result<String> {
     }
     Ok(v)
 }
+pub(crate) fn archive_url(c: &Ctx, resource: &str, slug: &str) -> String {
+    format!(
+        "{}/{}/{}/",
+        c.base,
+        resource,
+        utf8_percent_encode(slug, PATH)
+    )
+}
 pub fn link(c: &Ctx, p: &Post) -> Result<String> {
     let path = relative(c, p)?;
     if path.starts_with("/?") {

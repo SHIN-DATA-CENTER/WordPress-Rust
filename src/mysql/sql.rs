@@ -86,6 +86,7 @@ const OPTIONS: &[&str] = &[
     "WPLANG",
     "posts_per_page",
     "posts_per_rss",
+    "rss_use_excerpt",
     "default_category",
     "show_on_front",
     "page_on_front",

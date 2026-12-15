@@ -59,6 +59,33 @@ Choose the permalink format in **Settings** (the REST field is `permalink_struct
 
 Additional whole-segment tags: `%author%`, `%category%`, `%hour%`, `%minute%`, `%second%`. The final segment must be the post name or ID; the configured trailing slash is retained. Generated links are shared across JSON responses, HTML, feeds and sitemap. Nested pages, numeric date archives, author, tag, category, search and basic query-string forms are supported. When a published slug changes, the historical path redirects to a new local URL while the item stays public. Global setting changes do not generate a redirect catalogue. URLs inside imported HTML and arbitrary plugin data are not rewritten wholesale. This is not an unrestricted WordPress rewrite engine.
 
+## Feeds and sitemap discovery
+
+The [WordPress feed formats](https://developer.wordpress.org/advanced-administration/wordpress/feeds/) are served as XML by Rust. Site, archive and comment examples:
+
+```text
+/feed/                         RSS 2.0
+/feed/atom/                    Atom
+/feed/rss/                     RSS 0.92
+/feed/rdf/                     RDF / RSS 1.0
+/feed/?paged=2                 next page
+/category/travel/feed/         category
+/tag/lakes/feed/atom/          tag
+/author/admin/feed/            author
+/2026/01/feed/                 local month
+/?s=Tokyo&feed=atom            search
+/book/feed/                    example registered post type
+/comments/feed/                all public approved comments
+/river/feed/atom/              comments on a published post with this permalink
+/?p=1&feed=rss2                per-post comments using a plain URL
+```
+
+Subsites use the same paths below `/sites/SLUG`. RSS 2.0 and Atom support comment feeds. Public HTML links to both site feeds and, when applicable, a published article's comment feed. In **Settings**, choose **Items per feed** (1–100) and **Feed content** (full articles or excerpts). These map to `posts_per_rss` and `rss_use_excerpt`, including opt-in SQL settings import. Feeds are limited to 16 MiB per response. An anonymous rendering context is used even for administrators. Password-protected articles and unpublished or unapproved records are excluded. Feed readers should support XML namespaces and treat rendered content as HTML. There is no PHP feed action/filter system, provider-specific extensions, WebSub delivery or universal enclosure support.
+
+**Sitemap change for early Rust clients:** `/wp-sitemap.xml` now serves the [core-style sitemap index](https://make.wordpress.org/core/2020/07/22/new-xml-sitemaps-functionality-in-wordpress-5-5/), not a flat URL set. Follow the returned locations, such as `/wp-sitemap-posts-post-1.xml`, `/wp-sitemap-posts-page-1.xml`, `/wp-sitemap-taxonomies-category-1.xml` and `/wp-sitemap-users-1.xml`. The query variants `/?sitemap=index` and `/?sitemap=posts&sitemap-subtype=post&paged=1` also work. Indexing is per site. Providers are paginated at 2,000 URLs, including the home URL on the first pages map when the homepage shows posts. Only published, non-password-protected posts/pages and enabled public types are considered. Terms and authors must have eligible content. No attachment, draft or empty taxonomy maps are advertised. The legacy `/sitemap.xml` still lists public article, page and home URLs directly (switches to the index above 50,000 entries). Disabling **Search engines** omits the robots sitemap hint and makes sitemap requests return 404. This does not restrict access to a public site or its feeds.
+
+Save the `ETag` returned with successful feed and sitemap responses. Revalidate with `If-None-Match`; an unchanged document returns 304 without a body. These validators do not imply that every upstream date, sorting rule, route alias, XSL stylesheet, or crawler integration is implemented.
+
 ## Independent sites
 
 The default site uses `WP_DATA_DIR/main.sqlite`. Set `WP_SITE=journal` while running the installation or another CLI command to target `site-journal.sqlite`. One native server serves subsite pages at `/sites/journal/`, including their own login, dashboard, REST paths and themes. The data and cookies are separate, but sites on a shared origin are **not a security boundary for browser code**. Use a different browser origin for untrusted tenants. For opt-in operator grants, site creation, reversible archives, CLI and verified site-set snapshots see [Network administration](NETWORK.md). No implicit cross-site login is available.

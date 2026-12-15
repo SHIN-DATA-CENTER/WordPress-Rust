@@ -374,9 +374,6 @@ pub(crate) fn unique_slug_registered(
 pub fn listing(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec<Post>)> {
     listing_select(c, kind, q, COLUMNS, true)
 }
-pub fn syndicated(c: &Ctx, kind: &str, q: &Data) -> Result<Vec<Post>> {
-    listing_select(c, kind, q, COLUMNS, false).map(|(_, posts)| posts)
-}
 /// Bound memory when a block only needs a short excerpt, not entire articles.
 pub(crate) fn listing_preview(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec<Post>)> {
     let columns = COLUMNS.replace(
