@@ -67,7 +67,7 @@ fn resource_page(
         q.set("order", "asc");
         q.set("per_page", 8);
         q.set("parent", 0);
-        for p in posts::listing(c, "page", &q)?.1 {
+        for p in posts::listing_preview(c, "page", &q)?.1 {
             write!(
                 nav,
                 "<a href=\"{}\">{}</a>",

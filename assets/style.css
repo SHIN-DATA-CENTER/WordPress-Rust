@@ -216,6 +216,27 @@ td button,.photos button {padding:.35rem .55rem;font-size:.85rem}
 .recovery {margin-bottom:1.2rem;border-left:.35rem solid var(--accent)}
 #comparison pre {white-space:pre-wrap;overflow-wrap:anywhere;min-width:14rem;max-height:24rem;overflow:auto}
 .mast nav ul {padding:0;margin:0;display:flex;flex-wrap:wrap;gap:1rem;list-style:none}
+/* Nested menus: native, keyboard-operable disclosure, without a hover dependency. */
+.wp-block-navigation__container,.wp-block-navigation__submenu-container {
+  list-style:none;padding:0;margin:0;max-width:100%;overflow-wrap:anywhere
+}
+.wp-block-navigation__container {display:flex;align-items:baseline;gap:.8em 1.4em;flex-wrap:wrap}
+.wp-block-navigation-item.has-child {display:flex;flex-wrap:wrap;align-items:baseline;gap:.2em}
+.wp-block-navigation-submenu details {flex:auto;max-width:100%}
+.wp-block-navigation-submenu summary {cursor:pointer;min-height:1.75em}
+.wp-block-navigation-submenu summary[aria-label] {
+  display:inline-grid;place-items:center;min-width:1.8em;list-style:none;border:1px solid var(--rule);border-radius:.35em
+}
+.wp-block-navigation-submenu summary[aria-label]::-webkit-details-marker {display:none}
+.wp-block-navigation-submenu summary:focus-visible {outline:3px solid #db8720;outline-offset:3px}
+.wp-block-navigation-submenu details[open]>summary span {transform:rotate(180deg)}
+.wp-block-navigation-submenu ul.wp-block-navigation__submenu-container,.mast nav ul.wp-block-navigation__submenu-container {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:.65em;flex-basis:100%;padding:.65rem 0 .65rem .9rem;
+  margin-block:.35rem;border-inline-start:2px solid var(--rule)
+}
+.menu-tools {margin-block:1rem;display:grid;gap:.65rem}
+.menu-tools legend {font-weight:650}
+.menu-tools .actions {margin:0}
 /* Local query block navigation; no page-wide JavaScript interception. */
 .wp-block-query-pagination,.wp-block-query-pagination-numbers {display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}
 .wp-block-query-pagination {margin-block:1.6rem;gap:1rem}

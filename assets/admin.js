@@ -377,11 +377,14 @@
     let copy=initialCopy, unresolved=!!copy, pending, closed=false, conflict=false, dirty=false;
     let previous=JSON.stringify(snapshot());
     const ask = event => {if(dirty){event.preventDefault();event.returnValue=true;}};
-    const changed = () => {dirty=true;};
+    const changed = event => {if(!event?.target?.matches?.('[data-menu-field]')) dirty=true;};
     form.addEventListener('input',changed);
     form.addEventListener('change',changed);
     // Match core/editor/save on the editor form, not elsewhere in wp-admin.
     form.addEventListener('keydown',event=>{
+      if(event.key==='Enter' && !event.isComposing && event.keyCode!==229 && event.target?.matches?.('[data-menu-field]')){
+        event.preventDefault();return;
+      }
       if(event.defaultPrevented || event.isComposing || event.keyCode===229 ||
          event.ctrlKey===event.metaKey || event.altKey || event.shiftKey ||
          event.key.toLowerCase()!=='s') return;
@@ -464,6 +467,77 @@
       }
     };
   }
+  function menuTools() {
+    return `<fieldset class="menu-tools"><legend>Custom links and submenus</legend>
+      <label>Link or group label<input data-menu-field="label" maxlength="2048"></label>
+      <label>Destination (optional for groups)<input data-menu-field="url" maxlength="4096" inputmode="url" placeholder="https://… /path/ or #section"></label>
+      <label class="check"><input type="checkbox" data-menu-field="tab">Open in a new tab</label>
+      <div class="actions">${button('insert-custom','Add link') }${button('insert-submenu','Group selected links')}</div>
+      <small>To group entries, select complete blocks in the menu source below, then choose Group selected links. Review the source before saving.</small>
+    </fieldset>`;
+  }
+  function wholeMenuEntries(source){
+    let pos=0, count=0;
+    const open=[];
+    for (const token of source.matchAll(/<!--\s*(\/?)wp:(?:core\/)?(navigation-link|navigation-submenu|home-link|page-list)\s*(.*?)-->/gs)) {
+      if(source.slice(pos,token.index).trim()) return false;
+      pos=token.index+token[0].length;
+      if(token[1]){
+        if(token[3].trim() || open.pop()!==token[2]) return false;
+        continue;
+      }
+      if(++count>255 || open.length>=11) return false;
+      const raw=token[3].trim(), leaf=raw.endsWith('/');
+      const attrs=leaf ? raw.slice(0,-1).trim() : raw;
+      if(attrs) {
+        try{
+          const data=JSON.parse(attrs);
+          if(!data || typeof data!=='object' || Array.isArray(data)) return false;
+        }catch{return false;}
+      }
+      if(!leaf){
+        if(!['navigation-link','navigation-submenu'].includes(token[2])) return false;
+        open.push(token[2]);
+      }
+    }
+    return count>0 && open.length===0 && !source.slice(pos).trim();
+  }
+  function insertMenuEntry(form,group) {
+    const area=form.elements.namedItem('content');
+    const field=name=>form.querySelector('[data-menu-field="'+name+'"]');
+    const label=field('label').value.trim(), url=field('url').value.trim();
+    const bytes=s=>new TextEncoder().encode(s).length;
+    if(!label || bytes(label)>2048 || /[\p{Cc}]/u.test(label)) throw new Error('Enter a label of 1–2,048 bytes without control characters.');
+    if(url || !group) {
+      let valid=url.startsWith('#') || (url.startsWith('/') && !url.startsWith('//'));
+      if(/^https?:\/\//i.test(url)){
+        try{const u=new URL(url);valid=!!u.hostname && !u.username && !u.password;}catch{valid=false;}
+      }
+      if(!valid || bytes(url)>4096 || /[\\\s\p{Cc}]/u.test(url)) throw new Error('Use an HTTP(S) address without credentials, a /path or a #fragment.');
+    }
+    const attrs={kind:'custom',type:'custom',label};
+    if(url) attrs.url=url;
+    if(url && field('tab').checked) attrs.opensInNewTab=true;
+    // Keep block delimiters and HTML inert inside the JSON comment.
+    const encoded=JSON.stringify(attrs).replace(/[<>&-]/g,ch=>'\\u'+ch.charCodeAt(0).toString(16).padStart(4,'0'));
+    const {selectionStart:start,selectionEnd:end}=area;
+    let next, cursor;
+    if(group){
+      const selected=area.value.slice(start,end);
+      if(!wholeMenuEntries(selected)) throw new Error('Select complete menu blocks first. The selection was not changed.');
+      const wrapped='<!-- wp:navigation-submenu '+encoded+' -->\n'+selected+'\n<!-- /wp:navigation-submenu -->';
+      next=area.value.slice(0,start)+wrapped+area.value.slice(end);
+      cursor=start+wrapped.length;
+    }else{
+      next=area.value+(area.value.trim()?'\n\n':'')+'<!-- wp:navigation-link '+encoded+' /-->';
+      cursor=next.length;
+    }
+    if(bytes(next)>131072) throw new Error('Menu is over the 128 KiB rendering limit.');
+    area.value=next;
+    area.dispatchEvent(new Event('input',{bubbles:true}));
+    area.focus();area.setSelectionRange(cursor,cursor);
+    field('label').value='';field('url').value='';field('tab').checked=false;
+  }
   async function editor() {
     stopEditor?.();sourceMode();
     const type=params.get('post_type') || 'post';
@@ -502,6 +576,7 @@
       <div class="editor-grid"><div class="card">
       ${input('title','Title',p.title?.raw,'text','maxlength="4096"')}
       <div class="actions insert-tools">${controls}</div>
+      ${menu ? menuTools() : ''}
       <div class="wpr-editor" hidden></div>
       ${textarea('content',menu?'Menu · navigation block markup':'Content · blocks, HTML or plain text',p.content?.raw,17)}
       ${story ? textarea('excerpt','Excerpt',p.excerpt?.raw,3) : textarea('excerpt','Description',p.excerpt?.raw,2)}</div>
@@ -560,6 +635,7 @@
       if(op==='restore'&&confirm('Restore this revision immediately? Unsaved edits will be discarded.')) {
         await call(endpoint+'/'+id+'/revisions/'+rid+'/restore',{version:p.version});await editor();show('Revision restored.');
       }
+      if(menu && (op==='insert-custom' || op==='insert-submenu')) return insertMenuEntry(form,op==='insert-submenu');
       if(op.startsWith('insert-')){
         sourceMode();
         const id=Number(form.querySelector('#insert-source')?.value);
@@ -791,7 +867,7 @@
       ${size('content','Content width (px)',item.settings.layout?.contentSize,320,1800)}
       ${size('wide','Wide width (px)',item.settings.layout?.wideSize,480,2400)}</div>` :
       `<p>${part?'Parts cannot contain {{content}}.':'Use exactly one {{content}} slot.'} Choose structural HTML with slots, or supported WordPress blocks. Check the normalized layout before saving.</p>
-      <div class="actions">${['siteLink','siteTitle','siteDescription','navigation','year',...(part?[]:['header','content','footer'])].map(k=>button('slot:'+k,'+ '+k)).join('')}</div>
+      <div class="actions">${['siteLink','siteLogo','siteLogoImage','siteTitle','siteDescription','navigation','year',...(part?[]:['header','content','footer'])].map(k=>button('slot:'+k,'+ '+k)).join('')}</div>
       ${textarea('content','Template source',item.content.raw,13)}
       <details id="compiled"><summary>Normalized layout</summary><pre>${e(item.content.rendered)}</pre></details>`;
     const versions=history.length?'<h2>Revisions</h2>'+table(['Version','Saved','Source',''],history.map(v=>row([

@@ -77,3 +77,22 @@ References: pinned [7.2 converter](../wp-includes/class-wp-classic-to-block-menu
 [official converter reference](https://developer.wordpress.org/reference/classes/wp_classic_to_block_menu_converter/).
 Run `cargo test --locked --test classic_menus` for synthetic import, replay,
 review, publication, restart and CLI coverage.
+
+## Render and edit the migrated hierarchy
+
+In **Navigation**, use **Add link** for a single entry and **Group selected links** to wrap complete source entries in a nested submenu. For an unlinked group, leave its destination blank. To move an existing group, move the whole opening block, children and closing block together. Using the toolbox does not publish or select the menu. A custom link with **Open in a new tab** is emitted with `target="_blank"` and an opener-safe relationship.
+
+For example, this uses a label-only group, an up-to-date page title and permalink, and a fragment:
+
+```html
+<!-- wp:navigation-submenu {"label":"Resources"} -->
+<!-- wp:navigation-link {"kind":"post-type","type":"page","id":42} /-->
+<!-- wp:navigation-link {"kind":"custom","label":"Contact","url":"#contact"} /-->
+<!-- /wp:navigation-submenu -->
+```
+
+The global header and `core/navigation` blocks read the published tree, not a saved HTML preview. Object destinations are resolved by their current local ID and type on every read, including term slugs and native post type archives. A stored custom URL stays literal. An explicit label remains unchanged even after the referenced entry is renamed; omit the label to derive it from the target. Unpublished, password-protected, mismatched, missing and inactive native targets suppress their entire branch. No stale URL or private title is used as a fallback. Empty groups are hidden. The standalone page list in a menu expands to at most 20 visible pages in menu order.
+
+Selection requires at least one usable destination. Stored menus over 128 KiB, unsupported blocks or stray HTML, trees over 12 levels or 256 entries and expansions over 1 MiB do not replace the automatic header. Invalid individual destinations are omitted. Nested lists use `details` and `summary` with a separate link for any parent destination, so activation does not depend on theme JavaScript. Inline references and nested links use the same rules with the article's additional work limit. Classic walker markup, XFN, overlays, and pixel matching are not reproduced.
+
+Run `cargo test --locked --test menu_navigation --test classic_menus` and `node --test tests/admin-menus.test.mjs`. The former covers publication, restart, references, renamed and retired entities, private branches and limits; the latter exercises the shipped admin entry against a simulated form. References: [official Navigation guide](https://wordpress.org/documentation/article/navigation-block/) and the pinned [navigation](../wp-includes/blocks/navigation/block.json), [link](../wp-includes/blocks/navigation-link/block.json) and [submenu](../wp-includes/blocks/navigation-submenu/block.json) metadata.

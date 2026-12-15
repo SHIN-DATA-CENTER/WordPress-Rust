@@ -166,6 +166,9 @@ async fn wxr_forward_references_are_private_until_review_publication_and_selecti
     for want in [
         "/destination/",
         "/category/news/",
+        r#"<details><summary aria-label="Submenu: Destination">"#,
+        r#"<ul class="wp-block-navigation__submenu-container">"#,
+        r#"target="_blank" rel="noopener noreferrer""#,
         "docs.example.test/start?a=1&amp;b=2",
         "Mapped",
     ] {

@@ -1,5 +1,6 @@
 //! Bounded reader for WordPress comment-delimited block markup. Never processes PHP.
 mod author;
+mod menus;
 mod query_loop;
 use crate::{
     auth::Role,
@@ -295,39 +296,8 @@ impl<'a, 'b> Renderer<'a, 'b> {
         let mut s = String::new();
         match k {
             "block" => return self.nested(number(&a["ref"], 0), "wp_block", p, depth),
-            "navigation" => {
-                self.add(r#"<div class="wp-block-navigation">"#)?;
-                if let Some(id) = a["ref"].as_i64() {
-                    self.nested(id, "wp_navigation", p, depth)?;
-                } else {
-                    self.render(inner, p, rows, depth)?;
-                }
-                self.add("</div>")?;
-            }
-            "navigation-link" | "navigation-submenu" | "home-link" => {
-                let mut label = a["label"].as_str().unwrap_or("Home").to_owned();
-                let mut url = a["url"].as_str().unwrap_or(&c.base).to_owned();
-                if k == "home-link" {
-                    url = format!("{}/", c.base);
-                }
-                if a["kind"] == "post-type"
-                    && let Some(id) = a["id"].as_i64()
-                {
-                    let Ok(target) = posts::by_id(c.db, id) else {
-                        return Ok(());
-                    };
-                    if target.status != "publish" || !c.registry.public(&target.kind) {
-                        return Ok(());
-                    }
-                    url = target.link(c)?;
-                    if a["label"].as_str().is_none() {
-                        label = target.title;
-                    }
-                }
-                self.add(&link(&url, &label))?;
-                if k == "navigation-submenu" {
-                    self.render(inner, p, rows, depth)?;
-                }
+            "navigation" | "navigation-link" | "navigation-submenu" | "home-link" => {
+                s = menus::block(c, k, a, inner, &mut self.operations)?;
             }
             "site-logo" => {
                 let linked =
@@ -580,49 +550,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
 /// Only navigation blocks can be selected for the global header. Ignore
 /// unsupported layouts rather than injecting unrelated article content.
 pub fn navigation(c: &Ctx, id: i64) -> Result<Option<String>> {
-    if id <= 0 {
-        return Ok(None);
-    }
-    let menu = match posts::get(c.db, "wp_navigation", id) {
-        Ok(p) if p.status == "publish" && p.content.len() <= 128 * 1024 => p,
-        Ok(_) | Err(Fault(axum::http::StatusCode::NOT_FOUND, _, _)) => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    fn supported(items: &[Block], budget: &mut usize) -> bool {
-        items.iter().all(|node| {
-            if *budget == 0 {
-                return false;
-            }
-            *budget -= 1;
-            match node {
-                Block::Text(text) => text.trim().is_empty(),
-                Block::Part { kind, inner, .. } => {
-                    matches!(
-                        kind.as_str(),
-                        "navigation-link" | "navigation-submenu" | "home-link" | "page-list"
-                    ) && supported(inner, budget)
-                }
-            }
-        })
-    }
-    let Ok(nodes) = tree(&menu.content) else {
-        return Ok(None);
-    };
-    if !supported(&nodes, &mut 256) {
-        return Ok(None);
-    }
-    let mut render = Renderer::new(c);
-    if let Err(e) = render.render(&nodes, &menu, None, 0) {
-        if e.0 == axum::http::StatusCode::BAD_REQUEST {
-            return Ok(None);
-        }
-        return Err(e);
-    }
-    let safe = ammonia::Builder::new()
-        .tags(std::collections::HashSet::from(["a", "ul", "li"]))
-        .clean(&render.out)
-        .to_string();
-    Ok(safe.contains("<a href=").then_some(safe))
+    menus::header(c, id)
 }
 /// Keep raw editor content intact. Malformed source falls back to sanitized static HTML.
 pub fn content(c: &Ctx, p: &Post) -> Result<String> {

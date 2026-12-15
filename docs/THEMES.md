@@ -55,7 +55,7 @@ Start with `themes/examples/fieldnotes.ts` or `themes/examples/afterhours.js`; c
 |---|---|
 | `{{content}}` | Required **exactly once**, the server-rendered list or article, including applicable forms |
 | `{{header}}`, `{{footer}}` | Built-in accessible site chrome |
-| `{{siteLink}}`, `{{navigation}}` | Site home anchor and published page anchors |
+| `{{siteLink}}`, `{{navigation}}` | Site home anchor and [selected menu list](CLASSIC-MENUS.md) (fallback: published page anchors). Place the navigation slot inside a `nav` landmark, not inside another `ul`. |
 | `{{siteLogo}}`, `{{siteLogoImage}}` | [Site identity](OPERATIONS.md#site-logo-and-icon): home-linked logo or just its image; both empty if none |
 | `{{siteTitle}}`, `{{siteDescription}}`, `{{pageTitle}}` | Escaped text |
 | `{{year}}` | UTC year |
