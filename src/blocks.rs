@@ -108,6 +108,7 @@ const DYNAMIC: &[&str] = &[
     "tag-cloud",
     "categories",
     "archives",
+    "calendar",
     "latest-comments",
     "query",
     "post-template",
@@ -391,10 +392,36 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 s = format!("<{tag} class=\"wp-block-{k}\">{body}</{tag}>")
             }
             "post-date" => {
-                s = format!(
-                    "<time class=\"wp-block-post-date\">{}</time>",
-                    esc(p.date.get(..10).unwrap_or_default())
-                )
+                let supplied = a["datetime"]
+                    .as_str()
+                    .and_then(|v| c.clock.zone.to_utc(v).ok());
+                let value = supplied
+                    .as_deref()
+                    .unwrap_or(if a["displayType"] == "modified" {
+                        &p.modified
+                    } else {
+                        &p.date
+                    });
+                if !value.is_empty() {
+                    let fmt = a["format"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or(&c.clock.date_format);
+                    let text = if fmt == "human-diff" {
+                        c.clock.relative(value)?
+                    } else {
+                        c.clock.format(value, fmt)?
+                    };
+                    let body = if yes(&a["isLink"]) && p.id > 0 {
+                        link(&p.link(c)?, &text)
+                    } else {
+                        esc(&text)
+                    };
+                    s = format!(
+                        "<time class=\"wp-block-post-date\" datetime=\"{}Z\">{body}</time>",
+                        crate::data::iso(value)
+                    );
+                }
             }
             "post-author-name" if p.author > 0 => {
                 let u = users::get(c.db, p.author)?;
@@ -445,12 +472,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
                     }
                     s.push_str(&link(&row.link(c)?, &row.title));
                     if yes(&a["displayPostDate"]) {
-                        write!(
-                            s,
-                            " <time>{}</time>",
-                            esc(row.date.get(..10).unwrap_or_default())
-                        )
-                        .unwrap();
+                        write!(s, " <time>{}</time>", esc(&c.clock.date(&row.date)?)).unwrap();
                     }
                     if yes(&a["displayPostContent"]) {
                         s.push_str(&row.summary());
@@ -488,8 +510,9 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 }
                 s.push_str("</ul>");
             }
+            "calendar" => s = crate::calendar::render(c, a)?,
             "archives" => {
-                let mut st=c.db.prepare("SELECT substr(post_date,1,7),count(*) FROM wp_posts WHERE post_type='post' AND post_status='publish' GROUP BY 1 ORDER BY 1 DESC LIMIT 120")?;
+                let mut st=c.db.prepare("SELECT substr(wpr_local_date(post_date),1,7),count(*) FROM wp_posts WHERE post_type='post' AND post_status='publish' GROUP BY 1 ORDER BY 1 DESC LIMIT 120")?;
                 s.push_str(r#"<ul class="wp-block-archives">"#);
                 for pair in st.query_map([], |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
@@ -659,6 +682,8 @@ pub fn route(c: &Ctx, r: &Http, endpoint: &str, parts: &[&str]) -> Result<Respon
             } else {
                 Post {
                     kind: "post".into(),
+                    date: crate::data::now(),
+                    modified: crate::data::now(),
                     author: c.actor()?.id,
                     ..Post::default()
                 }

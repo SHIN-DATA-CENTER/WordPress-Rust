@@ -2,6 +2,8 @@
 
 The original [WordPress 7.2](https://github.com/WordPress/WordPress/tree/7.2) browser packages and React are loaded only when a signed-in contributor or higher chooses **Visual editor** on a post, page or synchronized pattern. The server is Rust, not a PHP proxy. `build.rs` bundles a fixed list of original JS and CSS from the checked-in distribution, resolves the optional math format module to a local resource and includes the block metadata JSON. No network download or PHP execution is part of that packaging step.
 
+[Date blocks, archives and calendars](OPERATIONS.md#timezones-and-publication-dates) honor the site timezone. The editor displays the publishing timezone explicitly; scheduling is not tied to the browser’s local time.
+
 ## Recovery, revisions and concurrent tabs
 
 Save a draft once to start server-backed working copies. The editor checks for changes to the title, content and excerpt every 30 seconds; **Save working copy** triggers the same operation now. It does not submit passwords, visibility, media, taxonomy, or schedule changes, and does not publish. If a copy is already present, recover it into the editor or discard it explicitly before the next save. Recovery is not publication. Select **Compare** to inspect the raw revision beside your editor, or **Restore** to apply it immediately (including to a published article).

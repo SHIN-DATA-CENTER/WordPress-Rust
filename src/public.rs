@@ -117,7 +117,7 @@ fn byline(c: &Ctx, p: &Post) -> Result<String> {
     Ok(format!(
         "<p class=\"byline\"><time datetime=\"{}Z\">{}</time><span>•</span><a href=\"{}/author/{}/\">{}</a></p>",
         iso(&p.date),
-        esc(p.date.split(' ').next().unwrap_or("")),
+        esc(&c.clock.date(&p.date)?),
         c.prefix,
         esc(&author.slug),
         esc(&author.name)
@@ -521,13 +521,7 @@ fn date_archive(c: &Ctx, q: &mut Data, parts: &[&str], path: &str) -> Result<Res
         _ => start.succ_opt(),
     }
     .ok_or_else(Fault::not_found)?;
-    q.set(
-        "after",
-        format!(
-            "{}T23:59:59",
-            start.pred_opt().ok_or_else(Fault::not_found)?
-        ),
-    );
-    q.set("before", format!("{end}T00:00:00"));
+    q.set("after", c.clock.zone.boundary(start, true)?);
+    q.set("before", c.clock.zone.boundary(end, false)?);
     archive(c, q, &parts.join("/"), "post", path)
 }

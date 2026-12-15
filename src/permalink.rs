@@ -8,7 +8,6 @@ use crate::{
     terms, users,
     web::Ctx,
 };
-use chrono::NaiveDateTime;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -135,8 +134,7 @@ pub fn relative(c: &Ctx, p: &Post) -> Result<String> {
         ));
     }
     validate(&structure)?;
-    let dt =
-        NaiveDateTime::parse_from_str(&p.date, "%Y-%m-%d %H:%M:%S").map_err(Fault::internal)?;
+    let dt = c.clock.zone.local(&p.date)?;
     let mut v = structure
         .replace("%postname%", &p.slug)
         .replace("%post_id%", &p.id.to_string());

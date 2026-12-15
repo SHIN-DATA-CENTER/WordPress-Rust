@@ -132,13 +132,13 @@ fn index(c: &Ctx, namespace: bool) -> Result<Value> {
     }
     Ok(
         json!({"name":c.opt("blogname","")?,"description":c.opt("blogdescription","")?,"url":c.base,"home":c.base,
-        "gmt_offset":0,"timezone_string":"UTC","namespaces":["wp/v2"],"authentication":{},"routes":routes,
+        "gmt_offset":c.clock.zone.hours(),"timezone_string":c.clock.zone.name(),"namespaces":["wp/v2"],"authentication":{},"routes":routes,
         "site_icon":0,"site_icon_url":"","_links":{"help":[{"href":"https://developer.wordpress.org/rest-api/"}]}}),
     )
 }
 pub fn settings(c: &Ctx) -> Result<Value> {
     c.require(Role::Administrator)?;
-    let mut result = json!({"url":c.base,"timezone":"UTC","language":c.opt("WPLANG","en_US")?,"theme":crate::themes::active(c.db)?.slug});
+    let mut result = json!({"url":c.base,"timezone":c.opt("timezone_string","UTC")?,"language":c.opt("WPLANG","en_US")?,"theme":crate::themes::active(c.db)?.slug});
     for (name, option) in [
         ("title", "blogname"),
         ("permalink_structure", "permalink_structure"),
@@ -213,7 +213,13 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                     db::set(c.db, key, if d.flag(key, false)? { "1" } else { "0" })?
                 }
                 "language" if matches!(text, "en_US" | "ja") => db::set(c.db, "WPLANG", text)?,
-                "date_format" | "time_format" if text.len() <= 40 => db::set(c.db, key, text)?,
+                "date_format" | "time_format"
+                    if !text.trim().is_empty()
+                        && text.len() <= 80
+                        && !text.chars().any(char::is_control) =>
+                {
+                    db::set(c.db, key, text)?
+                }
                 "theme" => crate::themes::activate(c.db, text)?,
                 "permalink_structure" => {
                     crate::permalink::validate(text)?;
@@ -226,7 +232,11 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                     }
                     db::set(c.db, key, text)?;
                 }
-                "timezone" if text == "UTC" => {}
+                "timezone" => db::set(
+                    c.db,
+                    "timezone_string",
+                    &crate::clock::Zone::parse(text)?.name(),
+                )?,
                 "_wpnonce" => {}
                 _ => {
                     return Err(Fault::bad(format!(

@@ -346,7 +346,7 @@
       ${story ? `${input('password',p.content?.protected?'Change post password':'Post password (optional)','','password','minlength="12" maxlength="1024" autocomplete="new-password"')}
       ${p.content?.protected?'<label class="check"><input type="checkbox" name="remove_password">Remove password protection</label>':''}
       <small>A password hides the text, not linked media files.</small>`:''}
-      ${input('date_gmt','Publish date (UTC)',p.date_gmt || '','datetime-local','step="1"')}
+      ${input('date','Publish date ('+document.body.dataset.timezone+')',p.date || '','datetime-local','step="1"')}
       ${story ? select('comment_status','Comments',[['open','Open'],['closed','Closed']],p.comment_status || (type === 'page'?'closed':'open')):''}
       ${type === 'page' ? input('parent','Parent page ID',p.parent || 0,'number','min="0"') + input('menu_order','Menu order',p.menu_order || 0,'number'):''}
       ${canPublish && story ? select('featured_media','Featured image',[[0,'None'],...photos.map(a=>[a.id,decode(a.title.rendered)])],p.featured_media || 0) : ''}
@@ -375,8 +375,9 @@
           d[key]=[...new FormData(form).getAll(key).map(Number),...keep];
         }
       }
-      if (!d.date_gmt) delete d.date_gmt;
-      else if (d.date_gmt.length === 16) d.date_gmt += ':00';
+      if (d.date?.length === 16) d.date += ':00';
+      // Do not reinterpret unchanged timestamps during a DST fold.
+      if (!d.date || d.date === p.date) delete d.date;
       const saved=(await call(endpoint+(id?'/'+id:''),d)).data;
       copiesApi.stop();
       params.set('post',saved.id);
@@ -517,6 +518,12 @@
     const [s,menus]=await Promise.all([get('settings'),get('navigation?status=publish&per_page=100&_fields=id,title')]);
     panel.innerHTML=intro('Settings')+`<form id="settings" class="card narrow">
       ${input('title','Site title',s.title,'text','required')}${input('description','Tagline',s.description)}${input('email','Administration email',s.email,'email','required')}
+      ${input('timezone','Site timezone',s.timezone,'text','required maxlength="80" placeholder="Asia/Tokyo"')}
+      <p>Use UTC, an IANA city such as Asia/Tokyo, or a fixed offset such as +05:45. Existing scheduled instants stay fixed.</p>
+      ${input('date_format','Date format',s.date_format,'text','required maxlength="80"')}
+      ${input('time_format','Time format',s.time_format,'text','required maxlength="80"')}
+      ${select('language','Site language',[['en_US','English'],['ja','日本語']],s.language)}
+      ${select('start_of_week','Week starts on',['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].map((day,i)=>[i,day]),s.start_of_week)}
       ${input('permalink_structure','Permalink format (blank for plain links)',s.permalink_structure)}
       ${input('posts_per_page','Posts per page',s.posts_per_page,'number','min="1" max="100" required')}
       ${select('primary_navigation','Header menu',[[0,'Automatic page list'],...menus.map(menu=>[menu.id,decode(menu.title.rendered)])],s.primary_navigation)}

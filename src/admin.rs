@@ -219,10 +219,11 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     let name = esc(&a.name);
     let nonce = esc(&a.nonce);
     let role = a.role.as_str();
+    let zone = esc(&c.clock.zone.name());
     let mut response = html(format!(
         r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · Administration</title>
 <link rel="stylesheet" href="{root}/assets/style.css"><script src="{root}/assets/admin.js" defer></script></head>
-<body class="admin" data-page="{section}" data-root="{root}" data-role="{role}" data-nonce="{nonce}">
+<body class="admin" data-page="{section}" data-root="{root}" data-role="{role}" data-timezone="{zone}" data-nonce="{nonce}">
 <a class="skip" href="#workspace">Skip to content</a><aside><a class="brand" href="{root}/wp-admin/"><span class="mark">W</span><strong>{title}</strong></a><nav aria-label="Administration">{nav}</nav>
 <form method="post" action="{root}/wp-login.php?action=logout"><input type="hidden" name="_wpnonce" value="{nonce}"><button class="quiet">Log out</button></form></aside>
 <div class="workspace"><header><a href="{root}/">View site ↗</a><span>{name}</span></header>

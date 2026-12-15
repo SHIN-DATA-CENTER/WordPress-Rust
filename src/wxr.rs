@@ -43,6 +43,8 @@ pub struct Report {
     pub slug_changes: usize,
     pub missing_featured_images: usize,
     pub dates_defaulted: usize,
+    pub local_dates_converted: usize,
+    pub scheduled_dates_quarantined: usize,
     pub unlinked_authors: usize,
     pub remapped_block_ids: usize,
     pub missing_block_ids: usize,
@@ -81,14 +83,25 @@ fn integer(n: Element, name: &'static str) -> Result<i64> {
         .filter(|v| *v >= 0)
         .ok_or_else(|| Fault::bad(format!("Invalid wp:{name}.")))
 }
-fn stamp(n: Element, key: &'static str, local: &'static str, report: &mut Report) -> String {
-    for val in [field(n, key), field(n, local)] {
-        if let Ok(v) = date(&val) {
-            return v;
-        }
+fn stamp(
+    n: Element,
+    key: &'static str,
+    local: &'static str,
+    zone: crate::clock::Zone,
+    report: &mut Report,
+) -> Result<String> {
+    if let Ok(v) = date(&field(n, key)) {
+        zone.local(&v)?;
+        return Ok(v);
+    }
+    let wall = field(n, local);
+    if date(&wall).is_ok() {
+        let converted = zone.to_utc(&wall)?;
+        report.local_dates_converted += 1;
+        return Ok(converted);
     }
     report.dates_defaulted += 1;
-    now()
+    Ok(now())
 }
 fn normalized(s: &str) -> String {
     slug(&percent_encoding::percent_decode_str(s).decode_utf8_lossy())
@@ -157,6 +170,7 @@ fn record_meta(db: &Connection, table: &str, id: i64, fields: &[(String, String)
     Ok(())
 }
 struct Import<'a> {
+    source_zone: crate::clock::Zone,
     registry: crate::extensions::Registry,
     db: &'a Connection,
     base: &'a str,
@@ -379,7 +393,13 @@ impl Import<'_> {
                 "trash" => "trash",
                 _ => "hold",
             };
-            let date = stamp(n, "comment_date_gmt", "comment_date", &mut self.report);
+            let date = stamp(
+                n,
+                "comment_date_gmt",
+                "comment_date",
+                self.source_zone,
+                &mut self.report,
+            )?;
             let kind = field(n, "comment_type");
             self.db.execute("INSERT INTO wp_comments(comment_post_ID,comment_author,comment_author_email,comment_author_url,comment_date,comment_content,comment_approved,comment_type,user_id) VALUES(?,?,?,?,?,?,?,?,?)",
                 params![post,field(n,"comment_author"),field(n,"comment_author_email"),field(n,"comment_author_url"),date,field(n,"comment_content"),approved,if kind.is_empty(){"comment"}else{&kind},user])?;
@@ -465,8 +485,25 @@ impl Import<'_> {
             self.report.slug_changes += 1
         }
         let author = self.author(&value(node, Some(DC), "creator"), "", "")?;
-        let created = stamp(node, "post_date_gmt", "post_date", &mut self.report);
-        let modified = stamp(node, "post_modified_gmt", "post_modified", &mut self.report);
+        let defaults = self.report.dates_defaulted;
+        let created = stamp(
+            node,
+            "post_date_gmt",
+            "post_date",
+            self.source_zone,
+            &mut self.report,
+        )?;
+        if status == "future" && self.report.dates_defaulted != defaults {
+            status = "private";
+            self.report.scheduled_dates_quarantined += 1;
+        }
+        let modified = stamp(
+            node,
+            "post_modified_gmt",
+            "post_modified",
+            self.source_zone,
+            &mut self.report,
+        )?;
         let mut fields = meta(node, "postmeta");
         if matches!(
             kind.as_str(),
@@ -683,7 +720,14 @@ pub fn import(
     dry_run: bool,
 ) -> Result<Report> {
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
-    let report = import_in_transaction(db, base, text, uploads, dry_run)?;
+    let report = import_in_transaction(
+        db,
+        base,
+        text,
+        uploads,
+        dry_run,
+        crate::clock::Zone::load(db)?,
+    )?;
     if dry_run {
         tx.rollback()?;
     } else {
@@ -697,6 +741,7 @@ pub(crate) fn import_in_transaction(
     text: &str,
     uploads: Option<&Path>,
     dry_run: bool,
+    source_zone: crate::clock::Zone,
 ) -> Result<Report> {
     if db.is_autocommit() {
         return Err(Fault::conflict("An import transaction is required."));
@@ -733,6 +778,7 @@ pub(crate) fn import_in_transaction(
     }
     let mut state = Import {
         db,
+        source_zone,
         registry: crate::extensions::Registry::load(db)?,
         base,
         source,
@@ -808,7 +854,12 @@ fn values(db: &Connection, table: &str, id: i64) -> Result<Vec<(String, String)>
     Ok(s.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?)
 }
-fn export_comments(db: &Connection, out: &mut String, post: i64) -> Result<()> {
+fn export_comments(
+    db: &Connection,
+    out: &mut String,
+    post: i64,
+    zone: crate::clock::Zone,
+) -> Result<()> {
     let mut q=db.prepare("SELECT comment_ID,comment_author,comment_author_email,comment_author_url,comment_date,comment_content,comment_approved,comment_type,comment_parent,coalesce(user_id,0) FROM wp_comments WHERE comment_post_ID=? ORDER BY comment_ID")?;
     let mut rows = q.query([post])?;
     while let Some(row) = rows.next()? {
@@ -824,7 +875,16 @@ fn export_comments(db: &Connection, out: &mut String, post: i64) -> Result<()> {
             (5, "comment_content"),
             (7, "comment_type"),
         ] {
-            wp(out, key, row.get::<_, String>(idx)?)
+            let value = row.get::<_, String>(idx)?;
+            wp(
+                out,
+                key,
+                if key == "comment_date" {
+                    zone.local_sql(&value)?
+                } else {
+                    value
+                },
+            )
         }
         wp(out, "comment_author_IP", "");
         let status = row.get::<_, String>(6)?;
@@ -856,6 +916,7 @@ pub(crate) fn header() -> String {
 }
 pub fn export(db: &Connection, base: &str) -> Result<String> {
     let tx = db.unchecked_transaction()?;
+    let zone = crate::clock::Zone::load(db)?;
     let mut out = header();
     tag(&mut out, "title", db::opt(db, "blogname", "")?);
     tag(&mut out, "link", base);
@@ -962,10 +1023,12 @@ pub fn export(db: &Connection, base: &str) -> Result<String> {
             } else {
                 p.status.clone()
             };
+            let local_date = zone.local_sql(&p.date)?;
+            let local_modified = zone.local_sql(&p.modified)?;
             for (key, v) in [
-                ("post_date", &p.date),
+                ("post_date", &local_date),
                 ("post_date_gmt", &p.date),
-                ("post_modified", &p.modified),
+                ("post_modified", &local_modified),
                 ("post_modified_gmt", &p.modified),
                 ("comment_status", &p.comments),
                 ("ping_status", &p.pings),
@@ -1043,7 +1106,7 @@ pub fn export(db: &Connection, base: &str) -> Result<String> {
                     pairs(&mut out, "postmeta", &k, &v)
                 }
             }
-            export_comments(db, &mut out, id)?;
+            export_comments(db, &mut out, id, zone)?;
             out.push_str("</item>\n");
             if out.len() as u64 > MAX_XML {
                 return Err(Fault::bad("Export exceeds the 64 MiB WXR limit."));

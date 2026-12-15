@@ -268,7 +268,13 @@ fn mapped(db: &Connection, source: &str, kind: &str, external: &str) -> Result<O
         )
         .optional()?)
 }
-fn revisions(db: &Connection, dump: &Dump, source: &str, report: &mut Report) -> Result<()> {
+fn revisions(
+    db: &Connection,
+    dump: &Dump,
+    source: &str,
+    report: &mut Report,
+    zone: crate::clock::Zone,
+) -> Result<()> {
     let users = keyed(dump.rows("users"), "id")?;
     for (&id, row) in &keyed(dump.rows("posts"), "id")? {
         if row.text("post_type") != "revision" {
@@ -291,9 +297,21 @@ fn revisions(db: &Connection, dump: &Dump, source: &str, report: &mut Report) ->
             }
         };
         let author = lookup(row.optional_id("post_author")?)?.unwrap_or(post.author);
-        let timestamp = date(row.text("post_modified_gmt"))
-            .or_else(|_| date(row.text("post_date_gmt")))
-            .unwrap_or_else(|_| post.modified.clone());
+        let mut timestamp = post.modified.clone();
+        for (gmt, local) in [
+            ("post_modified_gmt", "post_modified"),
+            ("post_date_gmt", "post_date"),
+        ] {
+            if let Ok(stamp) = date(row.text(gmt)) {
+                timestamp = stamp;
+                break;
+            }
+            if date(row.text(local)).is_ok() {
+                timestamp = zone.to_utc(row.text(local))?;
+                report.content.local_dates_converted += 1;
+                break;
+            }
+        }
         let (body, changed, missing) =
             crate::blocks::remap(row.text("post_content"), |kind, old| {
                 if kind == "user" {
@@ -322,8 +340,20 @@ fn settings(
     report: &mut Report,
 ) -> Result<()> {
     let mut values = BTreeMap::<&str, String>::new();
+    if let Some(zone) = source_zone(options)? {
+        values.insert("timezone_string", zone.name());
+    }
     for (&name, &val) in options {
         let mapped_value = match name {
+            "timezone_string" | "gmt_offset" => continue,
+            "date_format" | "time_format"
+                if !val.trim().is_empty()
+                    && val.len() <= 80
+                    && !val.chars().any(char::is_control) =>
+            {
+                Some(val.into())
+            }
+            "WPLANG" if matches!(val, "en_US" | "ja") => Some(val.into()),
             "blogname" if !val.trim().is_empty() && val.len() <= 250 => Some(val.into()),
             "blogdescription" if val.len() <= 4096 => Some(val.into()),
             "permalink_structure" if permalink::validate(val).is_ok() => Some(val.into()),
@@ -376,6 +406,16 @@ fn settings(
     report.unsupported_settings.sort();
     Ok(())
 }
+fn source_zone(options: &OptionsMap) -> Result<Option<crate::clock::Zone>> {
+    if !options.contains_key("timezone_string") && !options.contains_key("gmt_offset") {
+        return Ok(None);
+    }
+    crate::clock::Zone::from_options(
+        options.get("timezone_string").copied().unwrap_or(""),
+        options.get("gmt_offset").copied().unwrap_or("0"),
+    )
+    .map(Some)
+}
 pub fn import(db: &Connection, base: &str, sql: &str, options: &Options) -> Result<Report> {
     let dump = sql::read(sql, options.prefix.unwrap_or("wp_"))?;
     let mut report = Report {
@@ -422,11 +462,13 @@ pub fn import(db: &Connection, base: &str, sql: &str, options: &Options) -> Resu
             "Settings import requires a freshly initialized empty site.",
         ));
     }
-    report.content = wxr::import_in_transaction(db, base, &xml, options.uploads, options.dry_run)?;
+    let zone = source_zone(&opts)?.unwrap_or(crate::clock::Zone::load(db)?);
+    report.content =
+        wxr::import_in_transaction(db, base, &xml, options.uploads, options.dry_run, zone)?;
     if report.content.created + report.content.skipped_existing == 0 {
         return Err(Fault::bad("No importable posts were found."));
     }
-    revisions(db, &dump, source, &mut report)?;
+    revisions(db, &dump, source, &mut report, zone)?;
     if options.settings {
         settings(db, source, &opts, &mut report)?;
     }

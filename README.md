@@ -51,6 +51,8 @@ wordpress-rust backup PATH        新規ファイルに DB をバックアップ
 
 複数サイトを一括で管理する場合は [Network sites](docs/NETWORK.md) を参照。管理者であっても `network grant LOGIN` による明示的な許可と再ログインが必要です。サイト作成、アーカイブ・再開、全サイトのバックアップと整合性確認に対応します。ユーザーとログイン状態はサイトごとに独立しています。
 
+日時を日本時間で扱う場合は **Settings → Site timezone** を `Asia/Tokyo` に設定します。予約投稿、日付別 URL、カレンダー、移行データの [時刻変換](docs/OPERATIONS.md#timezones-and-publication-dates) に対応。DB、予約実行、REST の `date_gmt` は UTC のままです。
+
 ## ブロック編集
 
 管理画面の投稿・固定ページで **Visual editor** を選ぶと、WordPress 7.2 同梱の Gutenberg を読み込みます。段落・見出しなどの編集、標準ブロック記法との切り替え、Rust 側の一部動的ブロック描画に対応しています。既存の HTML や未対応ブロックはソースモードのまま扱います。[範囲と制約](docs/BLOCK-EDITOR.md)

@@ -2,6 +2,8 @@ pub mod accounts;
 pub mod admin;
 pub mod auth;
 pub mod blocks;
+mod calendar;
+pub mod clock;
 pub mod comments;
 pub mod data;
 pub mod db;

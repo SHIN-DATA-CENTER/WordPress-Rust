@@ -72,6 +72,7 @@ pub struct Ctx<'a> {
     pub user: Option<Actor>,
     pub post_access: Option<i64>,
     pub registry: crate::extensions::Registry,
+    pub clock: crate::clock::Clock,
 }
 impl Ctx<'_> {
     pub fn actor(&self) -> Result<&Actor> {
@@ -276,6 +277,7 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
         root: &app.root,
         db: &db,
         registry: crate::extensions::Registry::load(&db)?,
+        clock: crate::clock::Clock::load(&db)?,
         post_access: crate::post_access::granted(&db, &cookie, r.header("cookie"))?,
         prefix,
         base,

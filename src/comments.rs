@@ -41,15 +41,15 @@ impl Comment {
             user: r.get(9)?,
         })
     }
-    fn json(&self, c: &Ctx, edit: bool) -> Value {
-        let mut v = json!({"id":self.id,"post":self.post,"parent":self.parent,"author":self.user,"author_name":self.name,"author_url":self.url,"date":iso(&self.date),"date_gmt":iso(&self.date),
+    fn json(&self, c: &Ctx, edit: bool) -> Result<Value> {
+        let mut v = json!({"id":self.id,"post":self.post,"parent":self.parent,"author":self.user,"author_name":self.name,"author_url":self.url,"date":c.clock.zone.local_iso(&self.date)?,"date_gmt":iso(&self.date),
             "content":{"rendered":posts::render(&self.content)},"link":format!("{}/?p={}#comment-{}",c.base,self.post,self.id),"status":self.status,"type":"comment","meta":{},
             "_links":{"self":[{"href":format!("{}/wp-json/wp/v2/comments/{}",c.base,self.id)}]}});
         if edit {
             v["author_email"] = json!(self.email);
             v["content"]["raw"] = json!(self.content)
         }
-        v
+        Ok(v)
     }
 }
 fn get(db: &Connection, id: i64) -> Result<Comment> {
@@ -64,6 +64,14 @@ fn get(db: &Connection, id: i64) -> Result<Comment> {
 pub fn listing(c: &Ctx, q: &Data) -> Result<(i64, Vec<Comment>)> {
     let mut f = Filter::default();
     f.ids(q, "c.comment_ID")?;
+    for (k, condition) in [
+        ("after", "c.comment_date>?"),
+        ("before", "c.comment_date<?"),
+    ] {
+        if q.has(k) {
+            f.one(condition, c.clock.zone.to_utc(q.text(k, ""))?)
+        }
+    }
     f.any("c.comment_post_ID IN ({})", q.ids("post")?);
     f.any("c.user_id IN ({})", q.ids("author")?);
     if q.has("parent") {
@@ -149,7 +157,13 @@ pub fn create(c: &Ctx, d: &Data) -> Result<Comment> {
         "approved"
     };
     if !c.at_least(Role::Editor)&&c.db.query_row("SELECT EXISTS(SELECT 1 FROM wp_comments WHERE comment_author_email=? AND comment_date>=datetime('now','-15 seconds'))",[&mail],|row|row.get::<_,bool>(0))?{return Err(Fault::busy())}
-    c.db.execute("INSERT INTO wp_comments(comment_post_ID,comment_parent,comment_author,comment_author_email,comment_author_url,comment_content,comment_approved,user_id) VALUES(?,?,?,?,?,?,?,?)",params![post.id,parent,name,mail,url,content,approved,id])?;
+    let stamp = if d.has("date") || d.has("date_gmt") {
+        c.require(Role::Editor)?;
+        c.clock.zone.requested(d)?
+    } else {
+        None
+    };
+    c.db.execute("INSERT INTO wp_comments(comment_post_ID,comment_parent,comment_author,comment_author_email,comment_author_url,comment_content,comment_approved,user_id,comment_date) VALUES(?,?,?,?,?,?,?,?,coalesce(?,CURRENT_TIMESTAMP))",params![post.id,parent,name,mail,url,content,approved,id,stamp])?;
     get(c.db, c.db.last_insert_rowid())
 }
 pub fn submit_form(c: &Ctx, r: &Http) -> Result<Response> {
@@ -191,14 +205,16 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
             {
                 return Err(Fault::not_found());
             }
-            return Ok(ok(r.q.project(item.json(c, edit))?));
+            return Ok(ok(r.q.project(item.json(c, edit)?)?));
         }
         let (total, list) = listing(c, &r.q)?;
         return paged(
             &r.q,
             Page::new(&r.q)?,
             total,
-            list.iter().map(|x| x.json(c, edit)).collect(),
+            list.iter()
+                .map(|x| x.json(c, edit))
+                .collect::<Result<Vec<_>>>()?,
         );
     }
     db::atomic(c.db, || {
@@ -211,7 +227,7 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
                     params![prior.parent, id],
                 )?;
                 c.db.execute("DELETE FROM wp_comments WHERE comment_ID=?", [id])?;
-                return Ok(ok(json!({"deleted":true,"previous":prior.json(c,true)})));
+                return Ok(ok(json!({"deleted":true,"previous":prior.json(c,true)?})));
             }
             let next = if r.is_delete() {
                 "trash"
@@ -223,17 +239,17 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
                 return Err(Fault::bad("Invalid comment."));
             }
             c.db.execute(
-                "UPDATE wp_comments SET comment_approved=?,comment_content=? WHERE comment_ID=?",
-                params![next, text, id],
+                "UPDATE wp_comments SET comment_approved=?,comment_content=?,comment_date=coalesce(?,comment_date) WHERE comment_ID=?",
+                params![next, text, c.clock.zone.requested(&r.body)?, id],
             )?;
-            Ok(ok(get(c.db, id)?.json(c, true)))
+            Ok(ok(get(c.db, id)?.json(c, true)?))
         } else {
             if r.is_delete() {
                 return Err(Fault::not_found());
             }
             c.actor()?;
             Ok(created(
-                create(c, &r.body)?.json(c, c.at_least(Role::Editor)),
+                create(c, &r.body)?.json(c, c.at_least(Role::Editor))?,
             ))
         }
     })
@@ -253,7 +269,7 @@ pub fn public_html(c: &Ctx, p: &posts::Post) -> Result<String> {
             "<article id=\"comment-{}\"><strong>{}</strong> <time>{}</time>{}</article>",
             comment.id,
             esc(&comment.name),
-            esc(&comment.date),
+            esc(&c.clock.datetime(&comment.date)?),
             posts::render(&comment.content)
         ))
     }

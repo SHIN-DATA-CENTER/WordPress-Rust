@@ -1,6 +1,6 @@
 use crate::{
     auth::{Actor, Role},
-    data::{Data, Page, date, esc, iso, now, plain_html, positive, slug},
+    data::{Data, Page, esc, iso, now, plain_html, positive, slug},
     db,
     error::{Fault, Result},
     media,
@@ -90,6 +90,9 @@ pub fn render(value: &str) -> String {
         )
         .add_tag_attributes("source", ["src", "type"])
         .add_tag_attributes("img", ["loading"])
+        .add_tag_attributes("td", ["aria-current"])
+        .add_tag_attributes("th", ["scope"])
+        .add_tag_attributes("time", ["datetime"])
         .clean(value)
         .to_string();
     if safe.is_empty()
@@ -190,7 +193,7 @@ impl Post {
         let collection = format!("{api}/{route}");
         let item = format!("{collection}/{}", self.id);
         let mut v = json!({
-            "id":self.id,"date":iso(&self.date),"date_gmt":iso(&self.date),"modified":iso(&self.modified),"modified_gmt":iso(&self.modified),
+            "id":self.id,"date":c.clock.zone.local_iso(&self.date)?,"date_gmt":iso(&self.date),"modified":c.clock.zone.local_iso(&self.modified)?,"modified_gmt":iso(&self.modified),
             "guid":{"rendered":esc(&self.guid)},"slug":self.slug,"status":self.status,"type":self.kind,"link":self.link(c)?,
             "title":{"rendered":esc(&self.title)},"content":{"rendered":content,"protected":self.protected},
             "excerpt":{"rendered":summary,"protected":self.protected},"author":self.author,"featured_media":if locked{0}else{self.featured},
@@ -437,7 +440,7 @@ fn listing_select(
         ("modified_before", "post_modified<?"),
     ] {
         if q.has(key) {
-            f.one(sql, date(q.text(key, ""))?)
+            f.one(sql, c.clock.zone.to_utc(q.text(key, ""))?)
         }
     }
     f.search(
@@ -595,8 +598,8 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
         },
         p.id,
     )?;
-    if d.has("date_gmt") || d.has("date") {
-        p.date = date(d.text("date_gmt", d.text("date", "")))?
+    if let Some(stamp) = c.clock.zone.requested(d)? {
+        p.date = stamp;
     } else if p.status == "publish"
         && prior
             .as_ref()
@@ -770,15 +773,19 @@ fn revision(db: &Connection, p: &Post, actor: i64, autosave: bool) -> Result<i64
     Ok(db.last_insert_rowid())
 }
 const REV_FIELDS: &str = "id,post_id,author,date,title,content,excerpt,autosave";
-fn rev_json(r: &Row) -> rusqlite::Result<Value> {
-    let dt = iso(&r.get::<_, String>(3)?);
+fn rev_json(r: &Row, zone: crate::clock::Zone) -> rusqlite::Result<Value> {
+    let stamp = r.get::<_, String>(3)?;
+    let dt = iso(&stamp);
+    let local = zone
+        .local_iso(&stamp)
+        .map_err(|_| rusqlite::Error::InvalidQuery)?;
     let id = r.get::<_, i64>(0)?;
     let post = r.get::<_, i64>(1)?;
     let title = r.get::<_, String>(4)?;
     let body = r.get::<_, String>(5)?;
     let excerpt = r.get::<_, String>(6)?;
     Ok(
-        json!({"id":id,"parent":post,"author":r.get::<_,i64>(2)?,"date":dt,"date_gmt":dt,"modified":dt,"modified_gmt":dt,"slug":format!("{post}-revision-v1"),
+        json!({"id":id,"parent":post,"author":r.get::<_,i64>(2)?,"date":local,"date_gmt":dt,"modified":local,"modified_gmt":dt,"slug":format!("{post}-revision-v1"),
         "title":{"raw":title,"rendered":esc(&title)},"content":{"raw":body,"rendered":render(&body)},"excerpt":{"raw":excerpt,"rendered":render(&excerpt)}}),
     )
 }
@@ -805,11 +812,13 @@ fn revisions(c: &Ctx, r: &Http, p: Post, parts: &[&str]) -> Result<Response> {
             f.one("author=?", actor.id)
         }
         let page = Page::new(&r.q)?;
-        let (total, list) = f.page(c.db, REV_FIELDS, "revisions", "id DESC", page, rev_json)?;
+        let (total, list) = f.page(c.db, REV_FIELDS, "revisions", "id DESC", page, |r| {
+            rev_json(r, c.clock.zone)
+        })?;
         return paged(&r.q, page, total, list);
     }
     let load = |id: i64| -> Result<Value> {
-        c.db.query_row(&format!("SELECT {REV_FIELDS} FROM revisions WHERE id=?1 AND post_id=?2 AND autosave=?3 AND (NOT ?3 OR author=?4)"),params![id,p.id,auto,actor.id],rev_json).optional()?.ok_or_else(Fault::not_found)
+        c.db.query_row(&format!("SELECT {REV_FIELDS} FROM revisions WHERE id=?1 AND post_id=?2 AND autosave=?3 AND (NOT ?3 OR author=?4)"),params![id,p.id,auto,actor.id],|r|rev_json(r,c.clock.zone)).optional()?.ok_or_else(Fault::not_found)
     };
     if let Some(id) = id {
         let record = load(id)?;
