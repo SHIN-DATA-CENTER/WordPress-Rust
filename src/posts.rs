@@ -560,9 +560,24 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
     }
     p.comments = d.only("comment_status", &["open", "closed"], &p.comments)?;
     p.pings = d.only("ping_status", &["open", "closed"], &p.pings)?;
-    p.template = d.text("template", &p.template).to_owned();
-    if p.template.len() > 100 {
-        return Err(Fault::bad("Invalid template."));
+    if let Some(value) = d.0.get("template") {
+        let name = value
+            .as_str()
+            .ok_or_else(|| Fault::bad("Choose a template name."))?;
+        let selection = if name == "default" { "" } else { name };
+        // Unknown legacy names survive imports and theme changes. New
+        // assignments must resolve for this post type in the active theme.
+        if selection != p.template
+            && !selection.is_empty()
+            && crate::themes::active(c.db)?
+                .assignment(kind, selection)
+                .is_none()
+        {
+            return Err(Fault::bad(
+                "This theme does not offer that template for this post type.",
+            ));
+        }
+        p.template = selection.into();
     }
     if kind == "post" {
         let sticky = d.flag("sticky", p.sticky)?;

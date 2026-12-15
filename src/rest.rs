@@ -350,6 +350,11 @@ fn dictionary(c: &Ctx, ep: &str) -> Result<Value> {
                 }
                 dict[id] = json!({"name":label,"slug":id,"description":"","hierarchical":id=="page","rest_base":posts::endpoint(id),"rest_namespace":"wp/v2","taxonomies":if id=="post"{vec!["category","post_tag"]}else{vec![]},"has_archive":false})
             }
+            let active = if c.at_least(Role::Contributor) {
+                Some(crate::themes::active(c.db)?)
+            } else {
+                None
+            };
             if let Some(types) = dict.as_object_mut() {
                 for (id, info) in types {
                     let edit = if id == "post" {
@@ -358,6 +363,9 @@ fn dictionary(c: &Ctx, ep: &str) -> Result<Value> {
                         c.at_least(Role::Editor)
                     };
                     info["meta_fields"] = c.registry.schema(id, edit);
+                    if edit && let Some(theme) = &active {
+                        info["wpr_templates"] = theme.choices(id);
+                    }
                     if let Some(taxes) = info["taxonomies"].as_array_mut() {
                         taxes.extend(c.registry.taxes(id).map(|tax| json!(tax)));
                     }

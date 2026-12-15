@@ -10,7 +10,8 @@ if (root) {
       const context = Object.freeze({
         apiVersion: 1, root, siteName: root.dataset.siteName,
         base: root.dataset.base, api: root.dataset.base + '/wp-json/wp/v2/',
-        view: root.dataset.view, theme: root.dataset.theme
+        view: root.dataset.view, theme: root.dataset.theme,
+        postTemplate: root.dataset.postTemplate
       });
       await mount(context);
       root.dataset.mounted = 'true';

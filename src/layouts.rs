@@ -235,16 +235,32 @@ pub(crate) fn compile(raw: &str, part: bool) -> Result<String> {
     Ok(safe)
 }
 pub fn resolve(db: &Connection, theme: &Active, kind: &str) -> Result<String> {
+    resolve_assigned(db, theme, kind, None).map(|(layout, _)| layout)
+}
+
+pub(crate) fn resolve_assigned(
+    db: &Connection,
+    theme: &Active,
+    kind: &str,
+    assigned: Option<&str>,
+) -> Result<(String, bool)> {
     let part = matches!(kind, "header" | "footer");
     for candidate in candidates(kind, theme.wordpress_hierarchy()) {
+        // On a static front page only front-page outranks an assigned
+        // custom page template. An ordinary post/page uses its assignment first.
+        if candidate != "front"
+            && let Some(layout) = assigned
+        {
+            return Ok((layout.to_owned(), true));
+        }
         let change = selected(db, &theme.slug, slug(candidate))?;
         if let Some(raw) = change.raw
             && let Ok(layout) = compile(&raw, part)
         {
-            return Ok(layout);
+            return Ok((layout, false));
         }
         if let Some(layout) = theme.exact(candidate) {
-            return Ok(layout.to_owned());
+            return Ok((layout.to_owned(), false));
         }
     }
     Err(Fault::conflict("Missing fallback layout."))

@@ -99,6 +99,14 @@ Rust のテストでは全件を一時 DB にインストール・有効化し�
 
 404 は、通常の本文の代わりに変換中に特定できた検索欄 1 件または大見出し 1 件の位置を基準にレイアウトの構造を残します。表示文言とホームへのリンクは Rust 側で言語に合わせて生成し、検索欄があれば同サイト内の検索を使います。元の説明文や PHP によるウィジェットなどは引き継ぎません。構造を特定できない場合は除外理由をレポートし、通常の 404 フォールバックを使います。Twenty Twenty-Two の旧形式パターンは、限定した静的な文言だけを読み取り、翻訳関数を実行しません。
 
+## 個別テンプレートの変換
+
+- `custom_templates` は投稿・固定ページで選択できる ID と変換元の対応、`excluded_custom_templates` は未対応の登録と理由です。通常のビュー件数とは別集計です。変換・有効化後は投稿／固定ページ編集画面の **Template** 欄で選べます。元テーマの PHP は実行しません。
+- ブロックテーマの [`theme.json → customTemplates`](https://developer.wordpress.org/themes/global-settings-and-styles/custom-templates/) は `name`、`title`、`postTypes`（未指定は固定ページ）を読み取ります。子テーマ側に登録一覧があればその一覧を使い、なければ親テーマから継承します。表示用 HTML は子テーマ優先です。`post-content` 以外を主領域とする画面は移植しません。`post-title` がない場合は見出しを視覚的に隠し、読み上げ用には残します。
+- クラシックテーマでは [Template Name と Template Post Type](https://developer.wordpress.org/themes/template-files-section/page-template-files/) を静的に読み取ります。対象は直下と 1 階層下の登録ファイルです。ヘッダー検査は各先頭 8 KiB・80 行以内、合計読取上限 4 MiB。各方式とも最大 32 件です。元の `.php` 名は [`_wp_page_template`](https://developer.wordpress.org/reference/functions/get_page_template_slug/) と照合する文字列であり、PHP の実行やファイルの読み込み指定には使いません。
+- 公式 16 テーマでは登録 24 件中 21 件を変換し、投稿種別との組み合わせ 25 通りで保存・公開表示を確認しました。Twenty Fourteen の投稿者一覧、Twenty Twenty-Three の別ブログ一覧と 404 の個別指定は未対応です。通常の 404 応答の移行とは別機能です。サイドバーの静的構造などは近似で、すべての動的部品を再現するものではありません。
+- `cargo test --locked --test custom_templates -- --nocapture` で専用の確認を行えます。新規テーマの [TypeScript / JavaScript 定義例](THEMES.md#post-and-page-template-choices) も参照してください。
+
 ## 対応範囲と制約
 
 - ブロックテーマ: `templates/index.html`、ローカルのパターン参照、構造ブロック、記事・一覧・ナビゲーション、限定的な `theme.json` の配色・幅・タイポグラフィをマッピング。複雑なクエリ内のレイアウトは Rust 側の表現に置換します。

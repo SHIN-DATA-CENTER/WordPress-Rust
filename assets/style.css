@@ -160,6 +160,11 @@ legend {font-weight:600;font-size:.9rem}
 #wxr-summary dt:last-of-type,#wxr-summary dd:last-child {grid-column:1/-1}
 #wxr-summary .digest {overflow-wrap:anywhere}
 #wxr-review input[type=file] {min-width:0;max-width:100%}
+/* A titleless layout keeps a semantic heading for screen readers. */
+.site[data-hide-post-title] article.single>h1:first-of-type {
+  position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+  clip-path:inset(50%);white-space:nowrap;border:0;
+}
 .narrow {max-width:42rem}
 .narrow button {justify-self:start}
 .table-scroll {overflow-x:auto;padding:0}

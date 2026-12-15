@@ -1,5 +1,6 @@
 //! Versioned, prebuilt browser themes. No JavaScript, PHP, build script or archive
 //! is executed or extracted by this server. Installation is a local CLI action.
+pub(crate) mod assigned;
 use crate::{
     auth,
     data::esc,
@@ -56,6 +57,8 @@ pub struct Package {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hierarchy: Option<Hierarchy>,
     templates: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    custom_templates: Vec<assigned::Assignment>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     parts: BTreeMap<String, String>,
     style: String,
@@ -71,6 +74,7 @@ pub struct Active {
     revision: String,
 }
 pub struct Fragments<'a> {
+    pub selection: Option<(&'a str, &'a str)>,
     pub header: &'a str,
     pub content: &'a str,
     pub footer: &'a str,
@@ -225,6 +229,7 @@ impl Package {
         {
             return Err(Fault::bad("Provide an index template and supported views."));
         }
+        assigned::prepare(&mut p.custom_templates)?;
         for layout in p.templates.values_mut() {
             *layout = clean_layout(layout)?
         }
@@ -418,7 +423,15 @@ impl Active {
         }
     }
     pub fn render(&self, c: &Ctx, view: &str, f: Fragments<'_>) -> Result<Render> {
-        let template = crate::layouts::resolve(c.db, self, view)?;
+        let choice = f
+            .selection
+            .and_then(|(kind, name)| self.assignment(kind, name));
+        let (template, selected) = crate::layouts::resolve_assigned(
+            c.db,
+            self,
+            view,
+            choice.map(|item| item.layout.as_str()),
+        )?;
         let fill = |key: &str| match key {
             "header" => f.header.into(),
             "navigation" => f.navigation.into(),
@@ -459,13 +472,19 @@ impl Active {
             r#"<link rel="stylesheet" href="{base}/style.css"><script type="module" src="{}/assets/theme-runtime.js"></script>"#,
             c.prefix
         );
-        let body_attributes = format!(
+        let mut body_attributes = format!(
             r#" data-theme="{}" data-theme-module="{base}/theme.js" data-view="{}" data-site-name="{}" data-base="{}""#,
             self.slug,
             esc(self.browser_view(view)),
             f.site_title,
             esc(&c.base)
         );
+        if let Some(item) = choice.filter(|_| selected) {
+            body_attributes.push_str(&format!(r#" data-post-template="{}""#, esc(&item.name)));
+            if item.hide_title {
+                body_attributes.push_str(" data-hide-post-title");
+            }
+        }
         Ok(Render {
             head,
             body_attributes,

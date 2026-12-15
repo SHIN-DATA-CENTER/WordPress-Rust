@@ -1,5 +1,6 @@
 //! Offline, intentionally bounded migration of WordPress theme *data*.
 //! No PHP engine, Node process, package-manager hooks, downloads or executable source loading.
+mod assigned;
 mod classic;
 mod inheritance;
 mod parts;
@@ -61,6 +62,8 @@ pub struct Report {
     pub partial: bool,
     pub templates: BTreeMap<String, String>,
     pub excluded_templates: BTreeSet<String>,
+    pub custom_templates: BTreeMap<String, String>,
+    pub excluded_custom_templates: BTreeMap<String, String>,
     pub block_template_parts: BTreeMap<String, String>,
     pub inline_template_parts: BTreeSet<String>,
     pub legacy_array_patterns: BTreeSet<String>,
@@ -224,6 +227,8 @@ struct Analyzer {
     remaining: usize,
     visited: BTreeSet<String>,
     body: bool,
+    article: bool,
+    article_title: bool,
 }
 impl Analyzer {
     fn limit(&mut self, s: impl Into<String>) {
@@ -303,6 +308,9 @@ impl Analyzer {
                 continue;
             };
             let slug = attrs["slug"].as_str().unwrap_or("");
+            if kind == "post-title" {
+                self.article_title = true;
+            }
             let mapped = match kind.as_str() {
                 "group" if attrs["layout"]["type"] == "flex" => {
                     parts::flex_group(self.blocks(inner)?)
@@ -350,7 +358,12 @@ impl Analyzer {
                     self.limit("Queries use the Rust listing, pagination and article layout, not arbitrary block query attributes.");
                     self.body_slot()
                 }
-                "post-content" | "post-excerpt" => self.body_slot(),
+                "post-content" | "post-excerpt" => {
+                    if !self.body && kind == "post-content" {
+                        self.article = true;
+                    }
+                    self.body_slot()
+                }
                 "post-title"
                 | "post-date"
                 | "post-author-name"
@@ -446,6 +459,43 @@ impl Analyzer {
         self.visited.remove(file);
         result
     }
+    fn project_layout(&mut self, name: &str, block: bool, missing: bool) -> Result<String> {
+        self.body = false;
+        self.article = false;
+        self.article_title = false;
+        let raw = if block {
+            self.pattern(name)?
+        } else {
+            self.classic(name)?
+        };
+        let raw = if !self.body && missing {
+            let projected = classic::missing_page(&raw)?;
+            self.limit("404 uses the native missing-page message and home link within structural wrappers. One recognized search form is retained; other original text, widgets and branches are not.");
+            projected
+        } else if self.body {
+            raw
+        } else {
+            return Err(Fault::bad("No recognized content region."));
+        };
+        let clean = themes::clean_layout(&raw)?;
+        if clean.trim() != raw.trim() {
+            self.limit(
+                "Structural sanitization removed unsupported HTML, attributes or inline styles.",
+            );
+        }
+        let body = if clean.contains("<main") {
+            if clean.contains("id=\"content\"") {
+                clean
+            } else {
+                clean.replacen("<main", "<main id=\"content\"", 1)
+            }
+        } else {
+            format!("<main id=\"content\">{clean}</main>")
+        };
+        themes::clean_layout(&format!(
+            "<div class=\"wp-site-blocks wpr-converted\">{body}</div>"
+        ))
+    }
     fn layouts(&mut self, block: bool) -> BTreeMap<String, String> {
         let mut maps = BTreeMap::new();
         let mut available = BTreeSet::new();
@@ -461,34 +511,7 @@ impl Analyzer {
             if !self.src.files.contains_key(&name) || maps.contains_key(view) {
                 continue;
             }
-            self.body = false;
-            let result = if block {
-                self.pattern(&name)
-            } else {
-                self.classic(&name)
-            };
-            let made = result.and_then(|raw| {
-                let raw = if !self.body && view == "notFound" {
-                    let projected = classic::missing_page(&raw)?;
-                    self.limit("404 uses the native missing-page message and home link within structural wrappers. One recognized search form is retained; other original text, widgets and branches are not.");
-                    projected
-                } else if self.body {
-                    raw
-                } else {
-                    return Err(Fault::bad("No recognized content region."));
-                };
-                let clean = themes::clean_layout(&raw)?;
-                if clean.trim() != raw.trim() {
-                    self.limit("Structural sanitization removed unsupported HTML, attributes or inline styles.");
-                }
-                let body = if clean.contains("<main") {
-                    if clean.contains("id=\"content\"") { clean }
-                    else { clean.replacen("<main","<main id=\"content\"",1) }
-                } else {
-                    format!("<main id=\"content\">{clean}</main>")
-                };
-                themes::clean_layout(&format!("<div class=\"wp-site-blocks wpr-converted\">{body}</div>"))
-            });
+            let made = self.project_layout(&name, block, view == "notFound");
             match made {
                 Ok(layout) => {
                     maps.insert(view.to_string(), layout);
@@ -799,6 +822,8 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
         remaining: MAX_EXPANDED,
         visited: BTreeSet::new(),
         body: false,
+        article: false,
+        article_title: false,
     };
     if license.is_empty() {
         state.limit("No License header: verify redistribution rights before sharing.")
@@ -810,6 +835,7 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
     } else {
         BTreeMap::new()
     };
+    let choices = state.custom_templates(block)?;
     let mapped = state.style_tokens(opts)?;
     let inherited = if let Some(parent) = parent_css.as_deref() {
         state.css(parent, true)
@@ -832,6 +858,9 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
         "version":short(&fallback(header(&css,"Version"),"1.0.0"),20),
         "templates":layouts,"style":format!("/* WordPress-Rust conversion: {id} */\n{stylesheet}\n{mapped}"),"notice":notice
     });
+    if !choices.is_empty() {
+        spec["customTemplates"] = json!(choices);
+    }
     if !parts.is_empty() {
         spec["parts"] = json!(parts);
     }
@@ -862,6 +891,7 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
     }
     let mut report = state.report;
     report.partial = !report.excluded_templates.is_empty()
+        || !report.excluded_custom_templates.is_empty()
         || !report.php_hooks.is_empty()
         || !report.unresolved_template_parts.is_empty()
         || !report.unsupported_blocks.is_empty()

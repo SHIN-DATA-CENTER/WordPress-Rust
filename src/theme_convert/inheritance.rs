@@ -167,7 +167,7 @@ impl Source {
         Ok(Some(style))
     }
 
-    fn json_file(&self, name: &str) -> Result<Value> {
+    pub(super) fn json_file(&self, name: &str) -> Result<Value> {
         let data: Value = serde_json::from_str(&self.read(name)?)
             .map_err(|_| Fault::bad("Invalid theme settings JSON."))?;
         if !data.is_object() {

@@ -6,12 +6,13 @@ import { setImmediate as flush } from 'node:timers/promises';
 import { Script } from 'node:vm';
 
 const admin = new Script(readFileSync(new URL('../assets/admin.js', import.meta.url), 'utf8'));
-async function editor({ existing = true, recovery = false, status = 'draft' } = {}) {
+async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '' } = {}) {
   const notice = {}, writes = [];
-  const record = { id:42, status, version:7, title:{raw:'Title'}, content:{raw:'Body'}, excerpt:{raw:''},
+  const record = { id:42, status, template, version:7, title:{raw:'Title'}, content:{raw:'Body'}, excerpt:{raw:''},
     date:'2026-12-01T10:00:00', slug:'title', link:'/title/' };
   const values = { title:'Title', content:'Body', excerpt:'', status, date:existing ? '2026-12-01T10:00' : '',
     password:'', remove_password:'' };
+  if(templates.length || template) values.template=template;
   const fields = Object.fromEntries(Object.entries(values).map(([name,value])=>[name,{value}]));
   const save = { focus(){ this.focused=true; } };
   const panel = {
@@ -43,7 +44,7 @@ async function editor({ existing = true, recovery = false, status = 'draft' } = 
   async function fetch(url,request) {
     const route=url.slice('/test/wp-json/wp/v2/'.length);
     const reads = {
-      'types/post':{rest_base:'posts',taxonomies:[]}, 'posts/42?context=edit':record,
+      'types/post':{rest_base:'posts',taxonomies:[],wpr_templates:templates}, 'posts/42?context=edit':record,
       'posts/42/autosaves':recovery ? [{...record,id:8}] : []
     };
     if(request.method==='POST') writes.push({url,body:JSON.parse(request.body),nonce:request.headers['X-WP-Nonce']});
@@ -61,8 +62,34 @@ async function editor({ existing = true, recovery = false, status = 'draft' } = 
     form.dispatchEvent(event);
     return event.defaultPrevented;
   };
-  return {form,edit,key,fields,writes,notice,save};
+  return {form,edit,key,fields,writes,notice,save,panel};
 }
+
+test('the template picker lists active choices and only sends a changed assignment',async()=>{
+  const options=[{name:'canvas',title:'Canvas & titleless'}];
+  const pick=await editor({templates:options, template:'unavailable.php'});
+  assert.match(pick.panel.html,/name="template"/);
+  assert.match(pick.panel.html,/Canvas &amp; titleless/);
+  assert.match(pick.panel.html,/value="unavailable.php" selected>Not available in this theme/);
+  pick.fields.template.value='canvas';
+  pick.edit();
+  assert.ok(pick.key());
+  await flush();
+  assert.equal(pick.writes[0].body.template,'canvas');
+  const preserve=await editor({templates:options,template:'unavailable.php'});
+  preserve.fields.title.value='New title';
+  preserve.edit();
+  preserve.key();
+  await flush();
+  assert.ok(!Object.hasOwn(preserve.writes[0].body,'template'));
+  const clear=await editor({templates:options,template:'canvas'});
+  clear.fields.template.value='';
+  clear.edit();
+  clear.key();
+  await flush();
+  assert.equal(clear.writes[0].body.template,'');
+});
+
 
 test('Ctrl+S sends one normal version-checked save, even with repeated keys',async()=>{
   const {form,edit,key,fields,writes,notice}=await editor();

@@ -565,6 +565,10 @@
       const terms=await get(tax.rest_base+'?per_page=100');
       return {key,tax,terms};
     }));
+    const choices = definition.wpr_templates || [];
+    const assigned = p.template === 'default' ? '' : p.template || '';
+    const templates = [['','Default template'],...choices.map(t=>[t.name,t.title])];
+    if (assigned && !choices.some(t=>t.name===assigned)) templates.push([assigned,'Not available in this theme (keep current)']);
     const status = [['draft','Draft'],['pending','Pending review']];
     if (canPublish) status.push(['publish','Published'],['future','Scheduled'],['private','Private']);
     const checks = (key,label,list,chosen) => list.length ? `<fieldset><legend>${e(label)}</legend>${list.map(t =>
@@ -584,6 +588,7 @@
       ${story ? textarea('excerpt','Excerpt',p.excerpt?.raw,3) : textarea('excerpt','Description',p.excerpt?.raw,2)}</div>
       <div class="card">${select('status','Visibility',status,p.status || 'draft')}
       ${input('slug','Permalink slug',p.slug)}
+      ${story && templates.length > 1 ? select('template','Template',templates,assigned) : ''}
       ${story ? `${input('password',p.content?.protected?'Change post password':'Post password (optional)','','password','minlength="12" maxlength="1024" autocomplete="new-password"')}
       ${p.content?.protected?'<label class="check"><input type="checkbox" name="remove_password">Remove password protection</label>':''}
       <small>A password hides the text, not linked media files.</small>`:''}
@@ -619,6 +624,7 @@
       if (d.date?.length === 16) d.date += ':00';
       // Do not reinterpret unchanged timestamps during a DST fold.
       if (!d.date || d.date === p.date) delete d.date;
+      if (d.template === assigned) delete d.template;
       const saved=(await call(endpoint+(id?'/'+id:''),d)).data;
       copiesApi.stop();
       params.set('post',saved.id);

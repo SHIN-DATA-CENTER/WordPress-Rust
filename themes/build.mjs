@@ -17,6 +17,10 @@ function literal(node) {
   if (ts.isSatisfiesExpression(node) || ts.isAsExpression(node) || ts.isParenthesizedExpression(node)) {
     return literal(node.expression);
   }
+  if (ts.isArrayLiteralExpression(node)) return node.elements.map(literal);
+  if (node.kind===ts.SyntaxKind.TrueKeyword || node.kind===ts.SyntaxKind.FalseKeyword) {
+    return node.kind===ts.SyntaxKind.TrueKeyword;
+  }
   if (ts.isObjectLiteralExpression(node)) {
     const result = Object.create(null);
     for (const prop of node.properties) {
@@ -30,7 +34,7 @@ function literal(node) {
   }
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
   if (ts.isNumericLiteral(node)) return Number(node.text);
-  throw new Error('The SSR theme definition must contain only literal objects, numbers and strings.');
+  throw new Error('The SSR theme definition must contain only literal objects, arrays, booleans, numbers and strings.');
 }
 
 export function build(file, output) {

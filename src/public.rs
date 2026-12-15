@@ -22,8 +22,9 @@ fn resource_page(
     view: &str,
     title: &str,
     main: &str,
-    resource: Option<&Post>,
+    article: Option<&Post>,
 ) -> Result<Response> {
+    let resource = article.filter(|p| p.status == "publish");
     let alternate = resource.map(|p| {
         format!(
             "{}/wp-json/wp/v2/{}/{}",
@@ -109,6 +110,7 @@ fn resource_page(
         c,
         view,
         crate::themes::Fragments {
+            selection: article.map(|p| (p.kind.as_str(), p.template.as_str())),
             header: &header,
             content: main,
             footer: &footer,
@@ -238,13 +240,7 @@ fn singular_page(c: &Ctx, p: Post, r: &Http, number: Option<usize>) -> Result<Re
         media::featured(c, p.featured)?,
         posts::sections::public_body(c, &p, &r.q, number)?
     );
-    resource_page(
-        c,
-        view,
-        &p.title,
-        &markup,
-        (p.status == "publish").then_some(&p),
-    )
+    resource_page(c, view, &p.title, &markup, Some(&p))
 }
 fn taxonomy_view(tax: &str) -> &'static str {
     match tax {

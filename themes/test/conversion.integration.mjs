@@ -38,7 +38,12 @@ for(const name of fixtures) {
           assert.equal(report.block_template_parts.footer, 'parts/footer.html');
           assert.ok(original.parts.footer.includes('<footer'));
           assert.ok(original.parts.header.includes('{{siteLink}}'));
-          if (name === 'ipsum') assert.ok(original.templates.index.includes('{{searchForm}}'));
+          if (name === 'ipsum') {
+            assert.ok(original.templates.index.includes('{{searchForm}}'));
+            const canvas = original.customTemplates.find(item=>item.name==='page-no-title');
+            assert.deepEqual(canvas.postTypes,['page']);
+            assert.ok(canvas.hideTitle && canvas.layout.includes('{{content}}'));
+          }
         }
         const compiled=join(output,'rebuilt.wpr.json');
         const rebuilt=JSON.parse(build(join(output,report.slug+'.'+extension),compiled));

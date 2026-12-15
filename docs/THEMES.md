@@ -43,7 +43,7 @@ For converted WordPress themes, `npm run test:conversion` after a debug `cargo b
 
 Start with `themes/examples/fieldnotes.ts` or `themes/examples/afterhours.js`; choose a unique slug before installing. For a new entry file, export:
 
-- A single `export const theme` object conforming to `themes/theme.d.ts`. Values are static object literals, strings or numbers only. Use TypeScript `satisfies WprTheme` or JavaScript JSDoc `@type {WprTheme}`.
+- A single `export const theme` object conforming to `themes/theme.d.ts`. Values are static object literals, arrays, booleans, strings or numbers only. Use TypeScript `satisfies WprTheme` or JavaScript JSDoc `@type {WprTheme}`.
 - `export function mount(ctx: WprContext): void` or an asynchronous equivalent. The compiler checks both TS and JS, reads the definition as data, removes it from the generated browser script, and emits a JSON package. The current SDK expects one self-contained entry, not server-side imports or an npm application.
 - The browser receives a frozen object with `apiVersion`, `root` (the body), `siteName`, `base`, `api` (wp/v2 URL), `view` and `theme`. The runtime signals successful initialization with a `wpr:mounted` event on the root. Do not rely on this for security or authorization.
 
@@ -68,7 +68,31 @@ Start with `themes/examples/fieldnotes.ts` or `themes/examples/afterhours.js`; c
 
 The browser's `ctx.view` is the requested view, not the final fallback name. For example, the static front page resolves the `front` view even when it renders `page`. `singular` is a shared fallback rather than a new URL. The editor and converter use WordPress slugs `front-page` and `404` for `front` and `notFound`. The remaining names are identical in all three interfaces.
 
-Packages without `hierarchy` retain legacy v1 fallbacks: a posts front page and search may use `archive` before `index`; a static front page uses the page hierarchy, and pages may use `single` before `index`. Old browser modules continue to see the familiar `archive` context on a separate posts page and specialized archives, and `page` on a static front page. Set the new property to opt in. No runtime plugin hooks, slug/ID-specific layouts, filename probing, custom per-post templates, MIME-specific attachment views or privacy-policy templates are implied. Compare the [WordPress handbook](https://developer.wordpress.org/themes/templates/template-hierarchy/) with the [7.2 template loader](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/template-loader.php).
+Packages without `hierarchy` retain legacy v1 fallbacks: a posts front page and search may use `archive` before `index`; a static front page uses the page hierarchy, and pages may use `single` before `index`. Old browser modules continue to see the familiar `archive` context on a separate posts page and specialized archives, and `page` on a static front page. Set the new property to opt in. No runtime plugin hooks, slug/ID-specific layouts, filename probing, MIME-specific attachment views or privacy-policy templates are implied. Compare the [WordPress handbook](https://developer.wordpress.org/themes/templates/template-hierarchy/) with the [7.2 template loader](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/template-loader.php).
+
+### Post and page template choices
+
+Optional `customTemplates` let authors select a layout in the post/page editor's **Template** field. Unlike global Site Editor changes, this choice belongs to a single piece of content. For example, add this property alongside `templates` in a TypeScript or JavaScript definition:
+
+```ts
+customTemplates: [
+  {
+    name: 'wide-canvas', title: 'Wide canvas', postTypes: ['page'],
+    layout: '{{header}}<main id="content" class="wide">{{content}}</main>{{footer}}',
+    hideTitle: true
+  },
+  {
+    name: 'dispatch', title: 'Dispatch', postTypes: ['post', 'page'],
+    layout: '<main id="content">{{siteLink}}<p>Dispatch · {{year}}</p>{{content}}</main>'
+  }
+],
+```
+
+- Register up to 32 unique lower-case identifiers (ASCII letters, digits, hyphens and underscores, alphanumeric first, up to 100 bytes). Built-in template names and `default` are reserved. Use 1–16 supported post-type names per choice, such as `page`, `post` or a registered public type. The server validates every layout just like a normal page template. `hideTitle` hides the native article heading visually but keeps a semantic heading.
+- The saved selection overrides the theme's ordinary single/page views. In WordPress hierarchy mode the actual `front` template still wins on a static front page. A blog index always uses the posts hierarchy. A locked article keeps the normal access form. An active selection is identified by `data-post-template` on the body and `ctx.postTemplate` in the browser hook. An unavailable assignment falls back to normal rendering without deleting its saved value.
+- The callable REST interface uses the existing post/page `template` field. An empty string or `default` resets the choice. When the requester can edit this post type, `GET /wp-json/wp/v2/types/{type}` includes a native `wpr_templates` list of `{name,title}`, never the layout markup. New assignments must exist for that type on the active theme. Editing an unrelated field preserves an unavailable imported name.
+- The WXR importer and exporter carry [`_wp_page_template`](https://developer.wordpress.org/reference/functions/get_page_template_slug/). An imported classic ID such as `page-templates/full-width.php` is an opaque lookup key only. The server never opens the named file. Install the converted theme to make a matching choice active; switching away and back is reversible.
+- This is a package-level list for single items, not runtime PHP, an independent per-item block editor, a query builder or an arbitrary template upload.
 
 ### Template slots
 

@@ -11,6 +11,14 @@ interface WprTheme {
   /** Opt into WordPress-style view selection. Omit for legacy v1 fallbacks. */
   hierarchy?: 'wordpress';
   templates: {index:string} & Partial<Record<Exclude<WprView,'index'>, string>>;
+  /** Extra layouts offered by the post editor, matched by opaque ID. */
+  customTemplates?: readonly {
+    name: string;
+    title: string;
+    postTypes: readonly string[];
+    layout: string;
+    hideTitle?: boolean;
+  }[];
   /** Shared structural fragments. Site-editor overrides take precedence. */
   parts?: Partial<Record<'header' | 'footer', string>>;
   style: string;
@@ -23,6 +31,8 @@ interface WprContext {
   readonly siteName: string;
   readonly base: string;
   readonly view: WprView;
+  /** Present only while an assigned single-article template is in use. */
+  readonly postTemplate?: string;
   readonly api: string;
   readonly theme: string;
 }

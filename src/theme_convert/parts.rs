@@ -45,7 +45,9 @@ impl Analyzer {
         // A query within a reusable area must not consume the outer layout's
         // one and only native content slot, even if part conversion fails.
         let original = std::mem::take(&mut self.body);
+        let signal = (self.article, self.article_title);
         let parsed = self.pattern(file);
+        (self.article, self.article_title) = signal;
         let used_content = std::mem::replace(&mut self.body, original);
         if used_content {
             return Err(Fault::bad(
