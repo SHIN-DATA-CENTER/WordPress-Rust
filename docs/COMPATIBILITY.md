@@ -16,7 +16,7 @@ Baseline: [WordPress 7.2 source](https://github.com/WordPress/WordPress/tree/7.2
 | Multisite | Separate SQLite files and paths at /sites/{slug}/ | No cross-site identities, domain mapping, shared plugins or network admin |
 | Existing theme migration | [Offline theme converter](THEME-CONVERSION.md) for structural block layouts, basic classic tags, styles/tokens and local raster/font assets, generating TS or JS and an installable package | Partial layouts only; unhandled dynamic behavior and hooks require manual implementation. Not a general PHP transpiler. |
 | Extensions | PHP distribution retained unchanged for reference only; no PHP execution | PHP plugins, themes, hooks and shortcodes require separate native implementations |
-| Migration | Native SQLite backups, [WXR 1.2 import/export](MIGRATION.md), dry run, local image import, ID and relationship remapping | Existing MySQL/MariaDB databases, media outside supported image types, zero-loss differential fidelity and actual PHP import validation pending |
+| Migration | Native SQLite backups, [WXR 1.2 import/export](MIGRATION.md), [offline MySQL/MariaDB dump import](MYSQL-IMPORT.md) with revisions and opt-in settings, dry run, local image import, ID and relationship remapping | No live MySQL/MariaDB backend, media outside supported image types, zero-loss differential fidelity and actual PHP import validation pending |
 
 ## Verification and next work
 

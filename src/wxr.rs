@@ -42,6 +42,8 @@ pub struct Report {
     pub missing_featured_images: usize,
     pub dates_defaulted: usize,
     pub unlinked_authors: usize,
+    pub remapped_block_ids: usize,
+    pub missing_block_ids: usize,
 }
 fn children<'a>(
     node: Element<'a>,
@@ -89,7 +91,7 @@ fn stamp(n: Element, key: &'static str, local: &'static str, report: &mut Report
 fn normalized(s: &str) -> String {
     slug(&percent_encoding::percent_decode_str(s).decode_utf8_lossy())
 }
-fn limited_read(path: &Path, max: u64) -> Result<Vec<u8>> {
+pub(crate) fn limited_read(path: &Path, max: u64) -> Result<Vec<u8>> {
     let f = std::fs::File::open(path)?;
     if !f.metadata()?.is_file() || f.metadata()?.len() > max {
         return Err(Fault::bad(
@@ -177,6 +179,7 @@ impl Import<'_> {
             let sql = match kind {
                 "author" => "SELECT EXISTS(SELECT 1 FROM wp_users WHERE ID=?)",
                 "post" => "SELECT EXISTS(SELECT 1 FROM wp_posts WHERE ID=?)",
+                "term" => "SELECT EXISTS(SELECT 1 FROM wp_terms WHERE term_id=?)",
                 "comment" => "SELECT EXISTS(SELECT 1 FROM wp_comments WHERE comment_ID=?)",
                 _ => return Err(Fault::bad("Unknown WXR record.")),
             };
@@ -321,6 +324,17 @@ impl Import<'_> {
                     &field(n, name_key),
                     &field(n, description_key),
                 )?;
+                let old = integer(n, "term_id")?;
+                if old > 0 {
+                    let key = old.to_string();
+                    match self.mapped("term", &key)? {
+                        Some(local) if local != id => {
+                            return Err(Fault::bad("Conflicting WXR term ID."));
+                        }
+                        Some(_) => {}
+                        None => self.remember("term", &key, id)?,
+                    }
+                }
                 if new {
                     record_meta(self.db, "termmeta", id, &meta(n, "termmeta"))?;
                     let parent = normalized(&field(n, parent_key));
@@ -563,8 +577,17 @@ impl Import<'_> {
                 self.report.missing_featured_images += 1
             }
         }
-        if !self.imported_files.is_empty() {
-            let mut content = value(node, Some(CONTENT), "encoded");
+        let original = value(node, Some(CONTENT), "encoded");
+        let (mut content, changed, missing) = crate::blocks::remap(&original, |kind, old| {
+            if kind == "user" {
+                Ok(self.by_author_id.get(&old).copied())
+            } else {
+                self.mapped(kind, &old.to_string())
+            }
+        })?;
+        self.report.remapped_block_ids += changed;
+        self.report.missing_block_ids += missing;
+        if !self.imported_files.is_empty() || content != original {
             for (from, to) in &self.imported_files {
                 if content.contains(from) {
                     content = content.replace(from, to)
@@ -634,6 +657,25 @@ pub fn import(
     uploads: Option<&Path>,
     dry_run: bool,
 ) -> Result<Report> {
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+    let report = import_in_transaction(db, base, text, uploads, dry_run)?;
+    if dry_run {
+        tx.rollback()?;
+    } else {
+        tx.commit()?;
+    }
+    Ok(report)
+}
+pub(crate) fn import_in_transaction(
+    db: &Connection,
+    base: &str,
+    text: &str,
+    uploads: Option<&Path>,
+    dry_run: bool,
+) -> Result<Report> {
+    if db.is_autocommit() {
+        return Err(Fault::conflict("An import transaction is required."));
+    }
     if text.len() as u64 > MAX_XML {
         return Err(Fault::bad("WXR is too large."));
     }
@@ -664,7 +706,6 @@ pub fn import(
     if local.as_ref().is_some_and(|p| !p.is_dir()) {
         return Err(Fault::bad("Expected a directory for local media."));
     }
-    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
     let mut state = Import {
         db,
         base,
@@ -697,27 +738,22 @@ pub fn import(
         state.reconcile(item)?
     }
     state.verify_ancestry()?;
-    if dry_run {
-        tx.rollback()?
-    } else {
-        tx.commit()?
-    }
     Ok(state.report)
 }
-fn xml(s: &str) -> String {
+pub(crate) fn xml(s: &str) -> String {
     esc(&s
         .chars()
         .filter(|c| *c >= '\u{20}' || matches!(c, '\n' | '\t' | '\r'))
         .filter(|c| !matches!(c, '\u{fffe}' | '\u{ffff}'))
         .collect::<String>())
 }
-fn tag(out: &mut String, k: &str, s: impl std::fmt::Display) {
+pub(crate) fn tag(out: &mut String, k: &str, s: impl std::fmt::Display) {
     writeln!(out, "<{k}>{}</{k}>", xml(&s.to_string())).unwrap()
 }
-fn wp(out: &mut String, k: &str, s: impl std::fmt::Display) {
+pub(crate) fn wp(out: &mut String, k: &str, s: impl std::fmt::Display) {
     tag(out, &format!("wp:{k}"), s)
 }
-fn pairs(out: &mut String, table: &str, k: &str, v: &str) {
+pub(crate) fn pairs(out: &mut String, table: &str, k: &str, v: &str) {
     writeln!(
         out,
         "<wp:{table}><wp:meta_key>{}</wp:meta_key><wp:meta_value>{}</wp:meta_value></wp:{table}>",
@@ -784,14 +820,17 @@ fn export_comments(db: &Connection, out: &mut String, post: i64) -> Result<()> {
     }
     Ok(())
 }
-pub fn export(db: &Connection, base: &str) -> Result<String> {
-    let tx = db.unchecked_transaction()?;
-    let mut out = format!(
+pub(crate) fn header() -> String {
+    format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:excerpt="{EXCERPT}" xmlns:content="{CONTENT}" xmlns:dc="{DC}" xmlns:wp="{WP}">
 <channel>
 "#
-    );
+    )
+}
+pub fn export(db: &Connection, base: &str) -> Result<String> {
+    let tx = db.unchecked_transaction()?;
+    let mut out = header();
     tag(&mut out, "title", db::opt(db, "blogname", "")?);
     tag(&mut out, "link", base);
     tag(&mut out, "description", db::opt(db, "blogdescription", "")?);

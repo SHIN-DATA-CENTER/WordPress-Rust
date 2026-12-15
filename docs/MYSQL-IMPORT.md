@@ -1,0 +1,33 @@
+# Import a WordPress MySQL or MariaDB data dump
+
+This is an **offline content migration** into the native SQLite format, not live MySQL storage support. It reads one existing, local UTF-8 export. It never connects to a source server, executes dump SQL, evaluates PHP serialization, downloads files, or starts WordPress. Start with an empty disposable site; do not try it first on your only copy.
+
+## Input
+
+Use a privately stored, consistent data-only export from a single site. Ask for **complete INSERTs** with column names, ordinary string and numeric literals and normal MySQL backslash escaping. See the [MySQL mysqldump documentation](https://dev.mysql.com/doc/refman/8.4/en/mysqldump.html) and [MariaDB dump reference](https://mariadb.com/docs/server/clients-and-utilities/backup-restore-and-import-clients/mariadb-dump). The reader also accepts multi-row VALUES and the exact implicit column order in the checked-in [WordPress 7.2 schema](https://github.com/WordPress/WordPress/blob/7.2/wp-admin/includes/schema.php). For schemas with extensions or other versions, use explicit columns.
+
+- Supported tables: `posts`, `postmeta`, `terms`, `term_taxonomy`, `term_relationships`, `termmeta`, `comments`, `commentmeta`, selected `users` identity fields and selected `options`. Use the same prefix for all of them. Explicit post rows must contain at least ID, type, status and the password column so that protected records cannot accidentally be published.
+- Prefer a minimal export. Never put a dump in the repository: it may contain account hashes, personal information, API keys, sessions and private material even when this reader discards those columns. Post, comment and term metadata can itself be sensitive and is preserved as inert data. Protect the destination and any later WXR exports as carefully as the source.
+- Supported input is uncompressed UTF-8, up to **64 MiB**, 200,000 recognized table rows, 8 MiB per retained value plus the [WXR](MIGRATION.md) document and media limits. Keep enough memory for the dump, mapped rows and intermediate XML. No multiple databases, network-level multisite merge, custom SQL expressions, sql-mode emulation, binary blobs, hex constants or general DDL support. Comments and common schema/session wrappers are skipped; unknown table INSERTs are counted and never executed. Unsupported syntax aborts.
+
+## Procedure
+
+1. Choose a protected, empty `WP_DATA_DIR`, initialize with `WP_EMPTY=1` and your own admin credentials. Set `WP_ORIGIN` to the intended local review URL. Stop other writers, and make a separately protected backup.
+2. Keep an offline copy of the old uploads tree. Do not run code from the original site.
+3. Compare report counts with the source inventory. Review missing relationships and references, unknown statuses, private fallback, skipped tables, and each rejected setting. Fix discrepancies on a fresh site before proceeding.
+
+```text
+wordpress-rust backup initial.sqlite
+wordpress-rust import-mysql site.sql --prefix wp_ --uploads LOCAL_UPLOADS --settings --dry-run
+wordpress-rust import-mysql site.sql --prefix wp_ --uploads LOCAL_UPLOADS --settings
+wordpress-rust check
+wordpress-rust serve
+```
+
+- Omit `--uploads` if unavailable; attachment records without usable local images stay private. Source identity is the old `home` URL, then `siteurl`. Use `--source-url https://old.example.test` if absent. Keep the same source URL for subsequent batches.
+- `--dry-run` performs the writes in a transaction and rolls them back, including revisions, metadata, images and settings. A failed run rolls back too. Without `--settings` a rerun skips previously imported records by source and ID; it does not update content or backfill earlier missing files. Use a fresh verification copy if the source changes.
+- `--settings` is opt-in and refuses destinations with existing posts. It considers site name, description, front page and posts page, supported permalinks, default category, reading counts, week start and search-engine preference. It **never** replaces the destination URL, login, active theme, administrator email, registration policy or credentials. Source users become disabled subscriber identities. Account passwords, roles, activation keys, sessions and user metadata are not migrated. Verify identity separately before assigning access.
+- Published content, drafts, pages, sticky flags, media association, taxonomy hierarchy, threaded comments, post revisions, shared blocks and basic navigation are reviewed through the WXR data path. Autosave history becomes ordinary revision history; existing working copies are not overwritten. Protected posts lose their cleartext password and stay private. Auto-drafts, cached previews, privacy requests, theme global styles and font records are omitted. This does not convert theme/plugin logic, plugin tables or every embedded link. Standard block reference IDs are remapped; unresolvable IDs become zero and are counted.
+- Verify homepage, representative permalinks, author attribution, images, comments, access controls and draft/revision privacy in the isolated copy. To revert, stop the test process and use a clean separate data directory with the verified initial backup, without stale WAL files.
+
+Tests use only the synthetic `tests/fixtures/wordpress-7.2.sql` plus a generated local image. They check the pinned schema, CLI, rollback, repeated imports, collision remapping, anonymous pages, authentication isolation and revisions. They do not validate a real user's database or guarantee an identical migration for arbitrary exports.

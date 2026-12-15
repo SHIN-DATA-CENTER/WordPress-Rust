@@ -1,0 +1,471 @@
+//! Offline, single-site WordPress database import from MySQL/MariaDB data dumps.
+//! Accept only inert literal rows; share WordPress object remapping and transaction
+//! semantics with WXR. The source database and its users are never contacted.
+mod sql;
+use self::sql::{Dump, Fields, Row};
+use crate::{
+    data::{date, link},
+    db,
+    error::{Fault, Result},
+    permalink,
+    wxr::{self, pairs, tag, wp, xml},
+};
+use regex::Regex;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fmt::Write as _,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Default, Serialize)]
+pub struct Report {
+    pub content: wxr::Report,
+    pub core_rows: usize,
+    pub ignored_inserts: usize,
+    pub ignored_control_or_schema_statements: usize,
+    pub discarded_options: usize,
+    pub ignored_transient_posts: usize,
+    pub revisions: usize,
+    pub skipped_existing_revisions: usize,
+    pub orphan_revisions: usize,
+    pub missing_relationships: usize,
+    pub applied_settings: Vec<String>,
+    pub unsupported_settings: Vec<String>,
+}
+#[derive(Default)]
+pub struct Options<'a> {
+    pub prefix: Option<&'a str>,
+    pub source_url: Option<&'a str>,
+    pub uploads: Option<&'a Path>,
+    pub dry_run: bool,
+    pub settings: bool,
+}
+fn keyed<'a>(list: &'a [Row], key: &str) -> Result<BTreeMap<i64, &'a Row>> {
+    let mut index = BTreeMap::new();
+    for item in list {
+        if index.insert(item.id(key)?, item).is_some() {
+            return Err(Fault::bad(format!("Duplicated {key} in dump.")));
+        }
+    }
+    Ok(index)
+}
+fn groups<'a>(list: &'a [Row], key: &str) -> Result<HashMap<i64, Vec<&'a Row>>> {
+    let mut index = HashMap::<_, Vec<_>>::new();
+    for item in list {
+        index.entry(item.id(key)?).or_default().push(item);
+    }
+    Ok(index)
+}
+fn fields(out: &mut String, group: Option<&Vec<&Row>>, name: &str) {
+    for pair in group.into_iter().flatten() {
+        pairs(out, name, pair.text("meta_key"), pair.text("meta_value"));
+    }
+}
+// Only WordPress's numbered list of sticky post IDs; never hydrate PHP objects.
+fn sticky(raw: &str) -> Result<HashSet<i64>> {
+    if raw.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let shape = Regex::new(r#"^a:(\d+):\{(?:i:\d+;(?:i:\d+;|s:\d+:"\d+";))*\}$"#).unwrap();
+    let Some(all) = shape.captures(raw) else {
+        return Err(Fault::bad("Unsupported sticky_posts format."));
+    };
+    let pair = Regex::new(r#"i:\d+;(?:i:(\d+);|s:\d+:"(\d+)";)"#).unwrap();
+    let mut list = HashSet::new();
+    for entry in pair.captures_iter(raw) {
+        let id = entry
+            .get(1)
+            .or(entry.get(2))
+            .and_then(|s| s.as_str().parse::<i64>().ok())
+            .filter(|x| *x > 0)
+            .ok_or_else(|| Fault::bad("Invalid sticky post ID."))?;
+        list.insert(id);
+    }
+    if all[1].parse::<usize>().ok() != Some(list.len()) {
+        return Err(Fault::bad("Inconsistent sticky post count."));
+    }
+    Ok(list)
+}
+type OptionsMap<'a> = HashMap<&'a str, &'a str>;
+fn to_wxr(dump: &Dump, source: &str, opts: &OptionsMap, report: &mut Report) -> Result<String> {
+    let mut out = wxr::header();
+    tag(&mut out, "link", source);
+    wp(&mut out, "wxr_version", "1.2");
+    wp(&mut out, "base_blog_url", source);
+    let authors = keyed(dump.rows("users"), "id")?;
+    let terms = keyed(dump.rows("terms"), "term_id")?;
+    let taxonomy = keyed(dump.rows("term_taxonomy"), "term_taxonomy_id")?;
+    let relationships = groups(dump.rows("term_relationships"), "object_id")?;
+    let termmeta = groups(dump.rows("termmeta"), "term_id")?;
+    let postmeta = groups(dump.rows("postmeta"), "post_id")?;
+    let comments = groups(dump.rows("comments"), "comment_post_id")?;
+    let commentmeta = groups(dump.rows("commentmeta"), "comment_id")?;
+    let starred = sticky(opts.get("sticky_posts").copied().unwrap_or(""))?;
+    let upload_root = opts
+        .get("upload_url_path")
+        .copied()
+        .filter(|s| !s.is_empty() && link(s).is_ok())
+        .map(|s| s.trim_end_matches('/').to_owned())
+        .unwrap_or_else(|| format!("{source}/wp-content/uploads"));
+    for (&id, user) in &authors {
+        if user.text("user_login").is_empty() {
+            return Err(Fault::bad("Author is missing a login name."));
+        }
+        out.push_str("<wp:author>\n");
+        wp(&mut out, "author_id", id);
+        wp(&mut out, "author_login", user.text("user_login"));
+        wp(&mut out, "author_email", user.text("user_email"));
+        wp(&mut out, "author_display_name", user.text("display_name"));
+        out.push_str("</wp:author>\n");
+    }
+    for row in taxonomy.values() {
+        let id = row.id("term_id")?;
+        let term = terms
+            .get(&id)
+            .ok_or_else(|| Fault::bad("Term taxonomy refers to a missing term."))?;
+        out.push_str("<wp:term>\n");
+        wp(&mut out, "term_id", id);
+        wp(&mut out, "term_taxonomy", row.text("taxonomy"));
+        wp(&mut out, "term_slug", term.text("slug"));
+        wp(&mut out, "term_name", term.text("name"));
+        wp(&mut out, "term_description", row.text("description"));
+        if let Some(parent) = terms.get(&row.optional_id("parent")?) {
+            wp(&mut out, "term_parent", parent.text("slug"));
+        }
+        fields(&mut out, termmeta.get(&id), "termmeta");
+        out.push_str("</wp:term>\n");
+        if out.len() as u64 > sql::FILE_LIMIT {
+            return Err(Fault::bad("Expanded post data too large."));
+        }
+    }
+    for (&id, row) in &keyed(dump.rows("posts"), "id")? {
+        if row.text("post_type") == "revision" {
+            continue;
+        }
+        if row.text("post_status") == "auto-draft"
+            || matches!(
+                row.text("post_type"),
+                "customize_changeset"
+                    | "oembed_cache"
+                    | "user_request"
+                    | "wp_global_styles"
+                    | "wp_font_face"
+                    | "wp_font_family"
+            )
+        {
+            report.ignored_transient_posts += 1;
+            continue;
+        }
+        if row.text("post_status").is_empty()
+            || row.text("post_type").is_empty()
+            || !row.contains_key("post_password")
+        {
+            return Err(Fault::bad(
+                "Posts must include post_type, post_status and post_password to determine privacy.",
+            ));
+        }
+        out.push_str("<item>\n");
+        let user = row.optional_id("post_author")?;
+        let login = authors
+            .get(&user)
+            .map(|u| u.text("user_login"))
+            .unwrap_or("");
+        tag(&mut out, "title", row.text("post_title"));
+        tag(&mut out, "dc:creator", login);
+        tag(&mut out, "guid", row.text("guid"));
+        tag(&mut out, "content:encoded", row.text("post_content"));
+        tag(&mut out, "excerpt:encoded", row.text("post_excerpt"));
+        wp(&mut out, "post_id", id);
+        wp(&mut out, "status", row.text("post_status"));
+        wp(&mut out, "is_sticky", i32::from(starred.contains(&id)));
+        for key in [
+            "post_name",
+            "post_type",
+            "post_date",
+            "post_date_gmt",
+            "post_modified",
+            "post_modified_gmt",
+            "post_password",
+            "post_parent",
+            "menu_order",
+            "comment_status",
+            "ping_status",
+        ] {
+            wp(&mut out, key, row.text(key));
+        }
+        if row.text("post_type") == "attachment" {
+            let path = postmeta
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .find(|item| item.text("meta_key") == "_wp_attached_file")
+                .map(|item| item.text("meta_value"))
+                .unwrap_or_default();
+            let old = if path.is_empty() {
+                row.text("guid").to_owned()
+            } else {
+                format!("{upload_root}/{path}")
+            };
+            wp(&mut out, "attachment_url", old);
+        }
+        fields(&mut out, postmeta.get(&id), "postmeta");
+        for assoc in relationships.get(&id).into_iter().flatten() {
+            let Some(tax) = taxonomy.get(&assoc.id("term_taxonomy_id")?) else {
+                report.missing_relationships += 1;
+                continue;
+            };
+            let term = terms
+                .get(&tax.id("term_id")?)
+                .ok_or_else(|| Fault::bad("Unknown term."))?;
+            writeln!(
+                out,
+                r#"<category domain="{}" nicename="{}">{}</category>"#,
+                xml(tax.text("taxonomy")),
+                xml(term.text("slug")),
+                xml(term.text("name"))
+            )
+            .unwrap();
+            if out.len() as u64 > sql::FILE_LIMIT {
+                return Err(Fault::bad("Expanded term data too large."));
+            }
+        }
+        for comment in comments.get(&id).into_iter().flatten() {
+            let cid = comment.id("comment_id")?;
+            out.push_str("<wp:comment>\n");
+            wp(&mut out, "comment_id", cid);
+            wp(&mut out, "comment_user_id", comment.optional_id("user_id")?);
+            for key in [
+                "comment_author",
+                "comment_author_email",
+                "comment_author_url",
+                "comment_date",
+                "comment_date_gmt",
+                "comment_content",
+                "comment_approved",
+                "comment_type",
+                "comment_parent",
+            ] {
+                wp(&mut out, key, comment.text(key));
+            }
+            fields(&mut out, commentmeta.get(&cid), "commentmeta");
+            out.push_str("</wp:comment>\n");
+        }
+        out.push_str("</item>\n");
+        if out.len() as u64 > sql::FILE_LIMIT {
+            return Err(Fault::bad("Expanded post data too large."));
+        }
+    }
+    out.push_str("</channel></rss>\n");
+    Ok(out)
+}
+fn mapped(db: &Connection, source: &str, kind: &str, external: &str) -> Result<Option<i64>> {
+    Ok(db
+        .query_row(
+            "SELECT local_id FROM wxr_objects WHERE source=? AND kind=? AND external_id=?",
+            params![source, kind, external],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+fn revisions(db: &Connection, dump: &Dump, source: &str, report: &mut Report) -> Result<()> {
+    let users = keyed(dump.rows("users"), "id")?;
+    for (&id, row) in &keyed(dump.rows("posts"), "id")? {
+        if row.text("post_type") != "revision" {
+            continue;
+        }
+        if mapped(db, source, "revision", &id.to_string())?.is_some() {
+            report.skipped_existing_revisions += 1;
+            continue;
+        }
+        let Some(parent) = mapped(db, source, "post", row.text("post_parent"))? else {
+            report.orphan_revisions += 1;
+            continue;
+        };
+        let post = crate::posts::by_id(db, parent)?;
+        let lookup = |id| -> Result<Option<i64>> {
+            if let Some(a) = users.get(&id) {
+                mapped(db, source, "author", a.text("user_login"))
+            } else {
+                Ok(None)
+            }
+        };
+        let author = lookup(row.optional_id("post_author")?)?.unwrap_or(post.author);
+        let timestamp = date(row.text("post_modified_gmt"))
+            .or_else(|_| date(row.text("post_date_gmt")))
+            .unwrap_or_else(|_| post.modified.clone());
+        let (body, changed, missing) =
+            crate::blocks::remap(row.text("post_content"), |kind, old| {
+                if kind == "user" {
+                    lookup(old)
+                } else {
+                    mapped(db, source, kind, &old.to_string())
+                }
+            })?;
+        report.content.remapped_block_ids += changed;
+        report.content.missing_block_ids += missing;
+        // Preserve autosave history as independent reviews, never replace an author's active draft.
+        db.execute("INSERT INTO revisions(post_id,author,date,title,content,excerpt,autosave) VALUES(?,?,?,?,?,?,0)",params![parent,author,timestamp,row.text("post_title"),body,row.text("post_excerpt")])?;
+        let local = db.last_insert_rowid();
+        db.execute(
+            "INSERT INTO wxr_objects(source,kind,external_id,local_id) VALUES(?,'revision',?,?)",
+            params![source, id.to_string(), local],
+        )?;
+        report.revisions += 1;
+    }
+    Ok(())
+}
+fn settings(
+    db: &Connection,
+    source: &str,
+    options: &OptionsMap,
+    report: &mut Report,
+) -> Result<()> {
+    let mut values = BTreeMap::<&str, String>::new();
+    for (&name, &val) in options {
+        let mapped_value = match name {
+            "blogname" if !val.trim().is_empty() && val.len() <= 250 => Some(val.into()),
+            "blogdescription" if val.len() <= 4096 => Some(val.into()),
+            "permalink_structure" if permalink::validate(val).is_ok() => Some(val.into()),
+            "posts_per_page" | "posts_per_rss"
+                if val.parse::<usize>().is_ok_and(|i| (1..=100).contains(&i)) =>
+            {
+                Some(val.into())
+            }
+            "start_of_week" if val.parse::<usize>().is_ok_and(|i| i <= 6) => Some(val.into()),
+            "blog_public" if matches!(val, "0" | "1") => Some(val.into()),
+            "default_category" => {
+                if let Some(id) = mapped(db, source, "term", val)?
+                    && crate::terms::get(db, "category", id).is_ok()
+                {
+                    Some(id.to_string())
+                } else {
+                    None
+                }
+            }
+            "page_on_front" | "page_for_posts" if val == "0" => Some(val.into()),
+            "page_on_front" | "page_for_posts" => {
+                if let Some(id) = mapped(db, source, "post", val)?
+                    && crate::posts::get(db, "page", id).is_ok_and(|p| p.status == "publish")
+                {
+                    Some(id.to_string())
+                } else {
+                    None
+                }
+            }
+            "show_on_front" if matches!(val, "page" | "posts") => Some(val.into()),
+            "home" | "siteurl" | "sticky_posts" | "upload_url_path" => continue,
+            _ => None,
+        };
+        if let Some(value) = mapped_value {
+            values.insert(name, value);
+        } else {
+            report.unsupported_settings.push(name.to_owned());
+        }
+    }
+    if values.get("show_on_front").is_some_and(|s| s == "page")
+        && !values.get("page_on_front").is_some_and(|s| s != "0")
+    {
+        values.remove("show_on_front");
+        report.unsupported_settings.push("show_on_front".to_owned());
+    }
+    for (k, value) in values {
+        db::set(db, k, &value)?;
+        report.applied_settings.push(k.to_owned());
+    }
+    report.unsupported_settings.sort();
+    Ok(())
+}
+pub fn import(db: &Connection, base: &str, sql: &str, options: &Options) -> Result<Report> {
+    let dump = sql::read(sql, options.prefix.unwrap_or("wp_"))?;
+    let mut report = Report {
+        core_rows: dump.rows,
+        ignored_inserts: dump.ignored_inserts,
+        ignored_control_or_schema_statements: dump.ignored_statements,
+        discarded_options: dump.discarded_options,
+        ..Default::default()
+    };
+    let mut opts = OptionsMap::new();
+    for row in dump.rows("options") {
+        if opts
+            .insert(row.text("option_name"), row.text("option_value"))
+            .is_some()
+        {
+            return Err(Fault::bad(
+                "Repeated option: expected a single source site.",
+            ));
+        }
+    }
+    let source = options
+        .source_url
+        .or_else(|| opts.get("home").copied())
+        .or_else(|| opts.get("siteurl").copied())
+        .unwrap_or_default()
+        .trim_end_matches('/');
+    if source.is_empty()
+        || source.len() > 2048
+        || source.contains(['#', '?'])
+        || link(source).is_err()
+    {
+        return Err(Fault::bad(
+            "Specify a valid --source-url or include the home option in the dump.",
+        ));
+    }
+    let xml = to_wxr(&dump, source, &opts, &mut report)?;
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+    if options.settings
+        && db.query_row("SELECT EXISTS(SELECT 1 FROM wp_posts)", [], |r| {
+            r.get::<_, bool>(0)
+        })?
+    {
+        return Err(Fault::conflict(
+            "Settings import requires a freshly initialized empty site.",
+        ));
+    }
+    report.content = wxr::import_in_transaction(db, base, &xml, options.uploads, options.dry_run)?;
+    if report.content.created + report.content.skipped_existing == 0 {
+        return Err(Fault::bad("No importable posts were found."));
+    }
+    revisions(db, &dump, source, &mut report)?;
+    if options.settings {
+        settings(db, source, &opts, &mut report)?;
+    }
+    if options.dry_run {
+        tx.rollback()?;
+    } else {
+        tx.commit()?;
+    }
+    Ok(report)
+}
+pub fn command(db: &Connection, base: &str, args: &[String]) -> Result<()> {
+    let (input, params) = args
+        .split_first()
+        .ok_or_else(|| Fault::bad("Expected a local dump filename."))?;
+    let mut options = Options::default();
+    let mut args = params.iter();
+    while let Some(flag) = args.next() {
+        let mut value = || {
+            args.next()
+                .map(String::as_str)
+                .ok_or_else(|| Fault::bad("Missing dump import flag value."))
+        };
+        match flag.as_str() {
+            "--dry-run" => options.dry_run = true,
+            "--settings" => options.settings = true,
+            "--prefix" => options.prefix = Some(value()?),
+            "--source-url" => options.source_url = Some(value()?),
+            "--uploads" => options.uploads = Some(Path::new(value()?)),
+            _ => return Err(Fault::bad("Unknown dump import flag.")),
+        }
+    }
+    let path = PathBuf::from(input);
+    let raw = wxr::limited_read(&path, sql::FILE_LIMIT)?;
+    let text = std::str::from_utf8(&raw).map_err(|_| Fault::bad("Expected a UTF-8 MySQL dump."))?;
+    let result = import(db, base, text, &options)?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&result).map_err(Fault::internal)?
+    );
+    Ok(())
+}

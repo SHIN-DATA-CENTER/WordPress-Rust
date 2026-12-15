@@ -7,3 +7,10 @@
 !/.env.example
 /wp-config.php
 /wp-content/uploads/
+# Local site exports can contain private records and credentials.
+/*.sql
+/*.sql.gz
+/*.xml
+/*.wxr
+/dumps/
+/backups/

@@ -59,6 +59,8 @@ wordpress-rust backup PATH        新規ファイルに DB をバックアップ
 
 ## WordPress からのコンテンツ移行
 
+MySQL / MariaDB の既存 SQL ダンプは [オフライン移行ガイド](docs/MYSQL-IMPORT.md) の `import-mysql` を利用できます。DB サーバーに直接接続せず、ローカルファイルから読み取り、Rust 版の SQLite に取り込みます。実行前に `--dry-run` で件数・未対応項目を確認してください。
+
 WordPress のエクスポート形式 WXR 1.2 を対象とした [ドライラン・移行・再出力手順](docs/MIGRATION.md) を用意しています。既存ユーザーの認証は引き継がず、外部画像は取りに行きません。添付画像はローカルコピーを明示してください。
 
 ## 検証

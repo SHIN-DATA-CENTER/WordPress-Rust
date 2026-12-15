@@ -597,3 +597,125 @@ pub fn route(c: &Ctx, r: &Http, endpoint: &str, parts: &[&str]) -> Result<Respon
         _ => Err(Fault::not_found()),
     }
 }
+
+/// Rewrite only documented core ID fields; do not rewrite arbitrary serialized
+/// metadata, code snippets, plain HTML or the unknown attributes of plugins.
+pub(crate) fn remap(
+    markup: &str,
+    mut lookup: impl FnMut(&str, i64) -> Result<Option<i64>>,
+) -> Result<(String, usize, usize)> {
+    let (mut changed, mut missing) = (0, 0);
+    let mut pos = 0;
+    let mut out = String::new();
+    for (index, cap) in BLOCK.captures_iter(markup).enumerate() {
+        if index > 16_384 {
+            return Err(Fault::bad("Too many blocks while remapping."));
+        }
+        if &cap[1] == "/" {
+            continue;
+        }
+        let body = cap.get(3).unwrap();
+        let raw = body.as_str().trim().trim_end_matches('/').trim();
+        if raw.is_empty() {
+            continue;
+        }
+        let Ok(Value::Object(mut attrs)) = serde_json::from_str(raw) else {
+            continue;
+        };
+        let before = changed + missing;
+        let mut rewrite = |key: &str, field: &mut Value| -> Result<()> {
+            let list = match field {
+                Value::Array(a) => a.as_mut_slice(),
+                other => std::slice::from_mut(other),
+            };
+            if list.len() > 4096 {
+                return Err(Fault::bad("Too many IDs in a block."));
+            }
+            for item in list {
+                let field = if let Value::Object(o) = item {
+                    let Some(id) = o.get_mut("id") else { continue };
+                    id
+                } else {
+                    item
+                };
+                let old = number(field, 0);
+                if old <= 0 {
+                    continue;
+                }
+                let new = match lookup(key, old)? {
+                    Some(new) if new == old => continue,
+                    Some(new) => {
+                        changed += 1;
+                        new
+                    }
+                    None => {
+                        missing += 1;
+                        0
+                    }
+                };
+                *field = if field.is_string() {
+                    json!(new.to_string())
+                } else {
+                    json!(new)
+                };
+            }
+            Ok(())
+        };
+        let kind = cap[2].trim_start_matches("core/");
+        let keys: &[(&str, &str)] = match kind {
+            "block" | "navigation" => &[("ref", "post")],
+            "image" | "audio" | "video" | "file" | "cover" => &[("id", "post")],
+            "media-text" => &[("mediaId", "post")],
+            "gallery" => &[("ids", "post")],
+            "navigation-link" | "navigation-submenu"
+                if attrs.get("kind") == Some(&json!("post-type")) =>
+            {
+                &[("id", "post")]
+            }
+            "navigation-link" | "navigation-submenu"
+                if attrs.get("kind") == Some(&json!("taxonomy")) =>
+            {
+                &[("id", "term")]
+            }
+            "latest-posts" => &[("categories", "term"), ("selectedAuthor", "user")],
+            "query" => {
+                if let Some(q) = attrs.get_mut("query").and_then(Value::as_object_mut) {
+                    for (key, table) in
+                        [("exclude", "post"), ("parents", "post"), ("author", "user")]
+                    {
+                        if let Some(field) = q.get_mut(key) {
+                            rewrite(table, field)?;
+                        }
+                    }
+                    if let Some(tax) = q.get_mut("taxQuery").and_then(Value::as_object_mut) {
+                        for field in tax.values_mut() {
+                            rewrite("term", field)?;
+                        }
+                    }
+                }
+                &[]
+            }
+            _ => &[],
+        };
+        for (key, table) in keys {
+            if let Some(field) = attrs.get_mut(*key) {
+                rewrite(table, field)?;
+            }
+        }
+        if changed + missing == before {
+            continue;
+        }
+        let encoded = serde_json::to_string(&attrs)
+            .map_err(Fault::internal)?
+            .replace("--", r"\u002d\u002d")
+            .replace('<', r"\u003c")
+            .replace('>', r"\u003e")
+            .replace('&', r"\u0026");
+        let left = body.start() + body.as_str().len() - body.as_str().trim_start().len();
+        out.push_str(&markup[pos..left]);
+        out.push_str(&encoded);
+        pos = left + raw.len();
+    }
+    out.push_str(&markup[pos..]);
+    Ok((out, changed, missing))
+}

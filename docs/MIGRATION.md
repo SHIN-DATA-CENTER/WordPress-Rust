@@ -2,6 +2,8 @@
 
 The baseline is [WordPress 7.2's exporter](https://github.com/WordPress/WordPress/blob/7.2/wp-admin/includes/export.php). This command reads an **existing, local** WordPress eXtended RSS file, not a live WordPress service. It does not connect to the source database or fetch URLs in the file.
 
+For an existing SQL data export instead, see the [offline MySQL/MariaDB reader](MYSQL-IMPORT.md). This WXR reader also remaps IDs in common Gutenberg references (patterns, navigation, media, taxonomy and query blocks). Unresolvable IDs become zero to prevent accidental references to unrelated destination records. Review `missing_block_ids` before migration. Unknown plugins' IDs, CSS class names and links in arbitrary markup are not automatically remapped.
+
 Use a new empty test site first (`WP_EMPTY=1` during installation). To protect a previously populated destination, stop writers, make a database backup and verify it separately. Do not store exports in source control or public directories: even WXR can contain private posts, email addresses and arbitrary metadata.
 
 ```text
