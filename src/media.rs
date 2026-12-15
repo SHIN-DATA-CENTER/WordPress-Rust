@@ -320,12 +320,21 @@ pub fn add_fields(c: &Ctx, p: &Post, v: &mut Value, edit: bool) -> Result<()> {
     }
     Ok(())
 }
-pub fn featured(c: &Ctx, id: i64) -> Result<String> {
-    if id == 0 {
-        return Ok(String::new());
+pub(crate) struct PublicImage {
+    pub(crate) filename: String,
+    alt: String,
+    pub(crate) width: i64,
+    pub(crate) height: i64,
+}
+
+/// Shared visibility check for public featured images and oEmbed thumbnails.
+/// This path never inherits elevated editor or post-password access.
+pub(crate) fn public_image(c: &Ctx, id: i64) -> Result<Option<PublicImage>> {
+    if id <= 0 {
+        return Ok(None);
     }
-    let value =
-        c.db.query_row(
+    Ok(c.db
+        .query_row(
             "SELECT m.filename,m.alt_text,m.width,m.height FROM media m
              JOIN wp_posts p ON p.ID=m.attachment
              WHERE m.attachment=? AND m.width>0 AND m.height>0
@@ -333,23 +342,25 @@ pub fn featured(c: &Ctx, id: i64) -> Result<String> {
                AND NOT EXISTS(SELECT 1 FROM post_passwords WHERE post_id=p.ID)",
             [id],
             |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
-                ))
+                Ok(PublicImage {
+                    filename: row.get(0)?,
+                    alt: row.get(1)?,
+                    width: row.get(2)?,
+                    height: row.get(3)?,
+                })
             },
         )
-        .optional()?;
-    Ok(match value {
-        Some((filename, alt, w, h)) => format!(
+        .optional()?)
+}
+pub fn featured(c: &Ctx, id: i64) -> Result<String> {
+    Ok(match public_image(c, id)? {
+        Some(image) => format!(
             "<img class=\"featured\" loading=\"lazy\" src=\"{}/wp-content/uploads/{}\" width=\"{}\" height=\"{}\" alt=\"{}\">",
             c.prefix,
-            esc(&filename),
-            w,
-            h,
-            esc(&alt)
+            esc(&image.filename),
+            image.width,
+            image.height,
+            esc(&image.alt)
         ),
         None => String::new(),
     })

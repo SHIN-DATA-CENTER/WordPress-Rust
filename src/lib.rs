@@ -18,6 +18,7 @@ pub mod legacy_links;
 pub mod media;
 pub mod mysql;
 pub mod network;
+mod oembed;
 mod paths;
 pub mod permalink;
 pub mod plugin_inventory;

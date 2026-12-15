@@ -370,3 +370,7 @@ td button,.photos button {padding:.35rem .55rem;font-size:.85rem}
 .wp-block-post-time-to-read.has-text-align-right {text-align:right}
 .wp-block-post-time-to-read.has-text-align-left {text-align:left}
 .wp-block-post-time-to-read.has-text-align-center {text-align:center}
+.wp-block-accordion-item,.wp-block-details {border-block-start:1px solid currentColor;padding-block:.8rem}
+.wp-block-accordion-item > summary,.wp-block-details > summary {cursor:pointer}
+.wp-block-accordion-heading {display:inline;font:inherit;font-weight:600}
+.wp-block-accordion-item > summary:focus-visible,.wp-block-details > summary:focus-visible {outline:2px solid currentColor;outline-offset:4px}

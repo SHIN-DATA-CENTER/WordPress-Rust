@@ -141,6 +141,7 @@ patterns: [{
   blocks: [
     { type: 'heading', level: 2, text: 'What changed?' },
     { type: 'paragraph', text: 'Summarize the change in one sentence.' },
+    { type: 'details', summary: 'How do I participate?', text: 'Use the contact form.', open: true },
     { type: 'separator' }
   ]
 }]
@@ -148,8 +149,9 @@ patterns: [{
 
 Only the active package contributes to the editor’s **Starter pattern** menu and authenticated block-patterns REST collection. Selecting **Insert copy** creates ordinary editable Gutenberg source, independent of that package. A named `wp:pattern` reference to `theme-slug/brief` resolves dynamically and becomes empty while the theme is inactive. No network directory or PHP registration hooks are consulted.
 
-- Use distinct single-segment slugs following the theme slug rules. The `core` namespace is reserved. Up to 24 patterns, 1–32 blocks each, with at least one heading or paragraph. The combined generated block markup must fit 96 KiB and the package still has its usual size limit.
-- Titles (180 UTF-8 bytes), heading text (512 bytes; level 1–6) and paragraph text (2,048 bytes) are plain nonempty text. No control characters, angle/square brackets, or double-brace placeholders. Arbitrary HTML, bindings, dynamic data, callbacks and shortcodes are not accepted. The Rust renderer handles escaping and block serialization.
+- Use distinct single-segment slugs following the theme slug rules. The `core` namespace is reserved. Up to 24 patterns, 1–32 blocks each, with at least one heading, paragraph or details item. The combined generated block markup must fit 96 KiB and the package still has its usual size limit.
+- Titles (180 UTF-8 bytes), heading text (512 bytes; level 1–6), details summaries (512 bytes), and paragraph or details body text (2,048 bytes) are plain nonempty text. No control characters, angle/square brackets, or double-brace placeholders. Arbitrary HTML, bindings, dynamic data, callbacks and shortcodes are not accepted. The Rust renderer handles escaping and block serialization.
+- Each `details` entry becomes a standard Gutenberg Details block with an editable paragraph. The optional boolean `open` sets the initial state; it defaults to collapsed. There is no JavaScript dependency.
 - [Offline conversion](THEME-CONVERSION.md) can opt into extracting a limited text subset from local WordPress pattern files. Review the report before using a converted package.
 
 ## Trust boundary

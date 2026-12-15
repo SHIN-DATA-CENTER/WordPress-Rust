@@ -13,8 +13,19 @@ pub(crate) struct Starter {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Line {
-    Heading { level: u8, text: String },
-    Paragraph { text: String },
+    Heading {
+        level: u8,
+        text: String,
+    },
+    Paragraph {
+        text: String,
+    },
+    Details {
+        summary: String,
+        text: String,
+        #[serde(default)]
+        open: bool,
+    },
     Separator {},
 }
 
@@ -46,6 +57,7 @@ pub(crate) fn validate(items: &[Starter]) -> Result<()> {
             let valid = match block {
                 Line::Heading { level, text } => (1..=6).contains(level) && plain(text, 512),
                 Line::Paragraph { text } => plain(text, 2048),
+                Line::Details { summary, text, .. } => plain(summary, 512) && plain(text, 2048),
                 Line::Separator {} => continue,
             };
             if !valid {
@@ -77,6 +89,10 @@ impl Starter {
                     write!(output,"<!-- wp:heading{attr} -->\n<h{level} class=\"wp-block-heading\">{}</h{level}>\n<!-- /wp:heading -->",esc(text)).unwrap();
                 }
                 Line::Paragraph{text}=>write!(output,"<!-- wp:paragraph -->\n<p>{}</p>\n<!-- /wp:paragraph -->",esc(text)).unwrap(),
+                Line::Details{summary,text,open}=>{
+                    let (attr,expanded)=if *open{(r#" {"showContent":true}"#," open")}else{("","")};
+                    write!(output,"<!-- wp:details{attr} -->\n<details class=\"wp-block-details\"{expanded}><summary>{}</summary><!-- wp:paragraph -->\n<p>{}</p>\n<!-- /wp:paragraph --></details>\n<!-- /wp:details -->",esc(summary),esc(text)).unwrap();
+                }
                 Line::Separator{}=>output.push_str("<!-- wp:separator -->\n<hr class=\"wp-block-separator has-alpha-channel-opacity\"/>\n<!-- /wp:separator -->")
             }
         }

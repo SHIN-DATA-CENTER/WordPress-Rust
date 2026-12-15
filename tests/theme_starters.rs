@@ -116,6 +116,9 @@ fn theme_starters_allow_only_bounded_typed_plain_text() {
         json!([{"type":"heading","level":0,"text":"Test"}]),
         json!([{"type":"heading","level":7,"text":"Test"}]),
         json!([{"type":"separator"}]),
+        json!([{"type":"details","summary":"","text":"Body"}]),
+        json!([{"type":"details","summary":"Title","text":"[gallery]"}]),
+        json!([{"type":"details","summary":"Title","text":"Body","open":"yes"}]),
         json!([{"type":"paragraph","text":"<b>no</b>"}]),
         json!([{"type":"paragraph","text":"[gallery]"}]),
         json!([{"type":"paragraph","text":"{{siteTitle}}"}]),
@@ -140,6 +143,7 @@ async fn official_faq_patterns_turn_into_editable_blocks_in_the_converted_themes
     let site = Site::new(false);
     let admin = site.admin().await;
     for (name, slug, headline, javascript) in [
+        ("ipsum", "text-faqs", "Frequently Asked Questions", false),
         ("twentytwentyfour", "text-faq", "FAQs", false),
         (
             "twentytwentyfive",
@@ -190,12 +194,27 @@ async fn official_faq_patterns_turn_into_editable_blocks_in_the_converted_themes
             .unwrap();
         let body = item["content"].as_str().unwrap();
         assert!(body.contains(headline) && body.contains("<!-- wp:paragraph -->"));
-        if !javascript {
+        if name == "twentytwentyfour" {
             assert!(body.contains("like to get to meet fellow architects"));
         }
         content(&site, &reference(&registered));
         let html = site.visit("/hello-world/").await.expect(200).text();
         assert!(html.contains(headline) && !html.contains("esc_html_x("));
+        if name == "ipsum" {
+            assert_eq!(body.matches("<!-- wp:details").count(), 4);
+            assert_eq!(body.matches(r#""showContent":true"#).count(), 1);
+            assert!(html.contains("<summary>Who writes here?</summary>"));
+            assert!(html.contains("A teacher in Porto."));
+            assert_eq!(
+                html.matches("<details class=\"wp-block-details\"").count(),
+                4
+            );
+            assert_eq!(
+                html.matches("<details class=\"wp-block-details\" open")
+                    .count(),
+                1
+            );
+        }
     }
 }
 

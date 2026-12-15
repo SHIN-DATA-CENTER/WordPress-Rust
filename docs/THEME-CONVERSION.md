@@ -50,8 +50,9 @@ wordpress-rust theme convert wp-content/themes/twentytwentyfive --dry-run --star
 wordpress-rust theme convert wp-content/themes/twentytwentyfive out/faq --starter-patterns --allow-partial
 ```
 
-`--starter-patterns` は直下の `patterns/*.php` から、一般の挿入メニュー向けの見出し・段落・区切りだけを抽出します。PHP は一切実行せず、一部の固定翻訳文字列を原文で読み取ります。グループやカラムは文書順に平坦化し、装飾・余白は引き継ぎません。これは部分変換です。挿入対象を限定したもの、非表示、動的な処理、リンク・画像・未対応ブロックを含むものは登録されません。
+`--starter-patterns` は直下の `patterns/*.php` から、一般の挿入メニュー向けの見出し・段落・区切り・一部のFAQを抽出します。PHP は一切実行せず、一部の固定翻訳文字列を原文で読み取ります。グループやカラムは文書順に平坦化し、装飾・余白は引き継ぎません。これは部分変換です。挿入対象を限定したもの、非表示、動的な処理、リンク・画像・未対応ブロックを含むものは登録されません。
 
+- Ipsum の `text-faqs` のような、質問と1段落の回答からなるアコーディオンは、項目ごとに独立した「詳細」ブロックに変換し、初期の開閉状態を保持します。連動して1件だけ開く設定、複雑なパネル、独自トグルは変換対象外です。
 - `starter_patterns` は元のスラッグと変換後の登録名の対応表、`excluded_starter_patterns` は除外ファイルと理由です。最大256件・合計2 MiB（1ファイル64 KiB以下）を対象に、[テーマ仕様](THEMES.md#local-starter-patterns)に収まる最大24件を登録します。指定なしなら登録しません。
 - 変換後のテーマを有効化すると管理画面でコピー挿入できます。たとえば Twenty Twenty-Five の `twentytwentyfive/text-faqs` は通常 `wp-twentytwentyfive/text-faqs` になります。既存記事の参照名を自動で書き換えません。コピーはテーマ変更後も残りますが、名前参照は対象テーマの有効時のみ表示されます。変換後の TS/JS の両方で確認してください。
 

@@ -29,7 +29,7 @@ for(const name of fixtures) {
       for(const extension of ['ts','js']){
         const source=join(root,'wp-content','themes',name);
         const output=join(temp.path,extension);
-        const starter={'twentytwentyfour':'text-faq','twentytwentyfive':'text-faqs'}[name];
+        const starter={'ipsum':'text-faqs','twentytwentyfour':'text-faq','twentytwentyfive':'text-faqs'}[name];
         const report=JSON.parse(invoke('convert',source,output,'--allow-partial',
           ...(starter?['--starter-patterns']:[]),...(extension==='js'?['--js']:[])));
         assert.ok(report.installable && report.partial);
@@ -37,7 +37,12 @@ for(const name of fixtures) {
         const original=JSON.parse(readFileSync(join(output,report.slug+'.wpr.json'),'utf8'));
         if (starter) {
           assert.equal(report.starter_patterns[name+'/'+starter],report.slug+'/'+starter);
-          assert.ok(original.patterns.find(p=>p.slug===starter).blocks.some(b=>b.type==='paragraph'));
+          const rows=original.patterns.find(p=>p.slug===starter).blocks;
+          if(name==='ipsum'){
+            const questions=rows.filter(b=>b.type==='details');
+            assert.deepEqual(questions.map(row=>row.open),[true,false,false,false]);
+            assert.equal(questions[0].summary,'Who writes here?');
+          } else assert.ok(rows.some(b=>b.type==='paragraph'));
           assert.ok(Object.keys(report.excluded_starter_patterns).length>0);
         } else {
           assert.deepEqual(report.starter_patterns,{});

@@ -109,6 +109,7 @@ pub fn render(value: &str) -> String {
         .add_tag_attributes("img", ["loading"])
         .add_tag_attributes("nav", ["aria-label"])
         .add_tag_attributes("summary", ["aria-label"])
+        .add_tag_attributes("details", ["open", "name"])
         .add_tag_attribute_values("a", "target", ["_blank"])
         .add_tag_attributes("span", ["aria-current", "aria-hidden"])
         .add_tag_attributes("a", ["aria-label", "aria-current"])

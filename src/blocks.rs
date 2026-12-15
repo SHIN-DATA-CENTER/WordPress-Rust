@@ -1,4 +1,5 @@
 //! Bounded reader for WordPress comment-delimited block markup. Never processes PHP.
+pub(crate) mod accordion;
 mod archives;
 mod author;
 mod bindings;
@@ -102,6 +103,8 @@ pub(crate) fn tree(markup: &str) -> Result<Vec<Block>> {
 const DYNAMIC: &[&str] = &[
     "block",
     "pattern",
+    "embed",
+    "accordion",
     "navigation",
     "navigation-link",
     "navigation-submenu",
@@ -367,6 +370,14 @@ impl<'a, 'b> Renderer<'a, 'b> {
         let c = self.c;
         let mut s = String::new();
         match k {
+            "accordion" => return self.accordion(a, inner, p, rows, depth),
+            "embed" => {
+                if let Some(card) = crate::oembed::block(c, a, inner)? {
+                    s = card;
+                } else {
+                    return self.render(inner, p, rows, depth);
+                }
+            }
             "pattern" => {
                 let name = a["slug"].as_str().unwrap_or_default();
                 if let Some(body) = self.starters.source(c, name)? {

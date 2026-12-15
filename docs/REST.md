@@ -34,6 +34,21 @@ Encode brackets in clients that interpret them. Arrays can be supplied as comma-
 
 See [Term collections](REST-TERMS.md) for taxonomy-specific visibility, direct assignments, `hide_empty`, ordered inclusion, parent links and embedding. [Bulk actions](BULK-ADMIN.md) make individual version-checked requests; `DELETE` accepts a `version` precondition for posts and pages.
 
+## Local oEmbed provider and cards
+
+Public, unprotected posts and pages advertise JSON and XML discovery links. A local consumer can request:
+
+```text
+GET /wp-json/oembed/1.0/embed?url=http%3A%2F%2F127.0.0.1%3A8787%2Fhello-world%2F&maxwidth=480
+```
+
+- Pass the absolute canonical permalink for the current site or its explicit `?p=ID` / `?page_id=ID` form. Subsites use their own `/sites/<slug>/wp-json/…` endpoint and URLs. No remote fetch, proxy, redirects, tracking parameters, authenticated previews, password grants or private media are used. Missing or nonpublic resources return the same 404.
+- The [local provider](https://developer.wordpress.org/reference/classes/wp_oembed_controller/register_routes/) supports GET, HEAD, OPTIONS, `_fields`, JSON by default and `format=xml`. It follows the [core width rules](https://developer.wordpress.org/reference/functions/get_oembed_response_data/) (200–600px, 16:9 with a 200px minimum height) and reports an available public featured image at its original size.
+- The rich response is a **static quotation** linking to the article and site. It deliberately does not expose an iframe, post body, third-party code or a separate interactive embed page. Existing framing protections stay in place. This differs from PHP's script-assisted embeds.
+- Gutenberg `core/embed` blocks referring to the current site use that quotation and a plain-text caption. Classic `[embed]URL[/embed]` uses the same provider; width/height arguments are ignored for static quotations. Unresolved or external entries fall back to the saved block contents with normal sanitization. No video providers, arbitrary HTML, `/proxy`, attachment cards or automatic embedding of bare URLs.
+
+Run `cargo test --test oembed` with a local build.
+
 ## Attachments and missing sizes
 
 `OPTIONS /wp-json/wp/v2/media`, its item and its image-only edit and post-process routes describe the local [media controller](../wp-includes/rest-api/endpoints/class-wp-rest-attachments-controller.php) subset. The response's `media_type` distinguishes `image` from `file`; the **collection filter** accepts image, audio, video, application or text families. `mime_type` selects specific formats in the installed upload allowlist. Send comma-delimited values or repeated `[]` keys. Family and MIME filters form a union; a known family without a supported MIME type yields no matches. Default search includes the stored filename (not the discarded upload name); explicit `search_columns` restricts matching to the requested text columns. See the [media reference](https://developer.wordpress.org/rest-api/reference/media/).

@@ -117,6 +117,24 @@ fn lines(nodes: &[Block], depth: usize, output: &mut Vec<Line>) -> Project<()> {
                     "group" | "columns" | "column" | "row" | "stack" => {
                         lines(inner, depth + 1, output)?
                     }
+                    "accordion" => {
+                        if attrs["autoclose"] == true {
+                            return Err("exclusive accordion");
+                        }
+                        let entries = crate::blocks::accordion::items(inner).ok_or(UNSUPPORTED)?;
+                        for item in entries {
+                            let mut panel = vec![];
+                            lines(item.panel, depth + 1, &mut panel)?;
+                            let [Line::Paragraph { text }] = panel.as_slice() else {
+                                return Err(UNSUPPORTED);
+                            };
+                            output.push(Line::Details {
+                                summary: item.title,
+                                text: text.clone(),
+                                open: item.open,
+                            });
+                        }
+                    }
                     "spacer" | "separator" => {
                         for child in inner {
                             let Block::Text(raw) = child else {
@@ -258,7 +276,7 @@ impl Analyzer {
                 .insert(file.clone(), reason.into());
         }
         if !accepted.is_empty() {
-            self.limit("Starter patterns keep only headings, paragraphs and separators. Layouts, formatting and spacing are not preserved. Review the new registered names before updating named references.");
+            self.limit("Starter patterns keep only headings, paragraphs, separators and simple FAQ items as independent details. Layouts, formatting and spacing are not preserved. Review the new registered names before updating named references.");
         }
         Ok(accepted)
     }

@@ -11,7 +11,7 @@ use rusqlite::OptionalExtension;
 use std::{collections::BTreeMap, fmt::Write as _, sync::LazyLock};
 
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?is)<pre\b[^>]*>.*?</pre\s*>|<code\b[^>]*>.*?</code\s*>|<!--.*?-->|<[^>]*>|\[\[?(gallery|playlist|audio|video|caption|wp_caption)\b([^\]\r\n]{0,4096})\]\]?|\[/(audio|video|caption|wp_caption)\]"#).unwrap()
+    Regex::new(r#"(?is)<pre\b[^>]*>.*?</pre\s*>|<code\b[^>]*>.*?</code\s*>|<!--.*?-->|<[^>]*>|\[\[?(gallery|playlist|audio|video|caption|wp_caption)\b([^\]\r\n]{0,4096})\]\]?|\[/(audio|video|caption|wp_caption)\]|\[\[?embed(?:\s+[^\]\r\n<>]{0,256})?\]\s*(https?://[^\s\[\]<>]+)\s*\[/embed\]\]?"#).unwrap()
 });
 static ATTR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"([a-zA-Z_]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))"#).unwrap()
@@ -180,6 +180,13 @@ pub fn render(c: &Ctx, p: &Post, source: &str) -> Result<String> {
                 return Ok(crate::posts::render(source));
             }
             remaining -= 1;
+            if let Some(url) = cap.get(4) {
+                match crate::oembed::local_card(c, url.as_str())? {
+                    Some(html) => out.push_str(&html),
+                    None => out.push_str(m.as_str()),
+                }
+                continue;
+            }
             let kind = cap[1].to_ascii_lowercase();
             if matches!(kind.as_str(), "caption" | "wp_caption") {
                 if !caption {

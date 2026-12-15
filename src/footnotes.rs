@@ -34,6 +34,9 @@ pub(crate) fn attribute<'a>(tag: &str, name: &str, value: &'a str) -> Option<Cow
     let keep = match (tag, name) {
         ("li", "id") | ("sup", "data-fn") => uuid(value),
         ("a", "id") => value.strip_suffix("-link").is_some_and(uuid),
+        ("details", "name") => value.strip_prefix("wpr-accordion-").is_some_and(|s| {
+            !s.is_empty() && s.len() <= 48 && s.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+        }),
         (_, "id" | "data-fn") => false,
         _ => true,
     };

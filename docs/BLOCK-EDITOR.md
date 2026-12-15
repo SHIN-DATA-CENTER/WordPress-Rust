@@ -229,6 +229,14 @@ Use these blocks in a post or page's own content, including ordinary Groups. For
 - Only the public singular response can place an interactive discussion. Nested Query Loop and synced-pattern references never place another post's form. Editor HTML, REST rendered content, feed items, preview fragments and administrative block rendering never receive the native reply form, login state or its nonce through these blocks. Saved content and WXR source remain unchanged. A migrated theme template outside the post body continues to use its existing native article layout.
 - References: [Comments](https://developer.wordpress.org/reference/functions/render_block_core_comments/), [Comments Title](https://developer.wordpress.org/reference/functions/render_block_core_comments_title/) and [Post Comments Form](https://developer.wordpress.org/reference/functions/render_block_core_post_comments_form/). Run `cargo test --test comment_blocks`.
 
+## Accordion and Details
+
+The [Accordion block](https://wordpress.org/documentation/article/accordion-block/) is supported in saved source. Each valid item renders as a native HTML `details` element with a `summary` and the panel's nested blocks. Keyboard controls work without client scripts. A heading's displayed text comes from the saved toggle title; its level defaults to 3 and respects the group or heading setting (1–6). `openByDefault` is applied on first render. With `autoclose`, same-group items share an HTML `name`, so browsers supporting [exclusive disclosures](https://html.spec.whatwg.org/multipage/interactive-elements.html#the-details-element) close the previous item; only the first default-open item starts expanded.
+
+Standard Gutenberg Details markup retains `open`. The [theme converter](THEME-CONVERSION.md) can map simple, independent FAQ questions and single-paragraph answers into editable Details blocks. The native renderer does not reproduce custom toggle icons, animation, heading inline styles, arbitrary synchronized names, upstream image priority or every Interactivity API directive. Unsupported groups (including more than 32 items or malformed headings) retain sanitized saved content instead of dropping the panel. In the full accordion case edit the structured source, not the isolated visual subset.
+
+Run `cargo test --test accordion --test theme_starters`.
+
 ## Patterns and navigation
 
 Editors and administrators can use **Patterns** to publish a synchronized block (`wp_block`). On a post or page choose it in **Synced pattern** and press **Insert**. The source will reference the pattern ID; updates to its published content appear wherever it is referenced. Unsupported dynamic references remain in source mode.

@@ -164,8 +164,9 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
         return Ok(json!({"namespace":"wp/v2","routes":routes}));
     }
     routes["/batch/v1"] = batch::describe();
+    routes[crate::oembed::PATH] = crate::oembed::describe();
     let mut info = json!({"name":c.opt("blogname","")?,"description":c.opt("blogdescription","")?,"url":c.base,"home":c.base,
-        "gmt_offset":c.clock.zone.hours(),"timezone_string":c.clock.zone.name(),"namespaces":["wp/v2"],"authentication":{},"routes":routes,
+        "gmt_offset":c.clock.zone.hours(),"timezone_string":c.clock.zone.name(),"namespaces":["wp/v2","oembed/1.0"],"authentication":{},"routes":routes,
         "_links":{"help":[{"href":"https://developer.wordpress.org/rest-api/"}]}});
     crate::media::branding::describe(c, &mut info, true)?;
     Ok(info)
@@ -452,6 +453,9 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
 }
 fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     let path = r.path.trim_end_matches('/');
+    if matches!(path, "/wp-json/oembed/1.0" | "/wp-json/oembed/1.0/embed") {
+        return crate::oembed::route(c, r, path == "/wp-json/oembed/1.0");
+    }
     if path == "/wp-json/batch/v1" {
         return batch::route(c, r);
     }
