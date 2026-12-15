@@ -6,7 +6,7 @@ import { setImmediate as flush } from 'node:timers/promises';
 import { Script } from 'node:vm';
 
 const admin = new Script(readFileSync(new URL('../assets/admin.js', import.meta.url), 'utf8'));
-async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', notes, recoveredNotes, blockedNotes=false, secure=true } = {}) {
+async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', starters = [], notes, recoveredNotes, blockedNotes=false, secure=true } = {}) {
   const notice = {}, writes = [], previews=[];
   const record = { id:42, status, template, version:7, title:{raw:'Title'}, content:{raw:'Body'}, excerpt:{raw:''},
     date:'2026-12-01T10:00:00', slug:'title', link:'/title/' };
@@ -27,7 +27,7 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
       this.html=html;
       this.form=Object.assign(new EventTarget(), {
         dataset:{}, elements:{namedItem:name=>fields[name]}, submits:0,
-        querySelector:sel=>sel==='[data-save]' ? save : sel==='[data-note-tools]'?noteTools:{},
+        querySelector:sel=>sel==='#starter-pattern' ? {value:starters[0]?.name} : sel==='[data-save]' ? save : sel==='[data-note-tools]'?noteTools:{},
         querySelectorAll:()=>[],
         requestSubmit(button) {
           assert.equal(button,save);
@@ -57,6 +57,7 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
   async function fetch(url,request) {
     const route=url.slice('/test/wp-json/wp/v2/'.length);
     const reads = {
+      'block-patterns/patterns?_fields=name,title,content,inserter':starters,
       'types/post':{rest_base:'posts',taxonomies:[],wpr_templates:templates,wpr_footnotes:!!notes}, 'posts/42?context=edit':record,
       'posts/42/autosaves':recovery ? [{...record,id:8,...(recoveredNotes?{meta:{footnotes:JSON.stringify(recoveredNotes)}}:{})}] : []
     };
@@ -80,6 +81,23 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
   const act=async action=>{panel.onclick({target:{closest:()=>({dataset:{action}})}});await flush();};
   return {form,edit,key,fields,writes,notice,save,panel,previews,act,noteFields};
 }
+
+test('starter patterns insert an editable copy without an implicit save',async()=>{
+  const content='<!-- wp:query --><!-- wp:post-template /--><!-- /wp:query -->';
+  const ui=await editor({starters:[{name:'core/query-standard-posts',title:'Posts & lists',content,inserter:true}]});
+  assert.match(ui.panel.html,/Starter pattern<select id="starter-pattern">/);
+  assert.match(ui.panel.html,/Posts &amp; lists/);
+  await ui.act('insert-starter');
+  assert.equal(ui.fields.content.value,'Body\n\n'+content);
+  assert.equal(ui.fields.content.selectionStart,ui.fields.content.value.length);
+  assert.equal(ui.writes.length,0);
+  assert.equal(ui.notice.textContent,'Inserted an editable copy in source mode. Save to keep it.');
+  const empty=await editor({starters:[{name:'hidden',title:'Hidden',content,inserter:false}]});
+  assert.doesNotMatch(empty.panel.html,/starter-pattern/);
+  await empty.act('insert-starter');
+  assert.equal(empty.fields.content.value,'Body');
+  assert.equal(empty.writes.length,0);
+});
 
 test('preview submits only current text and template in a separate private form, never the whole editor',async()=>{
   for(const existing of [true,false]){

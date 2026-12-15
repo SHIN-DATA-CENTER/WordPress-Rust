@@ -4,8 +4,10 @@ mod author;
 mod bindings;
 mod breadcrumbs;
 pub(crate) mod controls;
+pub(crate) mod conversation;
 mod latest;
 mod menus;
+pub(crate) mod patterns;
 mod query_loop;
 mod reading;
 mod term_lists;
@@ -99,6 +101,7 @@ pub(crate) fn tree(markup: &str) -> Result<Vec<Block>> {
 
 const DYNAMIC: &[&str] = &[
     "block",
+    "pattern",
     "navigation",
     "navigation-link",
     "navigation-submenu",
@@ -119,6 +122,11 @@ const DYNAMIC: &[&str] = &[
     "avatar",
     "post-navigation-link",
     "post-comments-link",
+    "comments",
+    "comments-title",
+    "comment-template",
+    "comments-pagination",
+    "post-comments-form",
     "post-featured-image",
     "post-excerpt",
     "post-terms",
@@ -211,6 +219,7 @@ struct Renderer<'a, 'b> {
     reading: reading::Cache,
     note_lists: std::collections::HashSet<i64>,
     forms: controls::Forms,
+    comments: Option<conversation::Slots>,
     overrides: bindings::Overrides,
     inside_row: bool,
     term_scope: Option<term_query::Scope>,
@@ -228,6 +237,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
             reading: reading::Cache::default(),
             note_lists: std::collections::HashSet::new(),
             forms: controls::Forms::default(),
+            comments: None,
             overrides: bindings::Overrides::default(),
             inside_row: false,
             term_scope: None,
@@ -355,6 +365,13 @@ impl<'a, 'b> Renderer<'a, 'b> {
         let c = self.c;
         let mut s = String::new();
         match k {
+            "pattern" => {
+                if let Some(body) = a["slug"].as_str().and_then(patterns::source) {
+                    let nodes = tree(body)?;
+                    self.pages.discover(&nodes);
+                    return self.render(&nodes, p, rows, depth + 1);
+                }
+            }
             "block" => return self.nested(number(&a["ref"], 0), "wp_block", p, depth, Some(a)),
             "navigation" | "navigation-link" | "navigation-submenu" | "home-link" => {
                 s = menus::block(c, k, a, inner, &mut self.operations, &self.overrides)?;
@@ -465,6 +482,22 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 s = author::adjacent(c, p, a)?;
             }
             "post-comments-link" => s = author::comments_link(c, p, a)?,
+            "comments"
+            | "comments-title"
+            | "comment-template"
+            | "comments-pagination"
+            | "post-comments-form" => {
+                if let Some(slots) = &mut self.comments
+                    && rows.is_none()
+                    && !self.inside_row
+                    && self.term_scope.is_none()
+                    && self.refs.as_slice() == [p.id]
+                {
+                    s = slots.marker(k, a, inner);
+                } else if k == "comments-title" {
+                    s = conversation::heading(c, p, a)?;
+                }
+            }
             "post-featured-image" => s = media::featured(c, p.featured)?,
             "post-excerpt" => s = p.summary(),
             "post-terms" if p.id > 0 => {
@@ -592,9 +625,14 @@ pub fn navigation(c: &Ctx, id: i64) -> Result<Option<String>> {
 }
 /// Keep raw editor content intact. Malformed source falls back to sanitized static HTML.
 pub fn content(c: &Ctx, p: &Post) -> Result<String> {
-    requested_content(c, p, &Data::default())
+    requested_content(c, p, &Data::default(), None)
 }
-pub(crate) fn requested_content(c: &Ctx, p: &Post, input: &Data) -> Result<String> {
+pub(crate) fn requested_content(
+    c: &Ctx,
+    p: &Post,
+    input: &Data,
+    placements: Option<&mut conversation::Slots>,
+) -> Result<String> {
     if !p.content.contains("wp:") {
         let mut remaining = crate::extensions::shortcode::LIMIT;
         let source = crate::extensions::shortcode::expand(c, p, &p.content, &mut remaining)?;
@@ -604,12 +642,19 @@ pub(crate) fn requested_content(c: &Ctx, p: &Post, input: &Data) -> Result<Strin
         return Ok(posts::render(&p.content));
     };
     let mut render = Renderer::new(c);
+    render.comments = placements.as_ref().map(|_| conversation::Slots::default());
     render.pages = query_loop::Request::parse(&nodes, input);
     render.refs.push(p.id);
     match render.render(&nodes, p, None, 0) {
-        Ok(()) => Ok(render
-            .forms
-            .finish(crate::shortcodes::render(c, p, &render.out)?)),
+        Ok(()) => {
+            let html = render
+                .forms
+                .finish(crate::shortcodes::render(c, p, &render.out)?);
+            if let (Some(placements), Some(slots)) = (placements, render.comments) {
+                placements.extend(slots);
+            }
+            Ok(html)
+        }
         Err(Fault(axum::http::StatusCode::BAD_REQUEST, _, _)) => Ok(posts::render(&p.content)),
         Err(e) => Err(e),
     }

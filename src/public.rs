@@ -249,17 +249,20 @@ fn render_singular(
     } else {
         String::new()
     };
-    let replies = if p.status == "publish" {
-        comments::requested_html(c, p, query)?
+    let discussion = if p.status == "publish" && !preview {
+        comments::discussion(c, p, query)?
     } else {
-        String::new()
+        comments::Discussion::default()
     };
+    let mut slots = crate::blocks::conversation::Slots::default();
+    let article = posts::sections::public_body(c, p, query, number, &mut slots)?;
+    let (article, replies) = slots.place(c, p, article, discussion)?;
     let extra = c.registry.display(c.db, p)?;
     let markup = format!(
         r#"<article class="single">{banner}<div class="tags">{}</div><h1>{title}</h1>{byline}{}<div class="prose">{}</div>{extra}{replies}</article>"#,
         tags(c, p)?,
         media::featured(c, p.featured)?,
-        posts::sections::public_body(c, p, query, number)?
+        article
     );
     resource_page(c, view, &p.title, &markup, Some(p), preview)
 }

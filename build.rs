@@ -1,10 +1,53 @@
-//! Package pinned WordPress browser libraries only. PHP is never evaluated, and files
+//! Package pinned WordPress browser libraries, block schemas and literal patterns. PHP is never evaluated, and files
 //! from uploads or the runtime site directory cannot become part of these outputs.
 use std::{env, fs, path::PathBuf};
 fn read(path: &str) -> String {
     println!("cargo:rerun-if-changed={path}");
     fs::read_to_string(path).unwrap_or_else(|e| panic!("Unable to read {path}: {e}"))
 }
+
+/// The six local query patterns are literal strings in the pinned release.
+/// Reject any changed syntax rather than interpreting a PHP expression or
+/// bundling a file containing executable source in the runtime package.
+fn query_patterns(out: &std::path::Path) {
+    for key in [
+        "standard",
+        "medium",
+        "small",
+        "grid",
+        "large-title",
+        "offset",
+    ] {
+        let slug = format!("query-{key}-posts");
+        let path = format!("wp-includes/block-patterns/{slug}.php");
+        assert!(fs::symlink_metadata(&path).unwrap().is_file());
+        let source = read(&path).replace("\r\n", "\n");
+        let (_, tail) = source
+            .split_once("'title'      => _x( '")
+            .expect("Pinned query pattern title");
+        let (title, _) = tail
+            .split_once("', 'Block pattern title' ),")
+            .expect("Literal pattern title");
+        let (_, tail) = source
+            .split_once("'content'    => '")
+            .expect("Pinned query pattern body");
+        let body = tail
+            .trim_end()
+            .strip_suffix("',\n);")
+            .expect("Literal pattern body");
+        assert!(title.len() <= 100 && title.chars().all(|c| c.is_ascii_alphabetic() || c == ' '));
+        assert!(
+            body.starts_with("<!-- wp:")
+                && body.len() <= 32_768
+                && !body.contains(['\'', '\\', '\0'])
+                && !body.contains("<?")
+                && !body.contains("?>")
+        );
+        fs::write(out.join(format!("{slug}.html")), body).unwrap();
+        fs::write(out.join(format!("{slug}.txt")), title).unwrap();
+    }
+}
+
 fn main() {
     println!(
         "cargo:rustc-env=WPR_TARGET={}",
@@ -92,6 +135,7 @@ fn main() {
     css.push_str(&read("assets/editor.css"));
     fs::write(out.join("editor.css"), css).unwrap();
 
+    query_patterns(&out);
     // REST schema source: official JSON data as shipped, without reading PHP.
     let mut metadata = vec![];
     for entry in fs::read_dir("wp-includes/blocks").unwrap() {

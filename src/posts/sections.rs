@@ -156,6 +156,7 @@ pub(crate) fn public_body(
     post: &Post,
     q: &Data,
     route_page: Option<usize>,
+    placements: &mut crate::blocks::conversation::Slots,
 ) -> Result<String> {
     let requested = match q.0.get("page") {
         None => route_page.unwrap_or(1),
@@ -170,14 +171,14 @@ pub(crate) fn public_body(
     let raw = chunks
         .get(requested.checked_sub(1).ok_or_else(Fault::not_found)?)
         .ok_or_else(Fault::not_found)?;
-    let render = |source: &str| -> Result<String> {
+    let mut render = |source: &str| -> Result<String> {
         if source.len() == post.content.len() {
-            return crate::blocks::requested_content(c, post, q);
+            return crate::blocks::requested_content(c, post, q, Some(placements));
         }
         let mut piece = post.clone();
         piece.content.clear();
         piece.content.push_str(source);
-        crate::blocks::requested_content(c, &piece, q)
+        crate::blocks::requested_content(c, &piece, q, Some(placements))
     };
     let mut html = if let Some(more) = more(raw) {
         let lead = if more.hide && requested == 1 {

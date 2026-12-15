@@ -671,7 +671,7 @@
     const taxKeys=definition.taxonomies.filter(k=>!['category','post_tag'].includes(k));
     const menu = type==='wp_navigation';
     const id = Number(params.get('post')) || 0;
-    const [p,categories,allTags,revisions,photos,copies,patterns,targets] = await Promise.all([
+    const [p,categories,allTags,revisions,photos,copies,patterns,targets,library] = await Promise.all([
       id ? get(endpoint+'/'+id+'?context=edit') : {},
       type === 'post' ? get('categories?per_page=100') : [],
       type === 'post' ? get('tags?per_page=100') : [],
@@ -679,7 +679,8 @@
       canPublish && !menu ? get('media?per_page=100&media_type=image&_fields=id,title,source_url,alt_text') : [],
       id ? get(endpoint+'/'+id+'/autosaves') : [],
       canEdit && story ? get('blocks?per_page=100&status=publish&_fields=id,title') : [],
-      menu ? get('pages?status=publish&per_page=100&_fields=id,title') : []
+      menu ? get('pages?status=publish&per_page=100&_fields=id,title') : [],
+      story && canWrite ? get('block-patterns/patterns?_fields=name,title,content,inserter').catch(()=>[]) : []
     ]);
     const extraTaxes=await Promise.all(taxKeys.map(async key=>{
       const tax=await get('taxonomies/'+encodeURIComponent(key));
@@ -695,9 +696,11 @@
     const checks = (key,label,list,chosen) => list.length ? `<fieldset><legend>${e(label)}</legend>${list.map(t =>
       `<label class="check"><input type="checkbox" name="${key}" value="${t.id}" ${chosen.includes(t.id)?'checked':''}>${e(t.name)}</label>`).join('')}</fieldset>` : '';
     const insert = (list,label,action) => list.length ? `<label>${label}<select id="insert-source">${list.map(t=>option(t.id,decode(t.title.rendered)||'#'+t.id,'')).join('')}</select></label>${button(action,'Insert')}` : '';
+    const starters=library.filter(p=>p.inserter&&p.name&&p.title&&p.content);
+    const patternChooser=starters.length ? `<label>Starter pattern<select id="starter-pattern">${starters.map(p=>option(p.name,p.title,'')).join('')}</select></label>${button('insert-starter','Insert copy')}` : '';
     const controls = menu
       ? `${button('insert-home','+ Home')}${insert(targets,'Published page','insert-page')}<small>Add links here, publish, then select the menu under Settings.</small>`
-      : `${button('visual','Visual editor')}${insert(patterns,'Synced pattern','insert-pattern')}<small>Gutenberg · WordPress 7.2</small>`;
+      : `${button('visual','Visual editor')}${insert(patterns,'Synced pattern','insert-pattern')}${patternChooser}<small>Gutenberg · WordPress 7.2</small>`;
     panel.innerHTML = `<form id="editor">${intro((id ? 'Edit ' : 'New ') + label, (story ? button('preview-text','Preview text ↗') : '') + (id && story ? link(p.link,'View saved ↗') : '') + '<button type="submit" data-save aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S or Command+S)">Save</button>')}
       ${copies.length?`<div class="card recovery" data-recovery><strong>Previous working copy · ${e(shortDate(copies[0].date))} UTC</strong><p>${e(copies[0].title.raw)}</p><div class="actions">${button('recover','Recover in editor')}${button('discard','Discard','danger')}</div></div>`:''}
       <div class="editor-grid"><div class="card">
@@ -772,15 +775,18 @@
       }
       if(menu && (op==='insert-custom' || op==='insert-submenu')) return insertMenuEntry(form,op==='insert-submenu');
       if(op.startsWith('insert-')){
+        const starter=op==='insert-starter' ? starters.find(p=>p.name===form.querySelector('#starter-pattern')?.value) : null;
+        if(op==='insert-starter'&&!starter){show('Choose a starter pattern first.',true);return;}
         sourceMode();
         const id=Number(form.querySelector('#insert-source')?.value);
-        const snippet=op==='insert-home'?'<!-- wp:home-link /-->':op==='insert-page'
+        const snippet=starter ? starter.content : op==='insert-home'?'<!-- wp:home-link /-->':op==='insert-page'
           ? '<!-- wp:navigation-link '+JSON.stringify({kind:'post-type',type:'page',id})+' /-->'
           : '<!-- wp:block '+JSON.stringify({ref:id})+' /-->';
         const area=form.elements.namedItem('content');
         area.value+= (area.value.trim() ? '\n\n' : '')+snippet;
         area.dispatchEvent(new Event('input',{bubbles:true}));
         area.focus();area.setSelectionRange(area.value.length,area.value.length);
+        if(starter) show('Inserted an editable copy in source mode. Save to keep it.');
         if(op==='insert-pattern') show('Synced pattern added. This block uses source editing.');
       }
     });

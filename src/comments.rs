@@ -16,8 +16,8 @@ pub(crate) mod moderation;
 mod policy;
 pub(crate) use policy::{MAX_DAYS, is_open};
 mod threads;
-pub(crate) use threads::permalink;
 pub use threads::requested_html;
+pub(crate) use threads::{Discussion, discussion, permalink};
 
 // Approval alone does not make editor notes, reactions, or plugin records
 // (e.g. order notes) public. Leave them intact for round-trip migration.

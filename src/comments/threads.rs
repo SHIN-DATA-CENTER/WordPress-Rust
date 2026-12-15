@@ -265,9 +265,42 @@ fn form(c: &Ctx, post: i64, target: Option<&Entry>, url: &str, pending: bool, ou
         tr("Comment","コメント"),tr("Comments may be held for moderation.","コメントは承認待ちになる場合があります。"),tr("Post comment","コメントを送信")).unwrap();
 }
 
+#[derive(Default)]
+pub(crate) struct Discussion {
+    pub(crate) rows: String,
+    pub(crate) nav: String,
+    pub(crate) form: String,
+}
+impl Discussion {
+    pub(crate) fn native(self, c: &Ctx) -> String {
+        if self.rows.is_empty() && self.form.is_empty() {
+            return String::new();
+        }
+        let mut out = String::from(r#"<div id="comments">"#);
+        if !self.rows.is_empty() {
+            let label = if c.clock.japanese {
+                "コメント"
+            } else {
+                "Comments"
+            };
+            write!(
+                out,
+                r#"<section class="comments"><h2>{label}</h2>{}{}</section>"#,
+                self.rows, self.nav
+            )
+            .unwrap();
+        }
+        out.push_str(&self.form);
+        out.push_str("</div>");
+        out
+    }
+}
 pub fn requested_html(c: &Ctx, p: &Post, q: &Data) -> Result<String> {
+    Ok(discussion(c, p, q)?.native(c))
+}
+pub(crate) fn discussion(c: &Ctx, p: &Post, q: &Data) -> Result<Discussion> {
     if p.status != "publish" || !c.registry.public(&p.kind) || !p.unlocked(c) {
-        return Ok(String::new());
+        return Ok(Discussion::default());
     }
     let open = super::is_open(c, p)?;
     let sign_in = open && super::policy::requires_login(c)?;
@@ -291,24 +324,18 @@ pub fn requested_html(c: &Ctx, p: &Post, q: &Data) -> Result<String> {
             return Err(Fault::not_found());
         }
         if !open {
-            return Ok(String::new());
+            return Ok(Discussion::default());
         }
     }
     let base = p.link(c)?;
     let current = pages.url(&base, page);
     let ja = c.clock.japanese;
-    let mut out = String::from(r#"<div id="comments">"#);
+    let mut parts = Discussion::default();
     if !rows.is_empty() {
-        write!(
-            out,
-            r#"<section class="comments"><h2>{}</h2>"#,
-            if ja { "コメント" } else { "Comments" }
-        )
-        .unwrap();
-        list(c, &rows, limit, can_post, &current, &mut out)?;
+        list(c, &rows, limit, can_post, &current, &mut parts.rows)?;
         if page > 1 || more {
             write!(
-                out,
+                parts.nav,
                 r#"<nav class="comment-navigation" aria-label="{}">"#,
                 if ja {
                     "コメントのページ送り"
@@ -319,7 +346,7 @@ pub fn requested_html(c: &Ctx, p: &Post, q: &Data) -> Result<String> {
             .unwrap();
             if page > 1 {
                 write!(
-                    out,
+                    parts.nav,
                     r#"<a href="{}#comments">{}</a>"#,
                     esc(&pages.url(&base, page - 1)),
                     if ja {
@@ -332,7 +359,7 @@ pub fn requested_html(c: &Ctx, p: &Post, q: &Data) -> Result<String> {
             }
             if more {
                 write!(
-                    out,
+                    parts.nav,
                     r#"<a href="{}#comments">{}</a>"#,
                     esc(&pages.url(&base, page + 1)),
                     if ja {
@@ -343,9 +370,8 @@ pub fn requested_html(c: &Ctx, p: &Post, q: &Data) -> Result<String> {
                 )
                 .unwrap();
             }
-            out.push_str("</nav>");
+            parts.nav.push_str("</nav>");
         }
-        out.push_str("</section>");
     }
     if sign_in {
         let label = if ja {
@@ -353,7 +379,7 @@ pub fn requested_html(c: &Ctx, p: &Post, q: &Data) -> Result<String> {
         } else {
             "Log in to leave a comment."
         };
-        write!(out,r#"<p id="respond" class="must-log-in"><a href="{}/wp-login.php?wpr_return={}">{label}</a></p>"#,esc(&c.prefix),p.id).unwrap();
+        write!(parts.form,r#"<p id="respond" class="must-log-in"><a href="{}/wp-login.php?wpr_return={}">{label}</a></p>"#,esc(&c.prefix),p.id).unwrap();
     } else if can_post {
         let target = rows.iter().find(|row| row.id == id && row.depth < limit);
         form(
@@ -362,9 +388,8 @@ pub fn requested_html(c: &Ctx, p: &Post, q: &Data) -> Result<String> {
             target,
             &current,
             q.text("comment_pending", "") == "1",
-            &mut out,
+            &mut parts.form,
         );
     }
-    out.push_str("</div>");
-    Ok(out)
+    Ok(parts)
 }

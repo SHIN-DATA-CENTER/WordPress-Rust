@@ -211,9 +211,37 @@ The [revisions and autosaves endpoints](https://developer.wordpress.org/rest-api
 - [Latest Comments](https://wordpress.org/documentation/article/latest-comments-block/) supports `displayContent` of `none`, `excerpt` (default; 20 words or Japanese characters), or `full` (sanitized markup; shortcodes remain literal). Historic `displayExcerpt` takes priority when present. Up to 100 approved discussion items appear with localized dates, article permalinks and optional public author links. Avatars use local initials, never remote lookups. Unapproved comments, plugin-specific notes, nonpublic and password-protected content stay out of both lists. No address hashes or email fields are rendered.
 - The editor's native preview endpoint, public pages and stored source all follow these policies. WXR import maps selected categories/authors and never turns an unmapped selection into an unrestricted list. Run `cargo test --test latest_blocks --test post_access` using isolated data.
 
+## Article discussion blocks
+
+Use these blocks in a post or page's own content, including ordinary Groups. For example:
+
+```html
+<!-- wp:comments {"tagName":"section"} -->
+<!-- wp:comments-title {"level":3,"showPostTitle":false} /-->
+<!-- wp:comment-template /-->
+<!-- wp:comments-pagination /-->
+<!-- wp:post-comments-form /-->
+<!-- /wp:comments -->
+```
+
+- The native [thread and paging rules](COMMENT-THREADS.md) still apply. Only approved on-page comments enter the list; the localized title counts all eligible approved comments, hides with a count of zero, and supports `level` 1–6, `textAlign`, `showPostTitle` and `showCommentsCount`. The title is also available as a text-only block preview for public unprotected posts.
+- Component order within a Comments container or as individual blocks is honored. Missing list, previous/next navigation or form parts use the trailing native fallback. Repeated parts render once, even across a More marker. The group supports `div`, `section` and `aside`; an empty group renders all native parts. Within it, recognized layout wrappers are explored up to eight levels and sixteen components. Arbitrary inner HTML, custom individual-comment templates and numeric pagination layouts are **not** interpreted. Comment rows use the native author, timestamp, body and permitted reply links, not PHP walkers.
+- Only the public singular response can place an interactive discussion. Nested Query Loop and synced-pattern references never place another post's form. Editor HTML, REST rendered content, feed items, preview fragments and administrative block rendering never receive the native reply form, login state or its nonce through these blocks. Saved content and WXR source remain unchanged. A migrated theme template outside the post body continues to use its existing native article layout.
+- References: [Comments](https://developer.wordpress.org/reference/functions/render_block_core_comments/), [Comments Title](https://developer.wordpress.org/reference/functions/render_block_core_comments_title/) and [Post Comments Form](https://developer.wordpress.org/reference/functions/render_block_core_post_comments_form/). Run `cargo test --test comment_blocks`.
+
 ## Patterns and navigation
 
 Editors and administrators can use **Patterns** to publish a synchronized block (`wp_block`). On a post or page choose it in **Synced pattern** and press **Insert**. The source will reference the pattern ID; updates to its published content appear wherever it is referenced. Unsupported dynamic references remain in source mode.
+
+### Starter patterns
+
+In a post or page, select a **Starter pattern** and choose **Insert copy**. This appends an independent copy of the blocks to the unsaved editor source. Edit the query count or styling there, preview, then save. These Query Loop blocks use source mode, not the visual editor. Unlike a synced pattern, editing one copy does not affect existing copies.
+
+The local [block patterns](https://developer.wordpress.org/rest-api/reference/block-patterns/) and [categories](https://developer.wordpress.org/rest-api/reference/block-pattern-categories/) collections at `/wp-json/wp/v2/block-patterns/patterns` and `/wp-json/wp/v2/block-patterns/categories` are read-only for contributors or higher. View, edit, embed, `_fields`, OPTIONS and discovery describe six local query layouts: standard, image left, small, grid, large title and offset. They are the exact block strings from [the original distribution](../wp-includes/block-patterns/), with localized picker titles. At build time only the fixed files and single-quoted plain literals are accepted. No PHP interpreter, remote pattern directory or network registration is used.
+
+Imported pages may retain a named reference such as `<!-- wp:pattern {"slug":"core/query-standard-posts"} /-->`. Known names resolve through the same local registry and the native Query Loop. Unknown references render nothing and stay in the saved source for review. The insertion menu deliberately makes a copy instead of a reference. Runtime HTML still uses the normal sanitization and public visibility rules: layouts and inline styles can differ from WordPress. Navigation overlays, third-party patterns, the remote pattern directory and dynamic PHP callbacks are not included here.
+
+Run `cargo test --test pattern_catalog` and `node --test tests/admin-shortcuts.test.mjs`.
 
 ### Per-instance pattern text and assets
 

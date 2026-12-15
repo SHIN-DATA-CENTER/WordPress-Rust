@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 fn literal(raw: &str) -> String {
     esc(raw).replace('[', "&#91;").replace(']', "&#93;")
 }
-fn align(a: &Value) -> &'static str {
+pub(super) fn align(a: &Value) -> &'static str {
     match a["textAlign"].as_str() {
         Some("left") => " has-text-align-left",
         Some("center") => " has-text-align-center",

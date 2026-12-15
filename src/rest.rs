@@ -30,6 +30,7 @@ pub(crate) const ENDPOINTS: &[&str] = &[
     "media",
     "blocks",
     "block-types",
+    "block-patterns",
     "block-renderer",
     "navigation",
     "users",
@@ -81,6 +82,10 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
             .chain(c.registry.taxonomies.keys())
             .map(String::as_str),
     ) {
+        if ep == "block-patterns" {
+            crate::blocks::patterns::register(help, &mut routes);
+            continue;
+        }
         if ep == "users" {
             user_routes::register(c, help, &mut routes);
             continue;
@@ -463,6 +468,9 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     let parts: Vec<_> = tail.split('/').collect();
     let ep = parts[0];
     let rest = &parts[1..];
+    if ep == "block-patterns" {
+        return crate::blocks::patterns::route(c, r, rest);
+    }
     if ep == "users" {
         return user_routes::route(c, r, rest);
     }
