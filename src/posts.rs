@@ -71,7 +71,22 @@ fn editable_kind(kind: &str) -> Role {
 pub fn render(value: &str) -> String {
     let safe = ammonia::Builder::new()
         .add_generic_attributes(["class"])
-        .add_tags(["details", "summary", "time", "figure", "figcaption"])
+        .add_tags([
+            "details",
+            "summary",
+            "time",
+            "figure",
+            "figcaption",
+            "audio",
+            "video",
+            "source",
+        ])
+        .add_tag_attributes("audio", ["src", "controls", "preload"])
+        .add_tag_attributes(
+            "video",
+            ["src", "controls", "preload", "poster", "width", "height"],
+        )
+        .add_tag_attributes("source", ["src", "type"])
         .add_tag_attributes("img", ["loading"])
         .clean(value)
         .to_string();
@@ -345,6 +360,14 @@ fn listing_select(c: &Ctx, kind: &str, q: &Data, columns: &str) -> Result<(i64, 
     if q.has("menu_order") {
         f.one("menu_order=?", q.number("menu_order", 0)?)
     }
+    if kind == "attachment" && q.has("media_type") {
+        let family = q.only(
+            "media_type",
+            &["image", "audio", "video", "text", "application"],
+            "image",
+        )?;
+        f.one("post_mime_type LIKE ?", format!("{family}/%"));
+    }
     if q.has("mime_type") {
         f.one("post_mime_type=?", q.text("mime_type", "").to_owned())
     }
@@ -544,7 +567,10 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
         }
     }
     p.featured = d.number("featured_media", p.featured)?;
-    if p.featured != 0 && !get(c.db, "attachment", p.featured)?.visible(c) {
+    if p.featured != 0 && {
+        let featured = get(c.db, "attachment", p.featured)?;
+        !featured.visible(c) || featured.status != "inherit" || !featured.mime.starts_with("image/")
+    } {
         return Err(Fault::bad("Invalid featured media."));
     }
     let before = prior
@@ -586,6 +612,9 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
             }
         }
     } else if kind == "attachment" && d.has("alt_text") {
+        if d.text("alt_text", "").len() > 4096 {
+            return Err(Fault::bad("Alternative text is too long."));
+        }
         c.db.execute(
             "UPDATE media SET alt_text=? WHERE attachment=?",
             params![d.text("alt_text", ""), p.id],
@@ -707,6 +736,10 @@ fn revisions(c: &Ctx, r: &Http, p: Post, parts: &[&str]) -> Result<Response> {
 }
 pub fn route(c: &Ctx, r: &Http, kind: &str, parts: &[&str]) -> Result<Response> {
     let id = parts.first().map(|x| positive(x)).transpose()?;
+    if kind == "attachment" && matches!(parts, [_, "edit"]) && r.method == axum::http::Method::POST
+    {
+        return media::edit(c, r, id.ok_or_else(Fault::not_found)?);
+    }
     if parts.len() >= 2 {
         if !matches!(parts[1], "revisions" | "autosaves") {
             return Err(Fault::not_found());

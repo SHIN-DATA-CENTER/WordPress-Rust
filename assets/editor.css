@@ -3,6 +3,7 @@
 .wpr-toolbar:empty{display:none}
 .wpr-toolbar{position:sticky;top:0;z-index:4;background:var(--surface)}
 .wpr-toolbar .block-editor-block-contextual-toolbar{width:100%;overflow:auto}
+.wpr-add select{max-width:16rem;font-size:.86rem;padding:.35rem .6rem}
 .wpr-add button.outline{font-size:.86rem;padding:.35rem .6rem;font-weight:500}
 .wpr-canvas{padding:1rem 2.2rem 2rem;border:1px solid var(--rule);border-radius:.5rem;margin-top:.65rem;min-height:20rem;line-height:1.7;background:white;color:#252729}
 .wpr-canvas .wp-block{max-width:48rem;margin:1rem auto}

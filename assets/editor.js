@@ -32,7 +32,9 @@
   };
   const supported = items => items.every(block =>
     block.isValid && names.includes(block.name) && supported(block.innerBlocks));
-  function InsertButtons(){
+  function InsertButtons({photos}){
+    const [index,choose] = useState(0);
+    const image=photos[index];
     const { insertBlocks } = wp.data.useDispatch(blockEditor.store);
     const { getBlockCount } = wp.data.useSelect(blockEditor.store);
     const add = (kind, label, attr, inner) => h('button', {
@@ -42,9 +44,12 @@
           add('core/paragraph','+ Paragraph'),add('core/heading','+ Heading'),
           add('core/list','+ List',{},[blocks.createBlock('core/list-item')]),
           add('core/quote','+ Quote',{},[blocks.createBlock('core/paragraph')]),
-          add('core/code','+ Code'),add('core/separator','+ Rule'));
+          add('core/code','+ Code'),add('core/separator','+ Rule'),
+          image && h('select',{'aria-label':'Library image',value:index,onChange:e=>choose(Number(e.target.value))},
+            photos.map((item,i)=>h('option',{key:item.id,value:i},item.title.rendered || 'Image '+item.id))),
+          image && add('core/image','+ Image',{id:image.id,url:image.source_url,alt:image.alt_text || '',sizeSlug:'full',linkDestination:'none'}));
   }
-  function Editor({initial, area}) {
+  function Editor({initial, area, photos}) {
     const [value, change] = useState(initial);
     // Do not serialize from inside a Redux subscriber. WordPress save filters
     // may read other stores, so update the source only after React commits.
@@ -53,7 +58,7 @@
     }, [area, initial, value]);
     return h(SlotFillProvider, null,
       h(BlockEditorProvider, {value, onInput:change, onChange:change, settings},
-        h(InsertButtons),
+        h(InsertButtons,{photos}),
         h('div',{className:'wpr-toolbar'},h(BlockToolbar)),
         h('div',{className:'wpr-canvas editor-styles-wrapper'},
           h(BlockTools,null,h(WritingFlow,null,h(ObserveTyping,null,h(BlockList))))),
@@ -65,7 +70,7 @@
     componentDidCatch(e) {this.props.report(e);}
     render() {return this.state.error ? null : this.props.children;}
   }
-  window.wprMount = (container, area, report) => {
+  window.wprMount = (container, area, report, photos=[]) => {
     const source = area.value;
     let value = [];
     if (source.trim()) {
@@ -78,7 +83,7 @@
       }
     } else value = [blocks.createBlock('core/paragraph')];
     const renderRoot = createRoot(container);
-    renderRoot.render(h(Boundary,{report},h(Editor,{initial:value,area})));
+    renderRoot.render(h(Boundary,{report},h(Editor,{initial:value,area,photos})));
     return () => renderRoot.unmount();
   };
 })();

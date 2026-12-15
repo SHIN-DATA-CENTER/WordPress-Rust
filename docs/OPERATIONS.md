@@ -39,3 +39,30 @@ Additional whole-segment tags: `%author%`, `%category%`, `%hour%`, `%minute%`, `
 ## Independent sites
 
 The default site uses `WP_DATA_DIR/main.sqlite`. Set `WP_SITE=journal` while running the installation or another CLI command to target `site-journal.sqlite`. One native server serves subsite pages at `/sites/journal/`, including their own login, dashboard, REST paths and themes. The data and cookies are separate, but sites on a shared origin are **not a security boundary for browser code**. Use a different browser origin for untrusted tenants. This is not WordPress Network Admin or shared-account multisite.
+
+## Media library
+
+Use **Media → Upload** as an author or higher. Files are **public**, even when attached to a draft or private post. Do not use this for confidential material. The administration form uses multipart; REST clients can also send a raw body with its MIME type and a `Content-Disposition: attachment; filename="example.png"` header. The file limit is 10 MiB. See the [WordPress media reference](https://developer.wordpress.org/rest-api/reference/media/).
+
+| Files | Handling |
+|---|---|
+| JPEG, PNG, WebP, GIF | Decode, validate dimensions and re-encode one frame. Generate downsized variants. The post editor lists recent images. |
+| MP3, PCM-style WAV, Ogg Vorbis/Opus, MP4, WebM | Accept recognized containers and MIME types. Serve with byte ranges. No transcoding or playback guarantee. |
+| PDF | Attachment download, not an inline viewer. |
+
+File signatures and MIME checks are not malware scanning. Accept content from trusted authors only. There is no PHP, HTML, SVG, shell or build-hook upload mode. The media endpoint applies `nosniff` and a separate restrictive CSP. Browser codec support varies. Filtering uses `media?media_type=image` (or `audio`, `video` and `application`); the output field distinguishes `image` from `file`.
+
+**Rotate copy** creates a second attachment without modifying the first. `POST /wp-json/wp/v2/media/{id}/edit` accepts the source attachment's exact full `src` URL and up to ten ordered modifiers. This is a subset of [the 7.2 media controller](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/rest-api/endpoints/class-wp-rest-attachments-controller.php). Rotation is in clockwise quarter turns; crop geometry is a percentage of the current image at that step.
+
+```json
+{
+  "src": "http://127.0.0.1:8787/wp-content/uploads/example.png",
+  "modifiers": [
+    {"type":"rotate","args":{"angle":90}},
+    {"type":"crop","args":{"left":25,"top":0,"width":50,"height":75}},
+    {"type":"flip","args":{"flip":{"horizontal":true}}}
+  ]
+}
+```
+
+The Rust renderer understands a small fixed set of classic [gallery](https://developer.wordpress.org/reference/functions/gallery_shortcode/), playlist, caption, audio and video shortcodes. Gallery and playlist accept up to 64 IDs each. Audio and video resolve only to local imported attachments. No external embedding, arbitrary PHP callback or plugin shortcode execution. Unknown tags remain text. The source is retained for subsequent edits.

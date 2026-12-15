@@ -8,6 +8,10 @@
   font-synthesis:none;
 }
 * {box-sizing:border-box; min-width:0}
+audio,.photos video{max-width:100%;width:100%}
+.gallery,.wp-playlist{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(9rem,100%),1fr))}
+.gallery figure{margin:0}.gallery img{width:100%;height:auto}.gallery-columns-1{grid-template-columns:1fr}
+.gallery figcaption,.wp-caption{font-size:.9rem;color:var(--muted)}
 body,h1,h2,h3,p {margin:0}
 body {background:var(--paper);color:var(--ink);min-height:100vh;overflow-wrap:anywhere}
 .midnight {

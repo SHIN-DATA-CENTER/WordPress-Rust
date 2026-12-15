@@ -13,6 +13,7 @@ pub mod posts;
 pub mod public;
 pub mod query;
 pub mod rest;
+pub mod shortcodes;
 pub mod terms;
 pub mod theme_convert;
 pub mod themes;

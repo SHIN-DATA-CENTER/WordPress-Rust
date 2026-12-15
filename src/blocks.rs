@@ -536,7 +536,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
 /// Keep raw editor content intact. Malformed source falls back to sanitized static HTML.
 pub fn content(c: &Ctx, p: &Post) -> Result<String> {
     if !p.content.contains("wp:") {
-        return Ok(posts::render(&p.content));
+        return crate::shortcodes::render(c, p, &p.content);
     }
     let Ok(nodes) = tree(&p.content) else {
         return Ok(posts::render(&p.content));
@@ -544,7 +544,7 @@ pub fn content(c: &Ctx, p: &Post) -> Result<String> {
     let mut render = Renderer::new(c);
     render.refs.push(p.id);
     match render.render(&nodes, p, None, 0) {
-        Ok(()) => Ok(posts::render(&render.out)),
+        Ok(()) => crate::shortcodes::render(c, p, &render.out),
         Err(Fault(axum::http::StatusCode::BAD_REQUEST, _, _)) => Ok(posts::render(&p.content)),
         Err(e) => Err(e),
     }
@@ -717,5 +717,6 @@ pub(crate) fn remap(
         pos = left + raw.len();
     }
     out.push_str(&markup[pos..]);
-    Ok((out, changed, missing))
+    let (out, n, m) = crate::shortcodes::remap(&out, |old| lookup("post", old))?;
+    Ok((out, changed + n, missing + m))
 }

@@ -33,6 +33,7 @@ pub struct Report {
     pub terms_created: usize,
     pub comments_created: usize,
     pub images_created: usize,
+    pub other_files_created: usize,
     pub pending_attachments: usize,
     pub protected_made_private: usize,
     pub unsupported_types_private: usize,
@@ -472,7 +473,8 @@ impl Import<'_> {
                 && status == "inherit"
                 && !protected
             {
-                image = local_image(root, &attached)?
+                image =
+                    local_image(root, &attached)?.filter(|bytes| media::supported(bytes).is_some())
             }
             if image.is_none() {
                 status = "private";
@@ -496,14 +498,18 @@ impl Import<'_> {
         self.remember("post", &key, id)?;
         self.new_posts.push(id);
         if let Some(bytes) = image {
-            let filename = media::import_image(
+            let (filename, is_image) = media::import_file(
                 self.db,
                 id,
                 &name,
                 &bytes,
                 &metadata(&fields, "_wp_attachment_image_alt"),
             )?;
-            self.report.images_created += 1;
+            if is_image {
+                self.report.images_created += 1;
+            } else {
+                self.report.other_files_created += 1;
+            }
             if !old_url.is_empty() && link(&old_url).is_ok() {
                 self.imported_files.insert(
                     old_url,
@@ -563,7 +569,7 @@ impl Import<'_> {
         if !thumb.is_empty() {
             if let Some(local) = self.mapped("post", &thumb)?
                 && self.db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM media WHERE attachment=?)",
+                    "SELECT EXISTS(SELECT 1 FROM media WHERE attachment=? AND width>0 AND height>0)",
                     [local],
                     |r| r.get::<_, bool>(0),
                 )?

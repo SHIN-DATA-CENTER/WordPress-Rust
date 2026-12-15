@@ -328,7 +328,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
                 &format!(
                     "<article class=\"single\"><h1>{}</h1>{}{}</article>",
                     esc(&p.title),
-                    media::featured(c, id)?,
+                    media::display(c, &p)?,
                     posts::render(&p.excerpt)
                 ),
             );

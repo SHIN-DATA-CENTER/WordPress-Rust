@@ -38,7 +38,7 @@
   }
   async function call(route, body, method = body === undefined ? 'GET' : 'POST', headers = {}) {
     const request = { method, headers: { 'X-WP-Nonce': nonce, ...headers } };
-    if (body instanceof File) {
+    if (body instanceof File || body instanceof FormData) {
       request.body = body;
     } else if (body !== undefined) {
       request.headers['Content-Type'] = 'application/json';
@@ -136,7 +136,7 @@
       panel.querySelector('.wpr-editor').hidden=true;
     }
   }
-  async function visualMode(){
+  async function visualMode(photos){
     if(unmount){sourceMode();return;}
     const button=panel.querySelector('[data-action="visual"]');
     const area=panel.querySelector('textarea[name="content"]');
@@ -146,7 +146,7 @@
       const mount=await loadEditor();
       if(!button.isConnected) return;
       const report=err=>queueMicrotask(()=>{sourceMode();show('Visual editor stopped. Source remains available: '+err.message,true);});
-      unmount=mount(container,area,report);
+      unmount=mount(container,area,report,photos);
       area.closest('label').hidden=true;container.hidden=false;
       button.setAttribute('aria-pressed','true');button.textContent='Edit source';
     }finally{button.disabled=false;}
@@ -161,7 +161,7 @@
       type === 'post' ? get('categories?per_page=100') : [],
       type === 'post' ? get('tags?per_page=100') : [],
       id ? get(endpoint+'/'+id+'/revisions?per_page=20&_fields=id,date,title') : [],
-      canPublish ? get('media?per_page=100&_fields=id,title') : []
+      canPublish ? get('media?per_page=100&media_type=image&_fields=id,title,source_url,alt_text') : []
     ]);
     const status = [['draft','Draft'],['pending','Pending review']];
     if (canPublish) status.push(['publish','Published'],['future','Scheduled'],['private','Private']);
@@ -197,7 +197,7 @@
       show('Saved as '+saved.status+'.');
     });
     handle(async (op,rid) => {
-      if(op==='visual') {await visualMode();return;}
+      if(op==='visual') {await visualMode(photos);return;}
       if(op==='restore'&&confirm('Restore this revision? Any unsaved edits will be discarded.')) {
         await call(endpoint+'/'+id+'/revisions/'+rid+'/restore',{});await editor();show('Revision restored.');
       } else if(op==='autosave'){
@@ -205,21 +205,41 @@
       }
     });
   }
+  function previewMedia(m){
+    if (!m.source_url) return '<p>Original media pending import.</p>';
+    const src=e(m.source_url);
+    if(m.media_type==='image') return `<img loading="lazy" src="${e(m.media_details.sizes.thumbnail?.source_url || m.source_url)}" alt="${e(m.alt_text)}">`;
+    if(m.mime_type.startsWith('audio/')) return `<audio controls preload="none" src="${src}"></audio>`;
+    if(m.mime_type.startsWith('video/')) return `<video controls preload="metadata" src="${src}"></video>`;
+    return '<p>PDF · download only</p>';
+  }
   async function media() {
-    const { data, pages } = await call(url('media',{ context:'edit', page:params.get('paged') || 1, per_page:24 }));
+    const family=params.get('media_type')||'';
+    const q={ context:'edit', page:params.get('paged') || 1, per_page:24 };
+    if(family) q.media_type=family;
+    const { data, pages } = await call(url('media',q));
+    const kinds=[['','All'],['image','Images'],['audio','Audio'],['video','Video'],['application','Documents']];
+    const accept='image/jpeg,image/png,image/gif,image/webp,audio/wav,audio/mpeg,audio/ogg,video/mp4,video/webm,application/pdf';
     panel.innerHTML=intro('Media library')+
-      `<form id="upload" class="card inline">${input('file','Select an image','','file','required accept="image/jpeg,image/png,image/gif,image/webp"')}${input('alt_text','Alternative text')}<button>Upload</button></form>
-      <div class="photos">${data.map(m => `<article class="card"><img loading="lazy" src="${e(m.media_details.sizes.thumbnail?.source_url || m.source_url)}" alt="${e(m.alt_text)}"><h3>${e(m.title.raw)}</h3><p>${m.media_details.width} × ${m.media_details.height}</p>
-      <div class="actions">${link(m.source_url,'View ↗')}${button('edit:'+m.id,'Alt text')}${button('delete:'+m.id,'Delete','danger')}</div></article>`).join('')}</div>`+nav(pages);
-    submit('#upload',async d => {
+      `<form id="upload" class="card inline">${input('file','Select a file','','file','required accept="'+accept+'"')}${input('alt_text','Alternative text')}<button>Upload</button></form>
+      <p>Uploads are public. Maximum size 10 MiB.</p>
+      <div class="actions">${kinds.map(([k,label])=>link(url(admin+'upload.php',{media_type:k}),label,family===k?'button':'')).join(' ')}</div>
+      <div class="photos">${data.map(m => `<article class="card">${previewMedia(m)}<h3>${e(m.title.raw)}</h3>
+      <p>${m.media_type==='image'?m.media_details.width+' × '+m.media_details.height:e(m.mime_type)} · ${Math.ceil((m.media_details.filesize || 0)/1024)} KiB</p>
+      <div class="actions">${m.source_url?link(m.source_url,m.mime_type==='application/pdf'?'Download':'View ↗'):''}${m.media_type==='image'?button('edit:'+m.id,'Alt text')+button('rotate:'+m.id,'Rotate copy'):''}${button('delete:'+m.id,'Delete','danger')}</div></article>`).join('')}</div>`+nav(pages);
+    submit('#upload',async (d,form) => {
       if(d.file.size>10*1024*1024) throw new Error('Maximum upload is 10 MiB.');
-      const safe=d.file.name.replace(/[^a-zA-Z0-9_.-]+/g,'-');
-      await call(url('media',{alt_text:d.alt_text,title:d.file.name}),d.file,'POST',{
-        'Content-Type':d.file.type,'Content-Disposition':'attachment; filename="'+(safe.replace(/[^a-zA-Z0-9]/g,'')?safe:'image')+'"'
-      });await media();show('Image uploaded.');
+      const body=new FormData(form);
+      body.set('title',d.file.name);
+      await call('media',body,'POST');await media();show('File uploaded.');
     });
     handle(async (op,id) => {
-      if(op==='delete'&&confirm('Delete this image permanently?')) await call('media/'+id+'?force=true',undefined,'DELETE');
+      if(op==='rotate'){
+        const original=data.find(m=>m.id===Number(id));
+        await call('media/'+id+'/edit',{src:original.source_url,modifiers:[{type:'rotate',args:{angle:90}}]});
+        show('Created a new image. The original is unchanged.');
+      }
+      if(op==='delete'&&confirm('Delete this file permanently?')) await call('media/'+id+'?force=true',undefined,'DELETE');
       if(op==='edit'){
         const value=prompt('Alternative text',data.find(m=>m.id===Number(id)).alt_text);
         if(value!==null) await call('media/'+id,{alt_text:value});

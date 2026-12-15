@@ -59,7 +59,7 @@ impl App {
     pub fn router(self) -> Router {
         Router::new()
             .fallback(handle)
-            .layer(DefaultBodyLimit::max(10 * 1024 * 1024))
+            .layer(DefaultBodyLimit::max(media::binary::LIMIT + 128 * 1024))
             .with_state(self)
     }
 }
@@ -91,6 +91,7 @@ pub struct Http {
     pub q: Data,
     pub body: Data,
     pub raw: Bytes,
+    pub(crate) multipart: Option<media::binary::MultipartFile>,
 }
 impl Http {
     pub fn header(&self, k: &str) -> &str {
@@ -194,7 +195,10 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
             .trim_end_matches('/')
             .ends_with("/wp-json/wp/v2/media")
             || r.q.text("rest_route", "").trim_end_matches('/') == "/wp/v2/media";
-        if !(media_upload && r.header("content-type").starts_with("image/")) {
+        let binary_type = r.header("content-type").split(';').next().unwrap_or("");
+        if media_upload && let Some(upload) = &r.multipart {
+            r.body = upload.fields.clone();
+        } else if !(media_upload && media::binary::allowed(binary_type).is_some()) {
             r.body = Data::parse(r.header("content-type"), &r.raw)?;
         }
     }
@@ -280,7 +284,7 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
         "/wp-admin" | "/wp-admin/" | "/wp-admin/index.php" => admin::route(&c, &r),
         p if p.starts_with("/wp-admin/") => admin::route(&c, &r),
         p if p.starts_with("/wp-content/uploads/") && r.read() => {
-            media::serve(&c, &p["/wp-content/uploads/".len()..])
+            media::serve(&c, &p["/wp-content/uploads/".len()..], r.header("range"))
         }
         "/wp-comments-post.php" if r.method == Method::POST => crate::comments::submit_form(&c, &r),
         "/healthz" if r.read() => Ok(ok(json!({"status":"ok"}))),
@@ -305,6 +309,15 @@ async fn handle(
         .await
         .map_err(|_| Fault::busy())?
         .map_err(|_| Fault::busy())?;
+        let ctype = headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or("");
+        let multipart = if method == Method::POST && ctype.starts_with("multipart/form-data") {
+            Some(media::binary::multipart(raw.clone(), ctype).await?)
+        } else {
+            None
+        };
         tokio::task::spawn_blocking(move || {
             let _guard = slot;
             let path = percent_encoding::percent_decode_str(uri.path())
@@ -322,6 +335,7 @@ async fn handle(
                 q,
                 body: Data::default(),
                 raw,
+                multipart,
             };
             dispatch(&app, r)
         })
