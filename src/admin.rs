@@ -19,9 +19,13 @@ pub fn setup() -> Response {
 <button>Create site</button></form></main></body></html>"##.to_owned())
 }
 pub fn login(c: &Ctx) -> Result<Response> {
+    login_with_return(c, None)
+}
+pub(crate) fn login_with_return(c: &Ctx, id: Option<i64>) -> Result<Response> {
     if c.user.is_some() {
-        return redirect(&format!("{}/wp-admin/", c.prefix));
+        return redirect(&crate::auth::account_destination(c, id, "/wp-admin/"));
     }
+    let target = crate::auth::return_field(id);
     let root = &c.prefix;
     let title = esc(&c.opt("blogname", "")?);
     let signup = if c.opt("users_can_register", "0")? == "1" {
@@ -32,7 +36,7 @@ pub fn login(c: &Ctx) -> Result<Response> {
     Ok(html(format!(
         r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Log in · {title}</title><link rel="stylesheet" href="{root}/assets/style.css"></head>
 <body class="access"><main><span class="mark">W</span><p class="eyebrow">{title}</p><h1>Welcome back</h1>
-<form method="post" action="{root}/wp-login.php"><label>Username or email<input name="log" autocomplete="username" required></label>
+<form method="post" action="{root}/wp-login.php">{target}<label>Username or email<input name="log" autocomplete="username" required></label>
 <label>Password<input name="pwd" type="password" autocomplete="current-password" required></label>
 <label class="check"><input type="checkbox" name="rememberme" value="forever">Remember me</label><button>Log in</button></form>
 <p>{signup}<a href="{root}/wp-login.php?action=lostpassword">Lost your password?</a></p><p><a href="{root}/">← Back to {title}</a></p></main></body></html>"##

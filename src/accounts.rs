@@ -80,18 +80,19 @@ pub fn login(c: &Ctx, r: &Http) -> Result<Response> {
         "logout" if post => auth::signout(c, r),
         "logout" => {
             let actor = c.actor()?;
+            let target = auth::return_field(auth::return_post(c, &r.q)?);
             Ok(layout(
                 c,
                 "Log out",
                 &format!(
-                    r#"<form action="{}/wp-login.php?action=logout" method="post"><input type="hidden" name="_wpnonce" value="{}"><button>Confirm log out</button></form>"#,
+                    r#"<form action="{}/wp-login.php?action=logout" method="post">{target}<input type="hidden" name="_wpnonce" value="{}"><button>Confirm log out</button></form>"#,
                     c.prefix,
                     esc(&actor.nonce)
                 ),
             ))
         }
         "login" if post => auth::signin(c, &r.body),
-        "login" => crate::admin::login(c),
+        "login" => crate::admin::login_with_return(c, auth::return_post(c, &r.q)?),
         "lostpassword" | "retrievepassword" => Ok(layout(
             c,
             "Reset your password",

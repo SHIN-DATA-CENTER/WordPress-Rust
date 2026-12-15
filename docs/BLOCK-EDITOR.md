@@ -6,6 +6,19 @@ The original [WordPress 7.2](https://github.com/WordPress/WordPress/tree/7.2) br
 
 [Author and article blocks](AUTHOR-BLOCKS.md) cover public bylines, local initials, previous/next links and approved discussion counts. [Bulk list edits](BULK-ADMIN.md) keep separately saved working copies intact.
 
+## Search and login/out
+
+Article content, synced blocks and the authenticated block-renderer endpoint recognize two more dynamic blocks. The source editor preserves their original comments; this does not enable every visual block editor control.
+
+```html
+<!-- wp:search {"label":"Find a page","placeholder":"Title or keyword","query":{"post_type":"page"}} /-->
+<!-- wp:loginout {"redirectToCurrent":true} /-->
+```
+
+- [Search](https://developer.wordpress.org/reference/functions/render_block_core_search/) sends `s` by GET to **this** site's home, including a subsite prefix. It supports plain-text label, placeholder and button text, a visually hidden label, a no-button option and an icon button. `query.post_type` may narrow results to a registered public type. Other parameters, remote actions, custom markup, overlay behavior and arbitrary CSS are not copied. User-authored forms are still stripped. A one-render placeholder lets only a server-built form survive final HTML filtering.
+- [Login/out](https://developer.wordpress.org/reference/functions/render_block_core_loginout/) uses a local account link with Japanese or English text. Interactive sessions receive the logout confirmation link. Unlike PHP, `displayLoginAsForm` still links to the dedicated sign-in page. No passwords or logout nonces are put in article markup. In posts, `redirectToCurrent` returns to the enclosing published item (site-local ID, checked again at submission), not to an arbitrary URL or query string. Logging out still requires confirmation and the session nonce.
+- [Theme slots](THEMES.md#shared-parts) `{{searchForm}}` and `{{loginOut}}` provide the basic forms of these controls without custom attributes or return targets. See `cargo test --test interactive_blocks` for publishing, rendering, search, sign-in/out and subsite cases.
+
 ## Paginated query loops
 
 On a post or page, save this source to display two public posts at a time:

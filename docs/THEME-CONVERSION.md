@@ -98,6 +98,7 @@ Rust のテストでは全件を一時 DB にインストール・有効化し�
 - ブロックテーマ: `templates/index.html`、ローカルのパターン参照、構造ブロック、記事・一覧・ナビゲーション、限定的な `theme.json` の配色・幅・タイポグラフィをマッピング。複雑なクエリ内のレイアウトは Rust 側の表現に置換します。
 - [テンプレート部品](https://developer.wordpress.org/themes/templates/template-parts/): `parts/header.html` と `parts/footer.html` の構造・静的テキスト・対応するブロックを [v1 パッケージ](THEMES.md#shared-parts) の共通部品にします。サイトエディターで上書き・リセットできます。別名の部品は対応可能な場合だけ画面に直接展開します。再帰・空の結果・メイン本文を含む共通部品では標準部品に戻し、手動確認対象として記録します。
 - [旧フォルダーの選択](https://developer.wordpress.org/reference/functions/get_block_theme_folders/): 親・子で個別に、`block-templates` か `block-template-parts` のどちらかがあれば両方とも旧名を採用。子側の同じスラッグを優先します。旧 `inc/patterns` は静的な文字列を持つ一部の配列形式のみ対象です。認識できた WordPress クレジットはリンクを付けず文言として残すため、ライセンスや表現を確認してください。
+- `core/loginout` は現在のサイトのログイン画面／ログアウト確認画面へのリンクになります。記事へのパスワード欄の埋め込みや、変換した共通部品での戻り先指定は行いません。
 - `core/search`（独自クエリなし）と引数なしの `get_search_form()` は現在のサイト内を検索する `{{searchForm}}` に変換します。任意の送信先やスクリプト、検索フォームの独自書式、固定表示は移行しません。
 - `core/site-logo` と引数なしの `the_custom_logo()` は、変換したレイアウトで [サイトロゴ](OPERATIONS.md#site-logo-and-icon) のスロットになります。画像自体はメディアに登録し、一般設定で選択してください。テーマのサイズ指定や別タブ表示は完全には引き継ぎません。
 - クラシックテーマ: `index.php` と補助ビューを読み、`get_header` / `get_footer` を Rust 標準部品に、`the_content` / `the_excerpt` をネイティブ本文に変換します。コメントや文字列を呼び出しと混同しないように切り分けた後、[get_template_part](https://developer.wordpress.org/reference/functions/get_template_part/) の静的な部品参照を解決します。固定の名前なら `slug-name.php` を先に、次に `slug.php` を検索します。一部の動的バリエーション名では、汎用部品だけを確認し、近似である旨を記録します。変換可能な本文がない場合は `--allow-partial` でも作成できません。

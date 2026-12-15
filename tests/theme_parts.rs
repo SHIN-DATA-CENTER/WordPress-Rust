@@ -285,7 +285,7 @@ fn named_template_parts_and_classic_get_search_form_are_static() {
     write(
         tmp.path(),
         "parts/header-field.html",
-        "<p>Field day</p><!-- wp:search /-->",
+        "<p>Field day</p><!-- wp:search /--><!-- wp:loginout /-->",
     );
     let conv = analyze(tmp.path(), &Options::default()).unwrap();
     assert!(
@@ -296,7 +296,8 @@ fn named_template_parts_and_classic_get_search_form_are_static() {
     let body: Value = serde_json::from_str(&conv.package).unwrap();
     let layout = body["templates"]["single"].as_str().unwrap();
     assert!(
-        layout.contains("Field day")
+        layout.contains("{{loginOut}}")
+            && layout.contains("Field day")
             && layout.contains("{{searchForm}}")
             && !layout.contains("{{header}}")
     );

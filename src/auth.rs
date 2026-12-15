@@ -187,6 +187,38 @@ fn cookie(c: &Ctx, token: &str, age: i64) -> Result<HeaderValue> {
     );
     HeaderValue::from_str(&s).map_err(Fault::internal)
 }
+/// Login/out blocks may request a return to a local public post, never an
+/// arbitrary URL. Check again on POST because publication can change after GET.
+pub(crate) fn return_post(c: &Ctx, d: &Data) -> Result<Option<i64>> {
+    let id = d.number("wpr_return", 0).unwrap_or(0);
+    if id <= 0 {
+        return Ok(None);
+    }
+    let kind =
+        c.db.query_row(
+            "SELECT post_type FROM wp_posts WHERE ID=? AND post_status='publish'",
+            [id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    Ok(kind
+        .is_some_and(|kind| c.registry.public(&kind))
+        .then_some(id))
+}
+
+pub(crate) fn return_field(id: Option<i64>) -> String {
+    id.map_or_else(String::new, |id| {
+        format!(r#"<input type="hidden" name="wpr_return" value="{id}">"#)
+    })
+}
+
+pub(crate) fn account_destination(c: &Ctx, id: Option<i64>, fallback: &str) -> String {
+    match id {
+        Some(id) => format!("{}/?p={id}", c.prefix),
+        None => format!("{}{fallback}", c.prefix),
+    }
+}
+
 pub fn signin(c: &Ctx, d: &Data) -> Result<Response> {
     let login = d.required("log", 254)?;
     let pwd = d.text("pwd", "");
@@ -217,6 +249,7 @@ pub fn signin(c: &Ctx, d: &Data) -> Result<Response> {
     } else {
         2 * 86400
     };
+    let destination = account_destination(c, return_post(c, d)?, "/wp-admin/");
     let token = random();
     let nonce = random();
     db::atomic(c.db, || {
@@ -234,7 +267,7 @@ pub fn signin(c: &Ctx, d: &Data) -> Result<Response> {
         )?;
         Ok(())
     })?;
-    let mut out = redirect(&format!("{}/wp-admin/", c.prefix))?;
+    let mut out = redirect(&destination)?;
     out.headers_mut()
         .insert(header::SET_COOKIE, cookie(c, &token, age)?);
     Ok(out)
@@ -244,8 +277,9 @@ pub fn signout(c: &Ctx, r: &Http) -> Result<Response> {
     if a.application || !matches(&a.nonce, r.nonce()) {
         return Err(Fault::denied());
     }
+    let destination = account_destination(c, return_post(c, &r.body)?, "/");
     c.db.execute("DELETE FROM sessions WHERE token_hash=?", [&a.hash])?;
-    let mut out = redirect(&format!("{}/", c.prefix))?;
+    let mut out = redirect(&destination)?;
     out.headers_mut()
         .insert(header::SET_COOKIE, cookie(c, "", 0)?);
     Ok(out)

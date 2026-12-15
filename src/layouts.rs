@@ -163,6 +163,13 @@ fn translate(nodes: &[Block], out: &mut String) -> Result<()> {
                 "navigation" | "page-list" if inner.is_empty() && attrs.get("ref").is_none() => {
                     out.push_str("<nav>{{navigation}}</nav>")
                 }
+                "loginout"
+                    if inner.is_empty()
+                        && attrs["displayLoginAsForm"] != true
+                        && attrs["redirectToCurrent"] != true =>
+                {
+                    out.push_str("{{loginOut}}")
+                }
                 "search" if inner.is_empty() && attrs.get("query").is_none() => {
                     out.push_str("{{searchForm}}")
                 }

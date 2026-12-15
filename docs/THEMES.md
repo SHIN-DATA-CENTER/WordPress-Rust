@@ -56,6 +56,7 @@ Start with `themes/examples/fieldnotes.ts` or `themes/examples/afterhours.js`; c
 | `{{content}}` | Required **exactly once**, the server-rendered list or article, including applicable forms |
 | `{{header}}`, `{{footer}}` | Site override → package part → built-in chrome |
 | `{{searchForm}}` | A native GET form (`s`) with a localized label, submitted to the current site's root |
+| `{{loginOut}}` | Link to this site's [dedicated login or logout confirmation screen](BLOCK-EDITOR.md#search-and-loginout); never an inline password form |
 | `{{siteLink}}`, `{{navigation}}` | Site home anchor and [selected menu list](CLASSIC-MENUS.md) (fallback: published page anchors). Place the navigation slot inside a `nav` landmark, not inside another `ul`. |
 | `{{siteLogo}}`, `{{siteLogoImage}}` | [Site identity](OPERATIONS.md#site-logo-and-icon): home-linked logo or just its image; both empty if none |
 | `{{siteTitle}}`, `{{siteDescription}}`, `{{pageTitle}}` | Escaped text |

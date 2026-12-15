@@ -1,5 +1,6 @@
 //! Bounded reader for WordPress comment-delimited block markup. Never processes PHP.
 mod author;
+pub(crate) mod controls;
 mod menus;
 mod query_loop;
 use crate::{
@@ -98,6 +99,8 @@ const DYNAMIC: &[&str] = &[
     "site-title",
     "site-logo",
     "site-tagline",
+    "search",
+    "loginout",
     "post-title",
     "post-date",
     "post-author",
@@ -189,6 +192,7 @@ struct Renderer<'a, 'b> {
     remaining: usize,
     operations: usize,
     pages: query_loop::Request,
+    searches: controls::Searches,
 }
 impl<'a, 'b> Renderer<'a, 'b> {
     fn new(c: &'a Ctx<'b>) -> Self {
@@ -199,6 +203,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
             remaining: 6 * 1024 * 1024,
             operations: 512,
             pages: query_loop::Request::default(),
+            searches: controls::Searches::default(),
         }
     }
     fn add(&mut self, s: &str) -> Result<()> {
@@ -298,6 +303,15 @@ impl<'a, 'b> Renderer<'a, 'b> {
             "block" => return self.nested(number(&a["ref"], 0), "wp_block", p, depth),
             "navigation" | "navigation-link" | "navigation-submenu" | "home-link" => {
                 s = menus::block(c, k, a, inner, &mut self.operations)?;
+            }
+            "search" => {
+                let search = controls::search(c, &c.opt("WPLANG", "en_US")?, a);
+                s = self.searches.insert(search);
+            }
+            "loginout" => {
+                let id = yes(&a["redirectToCurrent"])
+                    .then(|| self.refs.first().copied().unwrap_or(p.id));
+                s = controls::account(c, &c.opt("WPLANG", "en_US")?, id);
             }
             "site-logo" => {
                 let linked =
@@ -567,7 +581,9 @@ pub(crate) fn requested_content(c: &Ctx, p: &Post, input: &Data) -> Result<Strin
     render.pages = query_loop::Request::parse(&nodes, input);
     render.refs.push(p.id);
     match render.render(&nodes, p, None, 0) {
-        Ok(()) => crate::shortcodes::render(c, p, &render.out),
+        Ok(()) => Ok(render
+            .searches
+            .finish(crate::shortcodes::render(c, p, &render.out)?)),
         Err(Fault(axum::http::StatusCode::BAD_REQUEST, _, _)) => Ok(posts::render(&p.content)),
         Err(e) => Err(e),
     }
@@ -617,7 +633,9 @@ pub fn route(c: &Ctx, r: &Http, endpoint: &str, parts: &[&str]) -> Result<Respon
             };
             let mut render = Renderer::new(c);
             render.dynamic(kind, &attributes, &[], &post, None, 0)?;
-            Ok(ok(json!({"rendered":posts::render(&render.out)})))
+            Ok(ok(
+                json!({"rendered":render.searches.finish(posts::render(&render.out))}),
+            ))
         }
         _ => Err(Fault::not_found()),
     }

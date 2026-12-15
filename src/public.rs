@@ -99,14 +99,8 @@ fn resource_page(
     let header = format!(
         r#"<header class="mast">{identity}<nav aria-label="Pages">{nav}<a href="{root}/feed/">RSS ↗</a></nav></header>"#
     );
-    let (search_label, placeholder, action) = if lang == "ja" {
-        ("検索", "記事を検索", "検索")
-    } else {
-        ("Search", "Find a story", "Go")
-    };
-    let search_form = format!(
-        r#"<form class="wp-block-search" method="get" action="{root}/" role="search"><label>{search_label}<input name="s" type="search" placeholder="{placeholder}" required></label><button>{action}</button></form>"#
-    );
+    let search_form = crate::blocks::controls::search(c, lang, &serde_json::Value::Null);
+    let account_link = crate::blocks::controls::account(c, lang, None);
     let footer = format!(
         r#"<footer class="foot"><div><strong>{site}</strong><p>{desc}</p><a href="{root}/wp-admin/">Site admin</a></div>
 {search_form}</footer>"#
@@ -120,6 +114,7 @@ fn resource_page(
             footer: &footer,
             navigation: &nav,
             search_form: &search_form,
+            account_link: &account_link,
             site_link: &site_link,
             site_logo: &site_logo,
             site_logo_image: &logo_image,

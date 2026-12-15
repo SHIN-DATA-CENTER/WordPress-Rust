@@ -316,6 +316,12 @@ impl Analyzer {
                 } else {
                     "siteLink"
                 }),
+                "loginout" if inner.is_empty() => {
+                    if attrs["displayLoginAsForm"] == true || attrs["redirectToCurrent"] == true {
+                        self.limit("Login/out templates link to the dedicated local account screen; embedded credential forms and requested redirect destinations are omitted.");
+                    }
+                    slot("loginOut")
+                }
                 "search" if inner.is_empty() && attrs.get("query").is_none() => {
                     if attrs.as_object().is_some_and(|v| !v.is_empty()) {
                         self.limit("Search uses the native site-scoped form; source labels, button layout and sticky/overlay behavior are not reproduced.");
