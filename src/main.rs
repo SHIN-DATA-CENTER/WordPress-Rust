@@ -12,7 +12,7 @@ use wordpress_rust::{
     web::App,
 };
 
-const HELP: &str = "wordpress-rust [serve|install|site-list|network SUBCOMMAND|cron|check|upgrade-db NEW_BACKUP_FILE|user SUBCOMMAND|plugin SUBCOMMAND|theme SUBCOMMAND|backup TARGET|export FILE|import-mysql FILE [--prefix wp_] [--source-url URL] [--uploads DIR] [--settings] [--dry-run]|import FILE [--dry-run] [--uploads DIR]|help]
+const HELP: &str = "wordpress-rust [serve|install|site-list|network SUBCOMMAND|cron|check|upgrade-db NEW_BACKUP_FILE|user SUBCOMMAND|plugin SUBCOMMAND|theme SUBCOMMAND|backup TARGET|export FILE|export-bundle NEW_DIR|verify-bundle DIR|import-bundle DIR [--dry-run]|import-mysql FILE [--prefix wp_] [--source-url URL] [--uploads DIR] [--settings] [--dry-run]|import FILE [--dry-run] [--uploads DIR]|help]
 Configuration: WP_DATA_DIR (var), WP_LISTEN (127.0.0.1:8787), WP_ORIGIN (http://127.0.0.1:8787).
 Installation: set WP_TITLE, WP_ADMIN_USER, WP_ADMIN_EMAIL and WP_ADMIN_PASSWORD.
 Optional: WP_SITE=slug for an isolated /sites/slug/ site, WP_EMPTY=1 for no samples.
@@ -87,6 +87,20 @@ async fn execute() -> Result<()> {
         println!("{HELP}");
         return Ok(());
     }
+    if command == "verify-bundle" {
+        let dir = args
+            .next()
+            .ok_or_else(|| Fault::bad("Use verify-bundle DIR."))?;
+        if args.next().is_some() {
+            return Err(Fault::bad("Use verify-bundle DIR."));
+        }
+        let report = wordpress_rust::wxr::verify_bundle(Path::new(&dir))?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(Fault::internal)?
+        );
+        return Ok(());
+    }
     if command == "theme" && args.peek().is_some_and(|x| x == "convert") {
         args.next();
         return wordpress_rust::theme_convert::command(&args.collect::<Vec<_>>());
@@ -154,6 +168,45 @@ async fn execute() -> Result<()> {
         )?,
         "theme" => {
             wordpress_rust::themes::command(&db::open(&path, false)?, &args.collect::<Vec<_>>())?
+        }
+        "export-bundle" => {
+            let dir = args
+                .next()
+                .ok_or_else(|| Fault::bad("Use export-bundle NEW_DIR."))?;
+            if args.next().is_some() {
+                return Err(Fault::bad("Use export-bundle NEW_DIR."));
+            }
+            let report = wordpress_rust::wxr::export_bundle(
+                &db::open(&path, false)?,
+                &url,
+                Path::new(&dir),
+            )?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).map_err(Fault::internal)?
+            );
+        }
+        "import-bundle" => {
+            let usage = "Use import-bundle DIR [--dry-run].";
+            let dir = args.next().ok_or_else(|| Fault::bad(usage))?;
+            let dry = match args.next().as_deref() {
+                None => false,
+                Some("--dry-run") => true,
+                _ => return Err(Fault::bad(usage)),
+            };
+            if args.next().is_some() {
+                return Err(Fault::bad(usage));
+            }
+            let report = wordpress_rust::wxr::import_bundle(
+                &db::open(&path, false)?,
+                &url,
+                Path::new(&dir),
+                dry,
+            )?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).map_err(Fault::internal)?
+            );
         }
         "export" => {
             let out = args.next().ok_or_else(|| Fault::bad("Use export FILE."))?;

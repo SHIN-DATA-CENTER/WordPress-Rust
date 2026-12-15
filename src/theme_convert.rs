@@ -7,6 +7,7 @@ use crate::{
     blocks::{Block, tree},
     data::{esc, slug},
     error::{Fault, Result},
+    paths::{is_link, ordinary},
     themes::{self, Package},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -18,7 +19,7 @@ use std::{
     fmt::Write as _,
     fs,
     io::{Read, Write},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::LazyLock,
 };
 
@@ -78,30 +79,6 @@ pub struct Conversion {
     js: bool,
 }
 
-fn is_link(meta: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 {
-            return true;
-        }
-    }
-    meta.file_type().is_symlink()
-}
-fn ordinary(path: &Path) -> Result<PathBuf> {
-    if path.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(Fault::bad("Use a direct path without '..'."));
-    }
-    let absolute = std::path::absolute(path)?;
-    for p in absolute.ancestors() {
-        if is_link(&fs::symlink_metadata(p)?) {
-            return Err(Fault::bad(
-                "Theme paths cannot include symbolic links or reparse points.",
-            ));
-        }
-    }
-    Ok(absolute.canonicalize()?)
-}
 struct Source {
     root: PathBuf,
     files: BTreeMap<String, PathBuf>,

@@ -1,18 +1,21 @@
 //! WordPress eXtended RSS 1.2 interchange.
 //! Read-only inputs, explicit transactions, no PHP evaluation or network fetching.
+mod bundle;
+mod links;
 use crate::{
     data::{date, esc, link, now, slug},
     db,
     error::{Fault, Result},
     media, posts, terms,
 };
+pub use bundle::{export_bundle, import_bundle, verify_bundle};
 use roxmltree::{Document, Node, ParsingOptions};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
     fmt::Write as _,
-    io::{Read, Write},
+    io::Read,
     path::Path,
 };
 
@@ -48,6 +51,10 @@ pub struct Report {
     pub unlinked_authors: usize,
     pub remapped_block_ids: usize,
     pub missing_block_ids: usize,
+    pub media_urls_rewritten: usize,
+    pub content_urls_rewritten: usize,
+    pub ambiguous_urls: usize,
+    pub unresolved_media_urls: usize,
 }
 fn children<'a>(
     node: Element<'a>,
@@ -120,19 +127,28 @@ pub(crate) fn limited_read(path: &Path, max: u64) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
-fn local_image(root: &Path, relative: &str) -> Result<Option<Vec<u8>>> {
-    // Ignore links to remote URLs, device names, absolute paths, UNC paths and parent components.
+fn local_file(root: &Path, relative: &str) -> Result<Option<Vec<u8>>> {
     if relative.is_empty() {
         return Ok(None);
     }
-    if relative.contains([':', '\\', '\0'])
-        || relative
-            .split('/')
-            .any(|p| p.is_empty() || p == "." || p == ".." || p.ends_with(['.', ' ']))
+    if relative.len() > 4096
+        || relative.split('/').count() > 32
+        || !relative.split('/').all(crate::paths::component)
     {
         return Err(Fault::bad("Unsafe attachment path in WXR."));
     }
-    let path = root.join(relative);
+    let mut path = root.to_owned();
+    for segment in relative.split('/') {
+        path.push(segment);
+        let meta = match path.symlink_metadata() {
+            Ok(value) => value,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        if crate::paths::is_link(&meta) {
+            return Err(Fault::bad("Linked attachments are not supported."));
+        }
+    }
     if !path.is_file() {
         return Ok(None);
     }
@@ -176,11 +192,12 @@ struct Import<'a> {
     base: &'a str,
     source: String,
     uploads: Option<&'a Path>,
+    manifest: Option<&'a bundle::Manifest>,
     report: Report,
     authors: HashMap<String, i64>,
     by_author_id: HashMap<i64, i64>,
     new_posts: Vec<i64>,
-    imported_files: HashMap<String, String>,
+    links: links::Links,
 }
 impl Import<'_> {
     fn mapped(&self, kind: &str, external: &str) -> Result<Option<i64>> {
@@ -530,7 +547,13 @@ impl Import<'_> {
                 && !protected
             {
                 image =
-                    local_image(root, &attached)?.filter(|bytes| media::supported(bytes).is_some())
+                    local_file(root, &attached)?.filter(|bytes| media::supported(bytes).is_some());
+                if let Some(manifest) = self.manifest {
+                    let bytes = image.as_deref().ok_or_else(|| {
+                        Fault::conflict("Bundle attachment went missing during import.")
+                    })?;
+                    manifest.match_file(&attached, external, bytes)?;
+                }
             }
             if image.is_none() {
                 status = "private";
@@ -554,7 +577,7 @@ impl Import<'_> {
         self.remember("post", &key, id)?;
         self.new_posts.push(id);
         if let Some(bytes) = image {
-            let (filename, is_image) = media::import_file(
+            let (_, is_image) = media::import_file(
                 self.db,
                 id,
                 &name,
@@ -565,12 +588,6 @@ impl Import<'_> {
                 self.report.images_created += 1;
             } else {
                 self.report.other_files_created += 1;
-            }
-            if !old_url.is_empty() && link(&old_url).is_ok() {
-                self.imported_files.insert(
-                    old_url,
-                    format!("{}/wp-content/uploads/{filename}", self.base),
-                );
             }
         }
         record_meta(self.db, "postmeta", id, &fields)?;
@@ -601,6 +618,41 @@ impl Import<'_> {
         }
         self.comments(node, id)?;
         self.report.created += 1;
+        Ok(())
+    }
+    // Index both new and previously imported public items before reconciling
+    // references. This includes forward links and append-only re-imports.
+    fn track_links(&mut self, node: Element, external: i64) -> Result<()> {
+        let id = self
+            .mapped("post", &external.to_string())?
+            .ok_or_else(Fault::not_found)?;
+        let (kind,status,filename):(String,String,Option<String>)=self.db.query_row(
+            "SELECT p.post_type,p.post_status,m.filename FROM wp_posts p LEFT JOIN media m ON m.attachment=p.ID WHERE p.ID=?",
+            [id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        if kind == "attachment" && status == "inherit" {
+            if let Some(name) = filename
+                && !field(node, "attachment_url").is_empty()
+            {
+                self.links.media(
+                    self.db,
+                    id,
+                    self.base,
+                    &field(node, "attachment_url"),
+                    &name,
+                )?;
+            }
+        } else if status != "publish"
+            || (!matches!(kind.as_str(), "post" | "page") && !self.registry.public(&kind))
+        {
+            return Ok(());
+        }
+        self.links.post(
+            &self.source,
+            self.base,
+            &value(node, None, "link"),
+            &kind,
+            (external, id),
+        );
         Ok(())
     }
     fn reconcile(&mut self, node: Element) -> Result<()> {
@@ -649,16 +701,24 @@ impl Import<'_> {
         })?;
         self.report.remapped_block_ids += changed;
         self.report.missing_block_ids += missing;
-        if !self.imported_files.is_empty() || content != original {
-            for (from, to) in &self.imported_files {
-                if content.contains(from) {
-                    content = content.replace(from, to)
-                }
-            }
+        content = self.links.markup(&content, &mut self.report)?;
+        let original_excerpt = value(node, Some(EXCERPT), "encoded");
+        let excerpt = self.links.markup(&original_excerpt, &mut self.report)?;
+        if content != original || excerpt != original_excerpt {
             self.db.execute(
-                "UPDATE wp_posts SET post_content=? WHERE ID=?",
-                params![content, id],
+                "UPDATE wp_posts SET post_content=?,post_excerpt=? WHERE ID=?",
+                params![content, excerpt, id],
             )?;
+        }
+        for n in children(node, Some(WP), "comment") {
+            let prior = field(n, "comment_content");
+            let updated = self.links.markup(&prior, &mut self.report)?;
+            if updated != prior
+                && let Some(mapped) =
+                    self.mapped("comment", &integer(n, "comment_id")?.to_string())?
+            {
+                self.db.execute("UPDATE wp_comments SET comment_content=? WHERE comment_ID=? AND comment_post_ID=?",params![updated,mapped,id])?;
+            }
         }
         Ok(())
     }
@@ -727,6 +787,7 @@ pub fn import(
         uploads,
         dry_run,
         crate::clock::Zone::load(db)?,
+        None,
     )?;
     if dry_run {
         tx.rollback()?;
@@ -742,6 +803,7 @@ pub(crate) fn import_in_transaction(
     uploads: Option<&Path>,
     dry_run: bool,
     source_zone: crate::clock::Zone,
+    manifest: Option<&bundle::Manifest>,
 ) -> Result<Report> {
     if db.is_autocommit() {
         return Err(Fault::conflict("An import transaction is required."));
@@ -772,10 +834,11 @@ pub(crate) fn import_in_transaction(
         return Err(Fault::bad("Missing source URL."));
     }
     let source = link(&source)?.trim_end_matches('/').to_owned();
-    let local = uploads.map(Path::canonicalize).transpose()?;
+    let local = uploads.map(crate::paths::ordinary).transpose()?;
     if local.as_ref().is_some_and(|p| !p.is_dir()) {
         return Err(Fault::bad("Expected a directory for local media."));
     }
+    let links = links::Links::new(&source)?;
     let mut state = Import {
         db,
         source_zone,
@@ -783,6 +846,7 @@ pub(crate) fn import_in_transaction(
         base,
         source,
         uploads: local.as_deref(),
+        manifest,
         report: Report {
             dry_run,
             ..Default::default()
@@ -790,7 +854,7 @@ pub(crate) fn import_in_transaction(
         authors: HashMap::new(),
         by_author_id: HashMap::new(),
         new_posts: vec![],
-        imported_files: HashMap::new(),
+        links,
     };
     state.begin(channel)?;
     let mut seen = HashSet::new();
@@ -802,6 +866,7 @@ pub(crate) fn import_in_transaction(
         }
         let count = state.report.created;
         state.item(item, old)?;
+        state.track_links(item, old)?;
         if count != state.report.created {
             pending.push(item)
         }
@@ -916,7 +981,23 @@ pub(crate) fn header() -> String {
 }
 pub fn export(db: &Connection, base: &str) -> Result<String> {
     let tx = db.unchecked_transaction()?;
-    let zone = crate::clock::Zone::load(db)?;
+    let content = export_body(db, base)?;
+    tx.commit()?;
+    Ok(content)
+}
+fn export_body(db: &Connection, base: &str) -> Result<String> {
+    let ctx = crate::web::Ctx {
+        root: Path::new("."),
+        db,
+        base: base.to_owned(),
+        prefix: String::new(),
+        cookie: String::new(),
+        user: None,
+        post_access: None,
+        registry: crate::extensions::Registry::load(db)?,
+        clock: crate::clock::Clock::load(db)?,
+    };
+    let zone = ctx.clock.zone;
     let mut out = header();
     tag(&mut out, "title", db::opt(db, "blogname", "")?);
     tag(&mut out, "link", base);
@@ -1006,7 +1087,7 @@ pub fn export(db: &Connection, base: &str) -> Result<String> {
             let cf = values(db, "postmeta", id)?;
             out.push_str("<item>\n");
             tag(&mut out, "title", &p.title);
-            tag(&mut out, "link", format!("{base}/?p={id}"));
+            tag(&mut out, "link", p.link(&ctx)?);
             tag(&mut out, "pubDate", crate::data::rfc2822(&p.date)?);
             tag(
                 &mut out,
@@ -1114,20 +1195,12 @@ pub fn export(db: &Connection, base: &str) -> Result<String> {
         }
     }
     out.push_str("</channel>\n</rss>\n");
-    tx.commit()?;
+    if out.len() as u64 > MAX_XML {
+        return Err(Fault::bad("Export exceeds the 64 MiB WXR limit."));
+    }
     Ok(out)
 }
 pub fn export_file(db: &Connection, base: &str, output: &Path) -> Result<()> {
     let body = export(db, base)?;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(output)?;
-    file.write_all(body.as_bytes())?;
-    file.sync_all()?;
-    Ok(())
+    crate::paths::write_new(output, body.as_bytes())
 }

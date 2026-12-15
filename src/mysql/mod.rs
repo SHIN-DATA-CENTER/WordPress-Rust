@@ -464,7 +464,7 @@ pub fn import(db: &Connection, base: &str, sql: &str, options: &Options) -> Resu
     }
     let zone = source_zone(&opts)?.unwrap_or(crate::clock::Zone::load(db)?);
     report.content =
-        wxr::import_in_transaction(db, base, &xml, options.uploads, options.dry_run, zone)?;
+        wxr::import_in_transaction(db, base, &xml, options.uploads, options.dry_run, zone, None)?;
     if report.content.created + report.content.skipped_existing == 0 {
         return Err(Fault::bad("No importable posts were found."));
     }

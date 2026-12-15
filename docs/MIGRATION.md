@@ -25,8 +25,38 @@ wordpress-rust export new-site.xml
 - `--uploads` is optional. It is the **local copy of wp-content/uploads**, not its parent. Use the same files in the dry run and actual import. Check every counter in the report before applying the import. Dry run performs the work in a transaction and explicitly rolls it back. Errors abort the transaction. Re-importing an existing source URL + post ID skips that record deliberately; it does not refresh old content or backfill an attachment skipped earlier. To retry with different media, restart from the clean backup or a fresh site.
 - Posts retain the original numeric ID if free; relationships, comment parent IDs, featured images and taxonomy links are remapped. The source GUID and UTC timestamps are retained when available. Slugs may change when duplicated or normalized; aliases and links inside arbitrary metadata are not automatically rewritten. Complete serialized values are preserved as opaque strings, not executable PHP objects.
 - Authors become non-signing-in subscriber identities, never merged with existing logins. WXR does not carry authentication credentials. Link accounts only after verifying identity. Unknown post types, password-protected posts and incomplete attachments are quarantined as **private**. Original cleartext post passwords are not imported.
-- Attached local JPEG, PNG, WebP and GIF files are decoded and re-encoded. Selected audio, video and PDF files are copied after signature checks; see [public media handling](OPERATIONS.md). URLs matching the original attachment URL in imported content are rewritten. The importer does not fetch external media or PHP resources. Check responsive image sizes, links, non-image attachments, permissions and local paths separately. No media bytes are included in WXR export; it is **not** a database or media backup.
+- Attached local JPEG, PNG, WebP and GIF files are decoded and re-encoded. Selected audio, video and PDF files are copied after signature checks; see [public media handling](OPERATIONS.md). See [which URLs are updated](#which-urls-are-updated) for the supported references. The importer does not fetch external media or PHP resources. Check responsive image sizes, links, non-image attachments, permissions and local paths separately. No media bytes are included in WXR export; it is **not** a database or media backup.
 - UTF-8 WXR 1.2 only; 64 MiB XML, 1,000,000 XML nodes, no DTD. Image input up to 10 MiB, 16 million pixels, 8192 per side. Archive large sites in tested batches; relationships can only resolve to records already present or in the same batch. The current exporter loads XML into memory. Date defaults, absent parents, unknown types, unresolved media and ID collisions need review.
 - This does not transfer WordPress settings, arbitrary plugin tables, mail queues, executable code, account passwords, revision records or active sessions. For a native clone, prefer the SQLite backup command and a separate verification copy. For rollback, stop the process and use a separate protected data directory with the verified backup as `main.sqlite`; do not overwrite the live SQLite file or mix stale WAL sidecars.
+
+## Portable media bundles
+
+Ordinary WordPress [WXR exports](https://developer.wordpress.org/cli/commands/export/) describe attachments, not the files. To move articles **with local originals** between two Rust sites, use the following private directory format. It is not a WordPress ZIP, plugin, or encrypted backup. The XML includes nonpublic text and may include personal data or sensitive post metadata. Keep exports outside document roots and source control, restrict the parent folder to the operator, and use a private transfer channel.
+
+1. With `WP_DATA_DIR`, `WP_ORIGIN` and (if applicable) `WP_SITE` set to the source, export into a **new** directory beneath an existing, trusted, writable parent. Use the correct origin so links match the source HTML.
+2. Transfer the directory as a unit. Verify it offline; no site or database is opened by `verify-bundle`. A matching SHA-256 checks integrity against the accompanying manifest, not authorship. Obtain the manifest through a trusted channel and don't modify or swap files while importing.
+3. Set the environment to the destination, stop writers, back up, compare the dry-run counts, then import if acceptable. Use a separate empty test site first. Check the rendered posts, comments, and media before switching traffic. Leave the source untouched.
+
+```text
+wordpress-rust export-bundle NEW_DIRECTORY
+wordpress-rust verify-bundle NEW_DIRECTORY
+
+# After switching to the destination:
+wordpress-rust backup before-transfer.sqlite
+wordpress-rust import-bundle NEW_DIRECTORY --dry-run
+wordpress-rust import-bundle NEW_DIRECTORY
+wordpress-rust check
+```
+
+`content.xml` and the public attachment originals in `uploads/` are read from the same SQLite snapshot. No pending, private or protected attachment bytes or image derivatives are bundled. Review `private_or_missing_attachments`. Images are re-encoded and sizes regenerated at import. A manifest written last records WXR and media byte lengths and hashes, MIME signatures, attachment IDs and filenames. Imports check the inventory before writing, check each new original again in the transaction, and reject missing or additional files and linked paths. Limits above apply; the manifest itself is limited to 16 MiB. An interrupted export can leave an incomplete, sensitive directory; protect it and start again under a fresh name. For a faithful native restore (including active theme and user settings), use a verified SQLite backup instead.
+
+## Which URLs are updated?
+
+During WXR, bundle and SQL imports the second pass maps public destination IDs **after** inserts, so forward references and ID collisions can be resolved. The same batch may include previously imported records to make them available for linking; it does not overwrite them.
+
+- Exact same-site WXR item links and known numeric links (`?p=`, `?page_id=`, `?attachment_id=`) become destination numeric URLs. Root-relative forms are resolved against the old origin. SQL dumps normally lack individual canonical item links; don't assume pretty URLs can be reconstructed from slugs.
+- Exact attachment URLs become local URLs. This includes named sizes only when the matching width and height were regenerated; fragments and ordinary query suffixes on a mapped original are retained. Unknown URLs are not fetched.
+- The scanner covers common quoted media and anchor attributes, simple `srcset` candidates, audio/video shortcode attributes, and selected core block URL fields in new post bodies, excerpts and comments. It is not a general HTML/CSS/JS parser. GUIDs, plain text, code/pre samples, arbitrary block fields and serialized metadata are not subject to blanket search/replace.
+- Review `content_urls_rewritten`, `media_urls_rewritten`, `ambiguous_urls` (one source key mapped to conflicting targets), and `unresolved_media_urls` (recognized but unmapped paths on the old origin under `/wp-content/uploads/`). Ambiguous and unmatched links are left as supplied. Counts reflect occurrences, not unique items or a comprehensive broken-link check. Review other domains, CDN variants, posts not included in the file, unusual markup, and custom link formats separately.
 
 Fixtures in `tests/fixtures` are manufactured, not user data. The tests compare WXR tags to the pinned PHP exporter, import nested records and a real locally generated PNG, verify private handling, rollback, remapping and repeated imports, and parse the emitted XML before a second import. They do not certify loading the result in the upstream PHP importer.
