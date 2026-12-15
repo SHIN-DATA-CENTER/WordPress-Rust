@@ -1,0 +1,306 @@
+mod common;
+use common::{BASE, Client, Site};
+use serde_json::{Value, json};
+
+#[tokio::test]
+async fn index_and_options_identify_collection_item_and_history_separately() {
+    let s = Site::new(true);
+    let guest = Client::default();
+    let index = s.visit("/wp-json/").await.expect(200).json();
+    let help = s
+        .visit("/wp-json/wp/v2?context=help")
+        .await
+        .expect(200)
+        .json();
+    for (base, kind, own, other) in [
+        ("posts", "post", "categories", "parent"),
+        ("pages", "page", "parent", "categories"),
+    ] {
+        let route = format!("/wp/v2/{base}");
+        let summary = &index["routes"][&route];
+        assert_eq!(summary["methods"], json!(["GET", "POST"]));
+        assert!(summary.get("schema").is_none());
+        assert_eq!(
+            summary["_links"]["self"][0]["href"],
+            format!("{BASE}/wp-json{route}")
+        );
+        let options = s.api(&guest, "OPTIONS", base, Value::Null).await;
+        let detail = options.expect(200).json();
+        assert_eq!(detail, help["routes"][&route]);
+        assert_eq!(detail["endpoints"][0]["methods"], json!(["GET"]));
+        assert_eq!(detail["endpoints"][1]["methods"], json!(["POST"]));
+        let args = &detail["endpoints"][0]["args"];
+        assert_eq!(args["per_page"]["default"], 10);
+        assert_eq!(args["per_page"]["maximum"], 100);
+        assert_eq!(args["context"]["default"], "view");
+        assert_eq!(args["status"]["default"], "publish");
+        let schema = &detail["schema"];
+        assert_eq!(schema["title"], kind);
+        assert_eq!(schema["properties"]["id"]["readonly"], true);
+        assert!(schema["properties"][own].is_object());
+        assert!(schema["properties"].get(other).is_none());
+        assert!(schema["properties"].get("password").is_none());
+        let item = format!(r"{route}/(?P<id>[\d]+)");
+        let describe = s
+            .api(&guest, "OPTIONS", &format!("{base}/123"), Value::Null)
+            .await;
+        let schema = describe.expect(200).json();
+        assert_eq!(schema, help["routes"][&item]);
+        assert_eq!(
+            schema["endpoints"][1]["methods"],
+            json!(["POST", "PUT", "PATCH"])
+        );
+        assert_eq!(schema["endpoints"][2]["args"]["force"]["default"], false);
+        assert!(!describe.headers.contains_key("allow"));
+        let history = format!(r"{route}/(?P<parent>[\d]+)/revisions");
+        assert_eq!(index["routes"][history]["methods"], json!(["GET"]));
+        let autosaves = format!("{item}/autosaves");
+        assert_eq!(
+            index["routes"][autosaves]["methods"],
+            json!(["GET", "POST"])
+        );
+    }
+    let opts = s
+        .request(
+            &guest,
+            "OPTIONS",
+            "/?rest_route=/wp/v2/posts&_fields=methods,schema.title",
+            &[],
+            vec![],
+        )
+        .await;
+    assert_eq!(
+        opts.expect(200).json(),
+        json!({"methods":["GET","POST"],"schema":{"title":"post"}})
+    );
+    for bad in [
+        "posts/one",
+        "pages/1/invalid",
+        "posts/3/revisions/1/invalid",
+    ] {
+        let res = s.api(&guest, "OPTIONS", bad, Value::Null).await;
+        assert_eq!(res.expect(200).json(), json!([]));
+        assert!(!res.headers.contains_key("allow"));
+    }
+}
+
+#[tokio::test]
+async fn allow_reflects_real_user_context_not_an_unconditional_method_list() {
+    let s = Site::new(true);
+    let admin = s.admin().await;
+    let guest = Client::default();
+    let mut no_nonce = admin.clone();
+    no_nonce.nonce.clear();
+    let passwd = wordpress_rust::auth::random();
+    s.api(&admin,"POST","users", json!({"username":"helper","email":"helper@example.test","password":passwd,"roles":["contributor"]})).await.expect(201);
+    let helper = s.login("helper", &passwd).await;
+    let create = s
+        .api(
+            &admin,
+            "POST",
+            "posts",
+            json!({"title":"Available", "status":"publish"}),
+        )
+        .await;
+    create.expect(201);
+    assert_eq!(create.headers["allow"], "GET, POST");
+    s.api(&helper, "POST", "posts", json!({"title":"Not public"}))
+        .await
+        .expect(201);
+    for method in ["OPTIONS", "GET", "HEAD"] {
+        for actor in [&guest, &no_nonce] {
+            let collection = s.api(actor, method, "posts", Value::Null).await;
+            collection.expect(200);
+            assert_eq!(collection.headers["allow"], "GET");
+            let item = s.api(actor, method, "posts/1", Value::Null).await;
+            assert_eq!(item.expect(200).headers["allow"], "GET");
+            if method == "HEAD" {
+                assert!(item.bytes.is_empty());
+            }
+        }
+        for (actor, resource, allow) in [
+            (&admin, "posts/1", "GET, POST, PUT, PATCH, DELETE"),
+            (&helper, "posts/1", "GET"),
+            (&helper, "posts/2", "GET, POST, PUT, PATCH, DELETE"),
+            (&helper, "posts", "GET, POST"),
+            (&helper, "pages", "GET"),
+            (&admin, "pages", "GET, POST"),
+        ] {
+            let response = s.api(actor, method, resource, Value::Null).await;
+            assert_eq!(response.expect(200).headers["allow"], allow);
+        }
+    }
+    for path in [
+        "posts/2",
+        "posts?context=edit",
+        "posts/1?context=edit",
+        "posts/1/revisions",
+    ] {
+        let response = s.api(&guest, "OPTIONS", path, Value::Null).await;
+        assert!(!response.expect(200).headers.contains_key("allow"));
+        assert!(!response.text().contains("Not public"));
+    }
+    let envelope = s
+        .api(&guest, "GET", "posts?_envelope=1&_fields=id", Value::Null)
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(envelope["headers"]["Allow"], "GET");
+    assert_eq!(envelope["body"], json!([{"id":1}]));
+    s.api(&guest, "GET", "posts/2", Value::Null)
+        .await
+        .expect(404);
+    s.api(
+        &helper,
+        "PATCH",
+        "posts/1",
+        json!({"title":"Cannot change"}),
+    )
+    .await
+    .expect(403);
+    let draft = s
+        .api(
+            &helper,
+            "POST",
+            "posts/2/autosaves",
+            json!({"title":"Helper copy"}),
+        )
+        .await
+        .expect(201)
+        .json();
+    let draft_route = format!("posts/2/autosaves/{}", draft["id"]);
+    // Even an administrator does not own the contributor's private autosave.
+    let hidden = s.api(&admin, "OPTIONS", &draft_route, Value::Null).await;
+    assert!(!hidden.expect(200).headers.contains_key("allow"));
+    let own = s.api(&helper, "OPTIONS", &draft_route, Value::Null).await;
+    assert_eq!(own.expect(200).headers["allow"], "GET, DELETE");
+    s.api(&helper, "DELETE", &draft_route, Value::Null)
+        .await
+        .expect(200);
+}
+
+#[tokio::test]
+async fn permanent_revision_deletion_requires_force_and_edit_permission() {
+    let site = Site::new(true);
+    let admin = site.admin().await;
+    site.api(&admin, "POST", "pages", json!({"title":"Original page"}))
+        .await
+        .expect(201);
+    site.api(&admin, "PATCH", "pages/1", json!({"title":"New page"}))
+        .await
+        .expect(200);
+    let path = "pages/1/revisions/1";
+    let options = site
+        .api(&admin, "OPTIONS", path, Value::Null)
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(options["endpoints"][1]["args"]["force"]["default"], false);
+    for suffix in ["", "?force=false"] {
+        let reply = site
+            .api(&admin, "DELETE", &format!("{path}{suffix}"), Value::Null)
+            .await;
+        assert_eq!(reply.expect(501).json()["code"], "rest_trash_not_supported");
+    }
+    let force = format!("{path}?force=true");
+    site.api(&Client::default(), "DELETE", &force, Value::Null)
+        .await
+        .expect(401);
+    site.api(&admin, "GET", path, Value::Null).await.expect(200);
+    let deleted = site
+        .api(&admin, "DELETE", &force, Value::Null)
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(deleted["deleted"], true);
+    assert_eq!(deleted["previous"]["title"]["raw"], "Original page");
+    site.api(&admin, "GET", path, Value::Null).await.expect(404);
+}
+
+#[tokio::test]
+async fn unregistered_methods_cannot_mutate_posts_or_history() {
+    let s = Site::new(true);
+    let admin = s.admin().await;
+    for method in ["PUT", "PATCH", "DELETE"] {
+        s.api(&admin, method, "posts", json!({"title":"Should not exist"}))
+            .await
+            .expect(404);
+    }
+    s.api(
+        &admin,
+        "POST",
+        "posts?_method=PATCH",
+        json!({"title":"Still not created"}),
+    )
+    .await
+    .expect(404);
+    assert_eq!(
+        s.api(&admin, "GET", "posts?status=any", Value::Null)
+            .await
+            .expect(200)
+            .json(),
+        json!([])
+    );
+    s.api(&admin, "POST", "posts", json!({"title":"First"}))
+        .await
+        .expect(201);
+    s.api(&admin, "PUT", "posts/1", json!({"title":"Second"}))
+        .await
+        .expect(200);
+    for (path, expected) in [
+        ("posts/1/revisions", "GET"),
+        ("posts/1/revisions/1", "GET, DELETE"),
+        ("posts/1/autosaves", "GET, POST"),
+    ] {
+        let r = s.api(&admin, "OPTIONS", path, Value::Null).await;
+        assert_eq!(r.expect(200).headers["allow"], expected);
+    }
+    s.api(
+        &admin,
+        "PATCH",
+        "posts/1/autosaves",
+        json!({"title":"Not an autosave"}),
+    )
+    .await
+    .expect(404);
+    s.api(&admin, "DELETE", "posts/1/revisions/1/restore", Value::Null)
+        .await
+        .expect(404);
+    let old = s
+        .api(&admin, "GET", "posts/1/revisions/1", Value::Null)
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(old["title"]["raw"], "First");
+    let current = s
+        .api(&admin, "GET", "posts/1", Value::Null)
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(current["title"]["raw"], Value::Null);
+    assert_eq!(current["title"]["rendered"], "Second");
+}
+
+#[tokio::test]
+async fn empty_fields_is_an_unfiltered_response_not_an_empty_object() {
+    let s = Site::new(true);
+    let admin = s.admin().await;
+    s.api(
+        &admin,
+        "POST",
+        "posts",
+        json!({"title":"A post","status":"publish"}),
+    )
+    .await
+    .expect(201);
+    for route in ["posts", "posts/1", "pages", "types/post"] {
+        let url = format!("/wp-json/wp/v2/{route}");
+        let base = s.visit(&url).await.expect(200).json();
+        for query in ["?_fields=", "?_fields=%20,%20"] {
+            assert_eq!(
+                s.visit(&format!("{url}{query}")).await.expect(200).json(),
+                base
+            );
+        }
+    }
+}

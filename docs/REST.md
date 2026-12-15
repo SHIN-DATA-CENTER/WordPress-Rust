@@ -6,6 +6,10 @@ This Rust implementation targets the [WordPress REST API](https://developer.word
 
 Public HTML advertises the REST root with a `Link` header and `link[rel="https://api.w.org/"]`. Published, unlocked single articles and pages additionally identify their JSON resource (alternate, `application/json`). `/wp-json/`, `/wp-json/wp/v2` and `/?rest_route=/wp/v2/posts` are supported. Prefix paths with `/sites/SLUG` for a subsite. Route discovery and `OPTIONS` describe the supported subset; they do not imply that the current credential may write.
 
+For [posts](https://developer.wordpress.org/rest-api/reference/posts/) and [pages](https://developer.wordpress.org/rest-api/reference/pages/), the root and namespace indexes distinguish collections, single items, revisions and autosaves. Use `?context=help` on the index or [OPTIONS](https://developer.wordpress.org/reference/functions/rest_handle_options_request/) on a concrete route to inspect the implemented response schema and argument defaults. Schema coverage is partial; no support for upstream batch requests or arbitrary plugin schemas is implied. A request to `OPTIONS /wp-json/wp/v2/posts` advertises GET and POST, but the [Allow header](https://developer.wordpress.org/reference/functions/rest_send_allow_header/) lists only GET for a guest. If no method is permitted, the header is omitted. A cookie without its REST nonce counts as anonymous for reads.
+
+Create with POST on the collection. PUT and PATCH require an item ID; unsupported route/method combinations return `404 rest_no_route`. The Rust editor also supports deleting your own working copy and POST to an explicit history item's `/restore` route. [Revision removal](https://developer.wordpress.org/rest-api/reference/post-revisions/) is permanent: DELETE requires `?force=true` and otherwise returns `501 rest_trash_not_supported`. An empty `_fields=` leaves the authorized response unfiltered.
+
 Read-only examples, relative to the site:
 
 ```text

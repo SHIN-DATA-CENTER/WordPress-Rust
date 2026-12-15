@@ -67,7 +67,7 @@ pub fn type_name(endpoint: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-fn editable_kind(kind: &str) -> Role {
+pub(crate) fn editable_kind(kind: &str) -> Role {
     match kind {
         "page" | "wp_block" | "wp_navigation" => Role::Editor,
         "attachment" => Role::Author,
@@ -814,6 +814,15 @@ fn revisions(c: &Ctx, r: &Http, p: Post, parts: &[&str]) -> Result<Response> {
             return Ok(ok(r.q.project(record)?));
         }
         if r.is_delete() {
+            // WP_REST_Revisions_Controller::delete_item does not trash revisions.
+            // Discarding the actor's private autosave is a separate editor action.
+            if !auto && !r.q.flag("force", false)? {
+                return Err(Fault(
+                    axum::http::StatusCode::NOT_IMPLEMENTED,
+                    "rest_trash_not_supported",
+                    "Revisions cannot be trashed. Set force=true to delete.".into(),
+                ));
+            }
             c.db.execute("DELETE FROM revisions WHERE id=?", [id])?;
             return Ok(ok(json!({"deleted":true,"previous":record})));
         }

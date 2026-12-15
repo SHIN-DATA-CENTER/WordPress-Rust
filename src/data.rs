@@ -134,6 +134,10 @@ impl Data {
             return Ok(value);
         }
         let fields = self.list("_fields")?;
+        // Like rest_filter_response_fields, an empty parsed list disables filtering.
+        if fields.is_empty() {
+            return Ok(value);
+        }
         fn project(v: &mut Value, fields: &[&str]) {
             if let Some(array) = v.as_array_mut() {
                 for item in array {

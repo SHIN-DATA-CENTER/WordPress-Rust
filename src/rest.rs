@@ -10,6 +10,8 @@ use crate::{
 use axum::{http::HeaderValue, response::Response};
 use serde_json::{Value, json};
 
+mod post_routes;
+mod post_schema;
 mod search;
 mod selection;
 pub(crate) mod transport;
@@ -68,7 +70,7 @@ fn methods(route: &str) -> Vec<&'static str> {
     }
     result
 }
-fn index(c: &Ctx, namespace: bool) -> Result<Value> {
+fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
     let mut routes = json!({});
     for ep in ENDPOINTS.iter().copied().chain(
         c.registry
@@ -77,6 +79,12 @@ fn index(c: &Ctx, namespace: bool) -> Result<Value> {
             .chain(c.registry.taxonomies.keys())
             .map(String::as_str),
     ) {
+        if matches!(ep, "posts" | "pages")
+            && let Some(kind) = posts::type_name(ep)
+        {
+            post_routes::register(c, kind, help, &mut routes);
+            continue;
+        }
         let group = if c.registry.types.contains_key(ep) {
             "posts"
         } else if c.registry.taxonomies.contains_key(ep) {
@@ -343,7 +351,11 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
 fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     let path = r.path.trim_end_matches('/');
     if matches!(path, "/wp-json" | "/wp-json/wp/v2") && r.read() {
-        return Ok(ok(r.q.project(index(c, path != "/wp-json")?)?));
+        return Ok(ok(r.q.project(index(
+            c,
+            path != "/wp-json",
+            r.q.text("context", "view") == "help",
+        )?)?));
     }
     let tail = path
         .strip_prefix("/wp-json/wp/v2/")
@@ -351,6 +363,11 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     let parts: Vec<_> = tail.split('/').collect();
     let ep = parts[0];
     let rest = &parts[1..];
+    if matches!(ep, "posts" | "pages")
+        && let Some(kind) = posts::type_name(ep)
+    {
+        return post_routes::route(c, r, kind, rest);
+    }
     let group = if c.registry.types.contains_key(ep) {
         "posts"
     } else if c.registry.taxonomies.contains_key(ep) {
