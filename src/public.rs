@@ -182,6 +182,9 @@ fn byline(c: &Ctx, p: &Post) -> Result<String> {
     ))
 }
 fn single(c: &Ctx, p: Post, r: &Http) -> Result<Response> {
+    singular_page(c, p, r, None)
+}
+fn singular_page(c: &Ctx, p: Post, r: &Http, number: Option<usize>) -> Result<Response> {
     if !p.visible(c) || !c.registry.public(&p.kind) || p.status == "trash" {
         return Err(Fault::not_found());
     }
@@ -214,7 +217,7 @@ fn single(c: &Ctx, p: Post, r: &Http) -> Result<Response> {
         r#"<article class="single">{banner}<div class="tags">{}</div><h1>{title}</h1>{byline}{}<div class="prose">{}</div>{extra}{replies}</article>"#,
         tags(c, &p)?,
         media::featured(c, p.featured)?,
-        crate::blocks::requested_content(c, &p, &r.q)?
+        posts::sections::public_body(c, &p, &r.q, number)?
     );
     resource_page(
         c,
@@ -240,13 +243,15 @@ fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str) -> Result<Res
     if list.is_empty() {
         markup.push_str("<p>Nothing to display yet.</p>")
     }
+    let japanese = c.opt("WPLANG", "en_US")? == "ja";
     for p in list {
         let href = esc(&p.link(c)?);
         if !p.unlocked(c) {
             write!(markup,r#"<article class="story"><div><h2><a href="{href}">Protected: {}</a></h2><p>This content is password protected.</p></div></article>"#,esc(&p.title)).unwrap();
             continue;
         }
-        write!(markup,r#"<article class="story">{}<div><div class="tags">{}</div><h2><a href="{href}">{}</a></h2>{}<div class="summary">{}</div><a class="more" href="{href}">Continue reading <span aria-hidden="true">↗</span></a></div></article>"#,media::featured(c,p.featured)?,tags(c,&p)?,esc(&p.title),byline(c,&p)?,p.summary()).unwrap();
+        let (anchor, label) = posts::sections::archive_link(&p, japanese);
+        write!(markup,r#"<article class="story">{}<div><div class="tags">{}</div><h2><a href="{href}">{}</a></h2>{}<div class="summary">{}</div><a class="more" href="{href}{anchor}">{label} <span aria-hidden="true">↗</span></a></div></article>"#,media::featured(c,p.featured)?,tags(c,&p)?,esc(&p.title),byline(c,&p)?,p.summary()).unwrap();
     }
     markup.push_str("</div><nav class=\"pagination\" aria-label=\"Pagination\">");
     for (n, text) in [(page.n - 1, "← Newer"), (page.n + 1, "Older →")] {
@@ -437,7 +442,20 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
             },
         )),
         ["page", number] => {
-            q.set("page", positive(number)?);
+            let selected = positive(number)?;
+            if c.opt("show_on_front", "posts")? == "page"
+                && let Ok(id) = positive(&c.opt("page_on_front", "0")?)
+                && let Ok(home) = posts::get(c.db, "page", id)
+                && home.status == "publish"
+            {
+                return singular_page(
+                    c,
+                    home,
+                    r,
+                    Some(usize::try_from(selected).map_err(|_| Fault::not_found())?),
+                );
+            }
+            q.set("page", selected);
             archive(c, &q, "Latest stories", "post", "/")
         }
         [kind] if c.registry.types.contains_key(*kind) => {
@@ -460,6 +478,9 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
         }
         _ => {
             let Some((p, redirect)) = crate::permalink::resolve(c, path)? else {
+                if let Some((post, number)) = posts::sections::suffix(c, path)? {
+                    return singular_page(c, post, r, Some(number));
+                }
                 return date_archive(c, &mut q, &parts, &r.path);
             };
             if redirect {

@@ -60,6 +60,10 @@ legend {font-weight:600;font-size:.9rem}
 .site .wp-block-search {max-width:100%;padding-block:.6rem}
 .site .wp-block-search label,.site .wp-block-search input {max-width:100%;min-width:0}
 .site .wp-block-search input {margin-inline-start:.5rem}
+.page-links {display:flex;gap:.5rem;flex-wrap:wrap;margin-block:2rem;align-items:center}
+.page-links .post-page-numbers {display:inline-grid;place-items:center;min-width:2.5rem;min-height:2.5rem;border:1px solid currentColor;border-radius:.35rem;text-decoration:none;font-variant-numeric:tabular-nums}
+.page-links .current {font-weight:700;border-width:2px}
+.page-links a:is(:hover,:focus-visible) {text-decoration:underline}
 .wpr-screen-reader {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .mast {padding:2rem 0;border-bottom:1px solid var(--ink)}
 .mast a,.foot a,.story h2 a,.byline a,.tags a {color:inherit;text-decoration:none}

@@ -1,5 +1,6 @@
 mod filters;
 mod hierarchy;
+pub(crate) mod sections;
 use crate::{
     auth::{Actor, Role},
     data::{Data, Page, esc, iso, now, plain_html, positive, slug},
@@ -177,7 +178,7 @@ impl Post {
         if !self.excerpt.trim().is_empty() {
             return render(&self.excerpt);
         }
-        let text = plain_html(&self.content);
+        let text = plain_html(sections::teaser(&self.content));
         let mut chars = text.chars();
         let mut excerpt = chars.by_ref().take(280).collect::<String>();
         if chars.next().is_some() {

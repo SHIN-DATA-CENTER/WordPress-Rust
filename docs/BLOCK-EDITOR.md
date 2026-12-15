@@ -6,6 +6,24 @@ The original [WordPress 7.2](https://github.com/WordPress/WordPress/tree/7.2) br
 
 [Author and article blocks](AUTHOR-BLOCKS.md) cover public bylines, local initials, previous/next links and approved discussion counts. [Bulk list edits](BULK-ADMIN.md) keep separately saved working copies intact.
 
+## Page Break and More
+
+Migrated posts and pages can use classic `<!--nextpage-->`, `<!--more Read the rest-->` and `<!--noteaser-->` markers or the corresponding serialized [Page Break](https://wordpress.org/documentation/article/page-break-block/) and [More](https://wordpress.org/documentation/article/more-block/) blocks. In the source editor:
+
+```html
+<!-- wp:paragraph --><p>A short introduction.</p><!-- /wp:paragraph -->
+<!-- wp:more {"customText":"Read the dispatch"} --><!--more Read the dispatch--><!-- /wp:more -->
+<!-- wp:paragraph --><p>First section.</p><!-- /wp:paragraph -->
+<!-- wp:nextpage --><!--nextpage--><!-- /wp:nextpage -->
+<!-- wp:paragraph --><p>Second section.</p><!-- /wp:paragraph -->
+```
+
+- A supplied excerpt wins. Otherwise the generated summary uses the first page up to the first More marker, with the usual length limit. Archive links use the marker's plain-text label, if present, and a `#more-ID` fragment. `noTeaser` hides the lead from the full first page, not from the archive.
+- The public singular route renders just the requested page with article navigation, independently of archive `paged` and Query Loop `query-N-page`. Page 2 uses `/story/2/`, a plain link like `/?p=123&page=2`, or `/page/2/` for a pretty static homepage. A real numeric child page keeps its URL; use `?page=2` for the parent's second page.
+- Only separate complete top-level sections. Breaking in the middle of an HTML element, shortcode or block tree can trigger the normal sanitized fallback. Up to 100 pages are linked; larger input stays together rather than dropping the remainder. No source rewrite occurs. The REST raw field, complete rendered representation and full feed are not split into separate requests. Password protection still guards the post as a whole.
+
+Reference: [content boundaries](https://developer.wordpress.org/reference/functions/get_the_content/) and [page navigation](https://developer.wordpress.org/reference/functions/wp_link_pages/). Exercise these paths with `cargo test --test post_sections`.
+
 ## Search and login/out
 
 Article content, synced blocks and the authenticated block-renderer endpoint recognize two more dynamic blocks. The source editor preserves their original comments; this does not enable every visual block editor control.
