@@ -669,16 +669,26 @@
   async function media() {
     const family=params.get('media_type')||'';
     const q={ context:'edit', page:params.get('paged') || 1, per_page:24 };
+    const search=params.get('s')||'';
+    if(search) q.search=search;
     if(family) q.media_type=family;
     const { data, pages } = await call(url('media',q));
+    const canRepair=m=>m.media_type==='image'&&m.status==='inherit'&&m.source_url&&m.missing_image_sizes?.length>0;
+    const pending=new Set();
     const kinds=[['','All'],['image','Images'],['audio','Audio'],['video','Video'],['application','Documents']];
     const accept='image/jpeg,image/png,image/gif,image/webp,audio/wav,audio/mpeg,audio/ogg,video/mp4,video/webm,application/pdf';
     panel.innerHTML=intro('Media library')+
       `<form id="upload" class="card inline">${input('file','Select a file','','file','required accept="'+accept+'"')}${input('alt_text','Alternative text')}<button>Upload</button></form>
       <p>Uploads are public. Maximum size 10 MiB.</p>
-      <div class="actions">${kinds.map(([k,label])=>link(url(admin+'upload.php',{media_type:k}),label,family===k?'button':'')).join(' ')}</div>
+      <form action="${e(admin+'upload.php')}" method="get" class="inline" role="search">
+        <input type="hidden" name="media_type" value="${e(family)}">
+        ${input('s','Search media',search,'search','maxlength="500"')}<button>Search</button>
+        ${search?link(url(admin+'upload.php',{media_type:family}),'Clear'):''}
+      </form>
+      <div class="actions">${kinds.map(([k,label])=>link(url(admin+'upload.php',{media_type:k,s:search}),label,family===k?'button':'')).join(' ')}</div>
       <div class="photos">${data.map(m => `<article class="card">${previewMedia(m)}<h3>${e(m.title.raw)}</h3>
       <p>#${e(m.id)} · ${m.media_type==='image'?m.media_details.width+' × '+m.media_details.height:e(m.mime_type)} · ${Math.ceil((m.media_details.filesize || 0)/1024)} KiB</p>
+      ${canRepair(m)?`<p>Missing image sizes: ${e(m.missing_image_sizes.join(', '))}</p>${button('repair:'+m.id,'Rebuild missing sizes')}`:''}
       <div class="actions">${m.source_url?link(m.source_url,m.mime_type==='application/pdf'?'Download':'View ↗'):''}${m.media_type==='image'?button('edit:'+m.id,'Alt text')+button('rotate:'+m.id,'Rotate copy'):''}${button('delete:'+m.id,'Delete','danger')}</div></article>`).join('')}</div>`+nav(pages);
     submit('#upload',async (d,form) => {
       if(d.file.size>10*1024*1024) throw new Error('Maximum upload is 10 MiB.');
@@ -687,15 +697,26 @@
       await call('media',body,'POST');await media();show('File uploaded.');
     });
     handle(async (op,id) => {
+      const original=data.find(m=>m.id===Number(id));
+      if(!original||pending.has(id)) return;
+      if(op==='repair'){
+        if(!canRepair(original)) return;
+        pending.add(id);
+        try{
+          const result=await call('media/'+id+'/post-process',{action:'create-image-subsizes',version:original.version});
+          if(result.data.missing_image_sizes?.length) throw new Error('Some sizes are still missing. Reload the library.');
+          await media();show('Missing image sizes rebuilt. Original unchanged.');
+        } finally {pending.delete(id);}
+        return;
+      }
       if(op==='rotate'){
-        const original=data.find(m=>m.id===Number(id));
         await call('media/'+id+'/edit',{src:original.source_url,modifiers:[{type:'rotate',args:{angle:90}}]});
         show('Created a new image. The original is unchanged.');
       }
-      if(op==='delete'&&confirm('Delete this file permanently?')) await call('media/'+id+'?force=true',undefined,'DELETE');
+      if(op==='delete'&&confirm('Delete this file permanently?')) await call('media/'+id+'?force=true&version='+encodeURIComponent(original.version),undefined,'DELETE');
       if(op==='edit'){
-        const value=prompt('Alternative text',data.find(m=>m.id===Number(id)).alt_text);
-        if(value!==null) await call('media/'+id,{alt_text:value});
+        const value=prompt('Alternative text',original.alt_text);
+        if(value!==null) await call('media/'+id,{alt_text:value,version:original.version});
       }
       await media();
     });

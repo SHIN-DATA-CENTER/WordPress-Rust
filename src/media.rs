@@ -1,5 +1,6 @@
 pub(crate) mod binary;
 pub(crate) mod branding;
+pub(crate) mod subsizes;
 use crate::{
     auth::Role,
     data::{Data, esc, slug},
@@ -98,26 +99,7 @@ fn variants(img: DynamicImage, format: ImageFormat, name: &str) -> Result<Asset>
         &crate::auth::random()[..12]
     );
     let full = encode("full", format!("{root}.{ext}"), &img, format)?;
-    let (w, h) = img.dimensions();
-    let mut variants = vec![];
-    for (label, px) in [
-        ("thumbnail", 150),
-        ("medium", 300),
-        ("medium_large", 768),
-        ("large", 1024),
-    ] {
-        if w.max(h) <= px {
-            continue;
-        }
-        let small = if label == "thumbnail" && w.min(h) >= px {
-            img.resize_to_fill(px, px, image::imageops::FilterType::Triangle)
-        } else {
-            img.thumbnail(px, px)
-        };
-        let filename = format!("{root}-{}x{}.{ext}", small.width(), small.height());
-        variants.push(encode(label, filename, &small, format)?)
-    }
-
+    let variants = subsizes::derive(&img, format, &root, |_| true)?;
     Ok(Asset {
         mime: mtype,
         full,
@@ -288,6 +270,9 @@ pub fn add_fields(c: &Ctx, p: &Post, v: &mut Value, edit: bool) -> Result<()> {
         v["media_type"] = json!("file");
         v["mime_type"] = json!("");
         v["media_details"] = json!({"pending":true});
+        if edit {
+            v["missing_image_sizes"] = json!([]);
+        }
         return Ok(());
     };
     let url = |s: &str| format!("{}/wp-content/uploads/{s}", c.base);
@@ -300,6 +285,14 @@ pub fn add_fields(c: &Ctx, p: &Post, v: &mut Value, edit: bool) -> Result<()> {
         let label: String = row.get(0)?;
         let f: String = row.get(1)?;
         sizes[label] = json!({"file":f,"width":row.get::<_,i64>(2)?,"height":row.get::<_,i64>(3)?,"mime_type":p.mime,"source_url":url(&f),"filesize":row.get::<_,i64>(4)?});
+    }
+    if edit {
+        let missing =
+            subsizes::expected(u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0))
+                .map(|(label, _)| label)
+                .filter(|key| sizes.get(*key).is_none())
+                .collect::<Vec<_>>();
+        v["missing_image_sizes"] = json!(missing);
     }
     v["source_url"] = json!(url(&filename));
     v["media_type"] = json!(if p.mime.starts_with("image/") {

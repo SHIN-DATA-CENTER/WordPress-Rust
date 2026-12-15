@@ -89,7 +89,7 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
             comment_routes::register(c, help, &mut routes);
             continue;
         }
-        if matches!(ep, "posts" | "pages")
+        if matches!(ep, "posts" | "pages" | "media")
             && let Some(kind) = posts::type_name(ep)
         {
             post_routes::register(c, kind, help, &mut routes);
@@ -435,7 +435,7 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     if ep == "comments" {
         return comment_routes::route(c, r, rest);
     }
-    if matches!(ep, "posts" | "pages")
+    if matches!(ep, "posts" | "pages" | "media")
         && let Some(kind) = posts::type_name(ep)
     {
         return post_routes::route(c, r, kind, rest);

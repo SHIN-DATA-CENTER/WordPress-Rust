@@ -31,7 +31,13 @@ fn filters(kind: &str, args: &mut Value) {
     for key in ["before", "after", "modified_before", "modified_after"] {
         args[key] = json!({"type":"string","format":"date-time"});
     }
-    if kind == "post" {
+    if kind == "attachment" {
+        args["media_type"] = json!({"type":"array","items":{"type":"string","enum":["image","video","audio","application","text"]}});
+        args["mime_type"] = json!({"type":"array","items":{"type":"string","enum":crate::media::binary::MIME_TYPES}});
+        args["status"]["default"] = json!("inherit");
+        args["parent"] = ids();
+        args["parent_exclude"] = ids();
+    } else if kind == "post" {
         for key in ["categories", "categories_exclude", "tags", "tags_exclude"] {
             args[key] = ids();
         }
@@ -73,6 +79,15 @@ fn write_args(kind: &str, args: &mut Value) {
 }
 
 pub(super) fn arguments(kind: &str, resource: Resource, method: &str) -> Value {
+    if resource == MediaEdit {
+        return json!({"id":{"type":"integer","required":true},"src":{"type":"string","format":"uri","required":true},
+            "modifiers":{"type":"array","minItems":1,"maxItems":10,"items":{"type":"object","properties":{"type":{"type":"string","enum":["crop","flip","rotate"]},"args":{"type":"object"}}}},
+            "rotation":{"type":"integer"},"flip":{"type":"object"},"x":{"type":"number"},"y":{"type":"number"},"width":{"type":"number"},"height":{"type":"number"}
+        });
+    }
+    if resource == MediaProcess {
+        return json!({"id":{"type":"integer","required":true},"action":{"type":"string","enum":["create-image-subsizes"],"required":true},"version":{"type":"integer"}});
+    }
     let mut args = json!({});
     if matches!(resource, Item | Revision | Autosave | Restore) {
         args["id"] = json!({"type":"integer"});
@@ -98,6 +113,20 @@ pub(super) fn arguments(kind: &str, resource: Resource, method: &str) -> Value {
             args["version"] = json!({"type":"integer"});
         }
     } else {
+        if kind == "attachment" && matches!(resource, Collection | Item) {
+            for field in ["title", "description", "caption", "slug", "alt_text"] {
+                args[field] = json!({"type":"string"});
+            }
+            args["comment_status"] = json!({"type":"string","enum":["open","closed"]});
+            args["post"] = json!({"type":"integer","minimum":0});
+            args["author"] = json!({"type":"integer","minimum":1});
+            if resource == Item {
+                args["id"] = json!({"type":"integer","minimum":1});
+                args["status"] = json!({"type":"string","enum":["inherit"]});
+                args["version"] = json!({"type":"integer"});
+            }
+            return args;
+        }
         if matches!(resource, Collection | Item | Autosaves) {
             for key in ["title", "content", "excerpt"] {
                 args[key] =
@@ -137,7 +166,10 @@ fn text_object(context: &[&str], protected: bool, history: bool) -> Value {
 }
 
 pub(super) fn schema(kind: &str, resource: Resource) -> Value {
-    let history = !matches!(resource, Collection | Item | Restore);
+    let history = !matches!(
+        resource,
+        Collection | Item | Restore | MediaEdit | MediaProcess
+    );
     let title = if history {
         format!("{kind}-revision")
     } else {
@@ -173,7 +205,18 @@ pub(super) fn schema(kind: &str, resource: Resource) -> Value {
         for key in ["permalink_template", "generated_slug"] {
             p[key] = json!({"type":"string","readonly":true,"context":["edit"]});
         }
-        if kind == "post" {
+        if kind == "attachment" {
+            p["caption"] = text_object(ALL, false, false);
+            p["description"] = text_object(NORMAL, false, false);
+            p["alt_text"] = json!({"type":"string","context":ALL});
+            p["mime_type"] = json!({"type":"string","context":ALL,"readonly":true});
+            p["media_type"] =
+                json!({"type":"string","enum":["image","file"],"context":ALL,"readonly":true});
+            p["media_details"] = json!({"type":"object","context":ALL,"readonly":true});
+            p["source_url"] = json!({"type":["string","null"],"context":ALL,"readonly":true});
+            p["post"] = json!({"type":["integer","null"],"context":NORMAL});
+            p["missing_image_sizes"] = json!({"type":"array","items":{"type":"string"},"context":["edit"],"readonly":true});
+        } else if kind == "post" {
             p["sticky"] = json!({"type":"boolean","context":NORMAL});
             p["format"] = json!({"type":"string","context":NORMAL,"enum":FORMATS});
             for key in ["categories", "tags"] {

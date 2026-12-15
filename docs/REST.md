@@ -34,6 +34,14 @@ Encode brackets in clients that interpret them. Arrays can be supplied as comma-
 
 See [Term collections](REST-TERMS.md) for taxonomy-specific visibility, direct assignments, `hide_empty`, ordered inclusion, parent links and embedding. [Bulk actions](BULK-ADMIN.md) make individual version-checked requests; `DELETE` accepts a `version` precondition for posts and pages.
 
+## Attachments and missing sizes
+
+`OPTIONS /wp-json/wp/v2/media`, its item and its image-only edit and post-process routes describe the local [media controller](../wp-includes/rest-api/endpoints/class-wp-rest-attachments-controller.php) subset. The response's `media_type` distinguishes `image` from `file`; the **collection filter** accepts image, audio, video, application or text families. `mime_type` selects specific formats in the installed upload allowlist. Send comma-delimited values or repeated `[]` keys. Family and MIME filters form a union; a known family without a supported MIME type yields no matches. Default search includes the stored filename (not the discarded upload name); explicit `search_columns` restricts matching to the requested text columns. See the [media reference](https://developer.wordpress.org/rest-api/reference/media/).
+
+In `context=edit` attachment responses include `missing_image_sizes`. For a complete, editable `inherit` image, send `POST /wp-json/wp/v2/media/{id}/post-process` with `{"action":"create-image-subsizes","version":5}`, substituting the current version. The version is a recommended optimistic lock; a stale version returns 409. Like the [upstream action](https://developer.wordpress.org/reference/classes/wp_rest_attachments_controller/post_process_item/), the response describes the updated attachment. Only absent, eligible thumbnail/medium/medium_large/large rows are inserted. No changes means no version increment. Full bytes, existing derivatives and metadata are not replaced. Concurrent changes cause a conflict, and storage failure rolls back all insertions. The separate `/edit` endpoint creates another attachment.
+
+No remote fetch, arbitrary source paths, custom plugin sizes, EXIF restoration, animation support, PDF previews, batch uploads or replacement of damaged-but-present rows. A missing original needs the [attachment import workflow](MIGRATION.md), not post-processing.
+
 ## Users and public bylines
 
 - `GET /wp-json/wp/v2/users`, `users/{id}` and `users/me` distinguish public, owner and site administrator contexts. Discover their operations and parameter shapes via `OPTIONS` or `/wp-json/wp/v2?context=help`. The `Allow` header additionally reflects the current actor. A supported verb is not a promise that every field is editable. This implementation does not support self-deletion, and protects network operators; deleting another account requires an administrator, `force=true` and reassignment to a different author or higher role.

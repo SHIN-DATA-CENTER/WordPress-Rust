@@ -160,6 +160,8 @@ Use **Media → Upload** as an author or higher. Files are **public**, even when
 
 File signatures and MIME checks are not malware scanning. Accept content from trusted authors only. There is no PHP, HTML, SVG, shell or build-hook upload mode. The media endpoint applies `nosniff` and a separate restrictive CSP. Browser codec support varies. Filtering uses `media?media_type=image` (or `audio`, `video` and `application`); the output field distinguishes `image` from `file`.
 
+Search the media library by title, caption, description or stored filename while keeping the selected media family. **Rebuild missing sizes** appears only for a complete, editable public image missing a standard derivative. It fills the listed sizes from the stored original without replacing existing files. A stale edit requires reloading. See [attachment recovery](REST.md#attachments-and-missing-sizes).
+
 **Rotate copy** creates a second attachment without modifying the first. `POST /wp-json/wp/v2/media/{id}/edit` accepts the source attachment's exact full `src` URL and up to ten ordered modifiers. This is a subset of [the 7.2 media controller](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/rest-api/endpoints/class-wp-rest-attachments-controller.php). Rotation is in clockwise quarter turns; crop geometry is a percentage of the current image at that step.
 
 ```json

@@ -157,21 +157,20 @@ pub fn identify(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     }
     None
 }
+pub(crate) const MIME_TYPES: [&str; 10] = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "application/pdf",
+    "audio/wav",
+    "audio/ogg",
+    "audio/mpeg",
+    "video/mp4",
+    "video/webm",
+];
 pub fn allowed(s: &str) -> Option<&'static str> {
-    [
-        "image/jpeg",
-        "image/png",
-        "image/webp",
-        "image/gif",
-        "application/pdf",
-        "audio/wav",
-        "audio/ogg",
-        "audio/mpeg",
-        "video/mp4",
-        "video/webm",
-    ]
-    .into_iter()
-    .find(|x| *x == s)
+    MIME_TYPES.into_iter().find(|x| *x == s)
 }
 fn range(value: &str, len: usize) -> Option<(usize, usize)> {
     let (start, end) = value.strip_prefix("bytes=")?.split_once('-')?;

@@ -417,7 +417,7 @@ fn listing_select(
     f.any("post_name IN ({})", q.list("slug")?);
     f.any("post_author IN ({})", q.ids("author")?);
     f.any("post_author NOT IN ({})", q.ids("author_exclude")?);
-    filters::filters(&mut f, c, q)?;
+    filters::filters(&mut f, c, q, kind == "attachment")?;
     if q.has("format") {
         f.any("post_format IN ({})", q.list("format")?);
     }
@@ -427,16 +427,40 @@ fn listing_select(
     if q.has("menu_order") {
         f.one("menu_order=?", q.number("menu_order", 0)?)
     }
-    if kind == "attachment" && q.has("media_type") {
-        let family = q.only(
-            "media_type",
-            &["image", "audio", "video", "text", "application"],
-            "image",
-        )?;
-        f.one("post_mime_type LIKE ?", format!("{family}/%"));
-    }
-    if q.has("mime_type") {
-        f.one("post_mime_type=?", q.text("mime_type", "").to_owned())
+    if kind == "attachment" && (q.has("media_type") || q.has("mime_type")) {
+        // As of WP 6.9 these two arguments accept lists and form a union,
+        // not an intersection. Unsupported filters must not widen results.
+        let mut types = std::collections::BTreeSet::new();
+        for family in q.list("media_type")? {
+            if !matches!(
+                family.as_str(),
+                "image" | "audio" | "video" | "application" | "text"
+            ) {
+                return Err(Fault::bad("Invalid media family."));
+            }
+            let prefix = format!("{family}/");
+            types.extend(
+                media::binary::MIME_TYPES
+                    .into_iter()
+                    .filter(|t| t.starts_with(&prefix)),
+            );
+        }
+        for value in q.list("mime_type")? {
+            types.insert(
+                media::binary::allowed(&value)
+                    .ok_or_else(|| Fault::bad("Unsupported attachment MIME type."))?,
+            );
+        }
+        if types.is_empty() {
+            f.clause("0");
+        } else {
+            f.any(
+                "post_mime_type IN ({})",
+                types.into_iter().map(str::to_owned).collect(),
+            );
+        }
+    } else if q.has("mime_type") {
+        f.one("post_mime_type=?", q.text("mime_type", "").to_owned());
     }
     for (key, sql) in [
         ("after", "post_date>?"),
@@ -737,7 +761,9 @@ fn remove_checked(c: &Ctx, kind: &str, id: i64, force: bool, query: &Data) -> Re
     }
     // Check after edit permissions and inside the route's write transaction,
     // before any side effect. Older clients can still omit the precondition.
-    if matches!(kind, "post" | "page") && query.number("version", p.version)? != p.version {
+    if matches!(kind, "post" | "page" | "attachment")
+        && query.number("version", p.version)? != p.version
+    {
         return Err(Fault::conflict(
             "This post has changed. Reload before deleting.",
         ));
@@ -870,6 +896,12 @@ fn revisions(c: &Ctx, r: &Http, p: Post, parts: &[&str]) -> Result<Response> {
 }
 pub fn route(c: &Ctx, r: &Http, kind: &str, parts: &[&str]) -> Result<Response> {
     let id = parts.first().map(|x| positive(x)).transpose()?;
+    if kind == "attachment"
+        && matches!(parts, [_, "post-process"])
+        && r.method == axum::http::Method::POST
+    {
+        return media::subsizes::post_process(c, r, id.ok_or_else(Fault::not_found)?);
+    }
     if kind == "attachment" && matches!(parts, [_, "edit"]) && r.method == axum::http::Method::POST
     {
         return media::edit(c, r, id.ok_or_else(Fault::not_found)?);

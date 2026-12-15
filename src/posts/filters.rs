@@ -64,7 +64,7 @@ fn taxonomy(c: &Ctx, q: &Data, tax: &str, exclude: bool) -> Result<Option<Filter
     Ok(Some(clause))
 }
 
-pub(super) fn filters(f: &mut Filter, c: &Ctx, q: &Data) -> Result<()> {
+pub(super) fn filters(f: &mut Filter, c: &Ctx, q: &Data, attachment: bool) -> Result<()> {
     for (k, sql) in [
         ("parent", "post_parent IN ({})"),
         ("parent_exclude", "post_parent NOT IN ({})"),
@@ -92,10 +92,13 @@ pub(super) fn filters(f: &mut Filter, c: &Ctx, q: &Data) -> Result<()> {
             cols.push(name.as_str());
         }
     }
-    f.search(
-        q.text("search", ""),
-        if cols.is_empty() { &allowed } else { &cols },
-    )?;
+    if cols.is_empty() {
+        cols.extend(allowed);
+        if attachment {
+            cols.push("(SELECT filename FROM media WHERE attachment=wp_posts.ID)");
+        }
+    }
+    f.search(q.text("search", ""), &cols)?;
     let or = q.only("tax_relation", &["OR", "AND"], "AND")? == "OR";
     let mut group = Filter::default();
     for tax in ["category", "post_tag"]

@@ -23,6 +23,8 @@ pub(super) enum Resource {
     Autosaves,
     Autosave,
     Restore,
+    MediaEdit,
+    MediaProcess,
 }
 
 use Resource::*;
@@ -40,8 +42,22 @@ const ROUTES: &[(&str, Resource)] = &[
     ("/:parent/autosaves/:id/restore", Restore),
 ];
 
-fn resolve(parts: &[&str]) -> Option<Resource> {
-    ROUTES.iter().find_map(|(suffix, resource)| {
+const MEDIA_PATHS: &[(&str, Resource)] = &[
+    ("/:id/edit", MediaEdit),
+    ("/:id/post-process", MediaProcess),
+];
+fn route_set(kind: &str) -> impl Iterator<Item = (&'static str, Resource)> {
+    ROUTES
+        .iter()
+        .chain(if kind == "attachment" {
+            MEDIA_PATHS
+        } else {
+            &[]
+        })
+        .copied()
+}
+fn resolve(kind: &str, parts: &[&str]) -> Option<Resource> {
+    route_set(kind).find_map(|(suffix, resource)| {
         let mut actual = parts.iter();
         let matches = suffix.split('/').skip(1).all(|segment| {
             actual.next().is_some_and(|val| {
@@ -52,7 +68,7 @@ fn resolve(parts: &[&str]) -> Option<Resource> {
                 }
             })
         });
-        (matches && actual.next().is_none()).then_some(*resource)
+        (matches && actual.next().is_none()).then_some(resource)
     })
 }
 
@@ -65,7 +81,7 @@ impl Resource {
             // DELETE on a private working copy and explicit POST restoration
             // are extensions used by this port's editor.
             Revision | Autosave => &[&["GET"], &["DELETE"]],
-            Restore => &[&["POST"]],
+            Restore | MediaEdit | MediaProcess => &[&["POST"]],
         }
     }
 
@@ -81,7 +97,8 @@ impl Resource {
                 "methods":group, "args":post_schema::arguments(kind,self,group[0]),
             })).collect::<Vec<_>>(),
         });
-        if matches!(self, Collection | Item)
+        if kind != "attachment"
+            && matches!(self, Collection | Item)
             && let Some(entries) = route["endpoints"].as_array_mut()
         {
             for entry in entries.iter_mut().skip(1) {
@@ -124,7 +141,7 @@ impl Resource {
         };
         let item =
             c.db.query_row(
-                "SELECT post_author,post_status FROM wp_posts WHERE ID=? AND post_type=?",
+                "SELECT post_author,post_status,post_mime_type FROM wp_posts WHERE ID=? AND post_type=?",
                 params![id, kind],
                 |row| {
                     Ok(posts::Post {
@@ -132,6 +149,7 @@ impl Resource {
                         kind: kind.to_owned(),
                         author: row.get(0)?,
                         status: row.get(1)?,
+                        mime:row.get(2)?,
                         ..Default::default()
                     })
                 },
@@ -145,6 +163,11 @@ impl Resource {
                 vec![]
             });
         };
+        if matches!(self, MediaEdit | MediaProcess)
+            && (item.status != "inherit" || !item.mime.starts_with("image/"))
+        {
+            return Ok(vec![]);
+        }
         if let Some(child) = parts.get(2) {
             let Ok(child) = child.parse::<i64>() else {
                 return Ok(vec![]);
@@ -163,7 +186,7 @@ impl Resource {
 
 pub(super) fn register(c: &Ctx, kind: &str, help: bool, routes: &mut Value) {
     let base = posts::endpoint(kind);
-    for &(suffix, resource) in ROUTES {
+    for (suffix, resource) in route_set(kind) {
         let path = suffix
             .replace(":id", r"(?P<id>[\d]+)")
             .replace(":parent", r"(?P<parent>[\d]+)");
@@ -172,7 +195,7 @@ pub(super) fn register(c: &Ctx, kind: &str, help: bool, routes: &mut Value) {
 }
 
 pub(super) fn route(c: &Ctx, r: &Http, kind: &str, parts: &[&str]) -> Result<Response> {
-    let Some(resource) = resolve(parts) else {
+    let Some(resource) = resolve(kind, parts) else {
         // rest_handle_options_request returns an empty array for an unmatched path.
         return if r.method == Method::OPTIONS {
             Ok(ok(json!([])))
