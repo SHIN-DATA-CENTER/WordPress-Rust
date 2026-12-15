@@ -68,8 +68,14 @@ pub fn by_slug(db: &Connection, tax: &str, name: &str) -> Result<Option<i64>> {
     Ok(db.query_row("SELECT term_id FROM wp_terms JOIN wp_term_taxonomy USING(term_id) WHERE slug=? AND taxonomy=?",params![name,tax],|r|r.get(0)).optional()?)
 }
 pub fn listing(c: &Ctx, tax: &str, q: &Data) -> Result<(i64, Vec<Term>)> {
+    listing_many(c, vec![tax.to_owned()], q)
+}
+pub(crate) fn listing_many(c: &Ctx, taxes: Vec<String>, q: &Data) -> Result<(i64, Vec<Term>)> {
+    if taxes.is_empty() {
+        return Ok((0, vec![]));
+    }
     let mut filter = Filter::default();
-    filter.one("x.taxonomy=?", tax.to_owned());
+    filter.any("x.taxonomy IN ({})", taxes);
     filter.ids(q, "t.term_id")?;
     filter.any("t.slug IN ({})", q.list("slug")?);
     filter.search(q.text("search", ""), &["t.slug", "t.name"])?;
@@ -82,22 +88,23 @@ pub fn listing(c: &Ctx, tax: &str, q: &Data) -> Result<(i64, Vec<Term>)> {
     if q.flag("hide_empty", false)? {
         filter.clause("EXISTS(SELECT 1 FROM wp_term_relationships r JOIN wp_posts p ON p.ID=r.object_id WHERE r.term_taxonomy_id=x.term_taxonomy_id AND p.post_status='publish')")
     }
-    let order = match q.text("orderby", "name") {
-        "id" => "t.term_id",
-        "name" => "t.name COLLATE NOCASE",
-        "slug" => "t.slug",
-        "description" => "x.description",
-        "count" => "7",
-        _ => return Err(Fault::bad("Invalid orderby.")),
+    let mode = q.text("orderby", "name");
+    let order = match mode {
+        "include" => filter.explicit_order("t.term_id", q.ids("include")?)?,
+        "include_slugs" => filter.explicit_order("t.slug", q.list("slug")?)?,
+        _ => {
+            let col = match mode {
+                "id" => "t.term_id",
+                "name" => "t.name COLLATE NOCASE",
+                "slug" => "t.slug",
+                "description" => "x.description",
+                "count" => "7",
+                _ => return Err(Fault::bad("Invalid orderby.")),
+            };
+            format!("{col} {},t.term_id", query::direction(q, "asc")?)
+        }
     };
-    filter.page(
-        c.db,
-        COLUMNS,
-        FROM,
-        &format!("{order} {},t.term_id", query::direction(q, "asc")?),
-        Page::new(q)?,
-        Term::row,
-    )
+    filter.page(c.db, COLUMNS, FROM, &order, Page::new(q)?, Term::row)
 }
 pub fn relationships(db: &Connection, id: i64, tax: &str) -> Result<Vec<i64>> {
     let mut s=db.prepare("SELECT x.term_id FROM wp_term_relationships r JOIN wp_term_taxonomy x USING(term_taxonomy_id) WHERE r.object_id=? AND x.taxonomy=? ORDER BY r.term_order,x.term_id")?;
@@ -193,18 +200,24 @@ pub fn route(c: &Ctx, r: &Http, tax: &str, rest: &[&str]) -> Result<Response> {
     }
     let id = rest.first().map(|s| positive(s)).transpose()?;
     if r.read() {
-        if r.q.text("context", "view") == "edit" {
+        if r.q.only("context", &["view", "embed", "edit"], "view")? == "edit" {
             c.require(Role::Editor)?;
         }
         if let Some(id) = id {
-            return Ok(ok(r.q.project(get(c.db, tax, id)?.json(c))?));
+            return Ok(ok(r.q.project(crate::rest::contextual(
+                &r.q,
+                "term",
+                get(c.db, tax, id)?.json(c),
+            ))?));
         }
         let (total, list) = listing(c, tax, &r.q)?;
         return paged(
             &r.q,
             Page::new(&r.q)?,
             total,
-            list.iter().map(|t| t.json(c)).collect(),
+            list.iter()
+                .map(|t| crate::rest::contextual(&r.q, "term", t.json(c)))
+                .collect(),
         );
     }
     c.require(Role::Editor)?;

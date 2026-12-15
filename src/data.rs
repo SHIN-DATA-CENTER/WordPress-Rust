@@ -11,8 +11,12 @@ impl Data {
     pub fn form(bytes: &[u8]) -> Result<Self> {
         let mut data = Self::default();
         for (k, v) in url::form_urlencoded::parse(bytes) {
-            let array = k.ends_with("[]");
-            let key = k.trim_end_matches("[]");
+            let indexed = k
+                .strip_suffix(']')
+                .and_then(|raw| raw.rsplit_once('['))
+                .filter(|(_, idx)| idx.bytes().all(|b| b.is_ascii_digit()));
+            let array = indexed.is_some();
+            let key = indexed.map_or(k.as_ref(), |(name, _)| name);
             if array {
                 let slot = data.0.entry(key).or_insert(Value::Array(vec![]));
                 slot.as_array_mut()

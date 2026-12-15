@@ -1,10 +1,12 @@
+mod filters;
 use crate::{
     auth::{Actor, Role},
     data::{Data, Page, esc, iso, now, plain_html, positive, slug},
     db,
     error::{Fault, Result},
     media,
-    query::{self, Filter},
+    query::Filter,
+    rest::{Selection, embedded},
     terms,
     web::{Ctx, Http, created, ok, paged},
 };
@@ -13,6 +15,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 
 const COLUMNS: &str = "ID,post_type,post_status,post_author,post_date,post_modified,post_name,post_title,post_content,post_excerpt,post_parent,menu_order,comment_status,ping_status,guid,featured_media,sticky,version,template,post_format,post_mime_type,EXISTS(SELECT 1 FROM post_passwords WHERE post_id=wp_posts.ID)";
+pub(crate) const FORMATS: &[&str] = &[
+    "standard", "aside", "gallery", "link", "image", "quote", "status", "video", "audio", "chat",
+];
 const STATUSES: &[&str] = &[
     "publish", "draft", "pending", "future", "private", "trash", "inherit",
 ];
@@ -171,6 +176,9 @@ impl Post {
         render(&excerpt)
     }
     pub fn json(&self, c: &Ctx, edit: bool, embed: bool) -> Result<Value> {
+        self.representation(c, edit, &Selection::full(embed))
+    }
+    pub(crate) fn representation(&self, c: &Ctx, edit: bool, select: &Selection) -> Result<Value> {
         if !self.visible(c) {
             return Err(Fault::not_found());
         }
@@ -178,12 +186,12 @@ impl Post {
             return Err(Fault::denied());
         }
         let locked = !self.unlocked(c);
-        let content = if locked {
+        let content = if locked || !select.field("content") {
             String::new()
         } else {
             crate::blocks::content(c, self)?
         };
-        let summary = if locked {
+        let summary = if locked || !select.field("excerpt") {
             String::new()
         } else {
             self.summary()
@@ -220,7 +228,7 @@ impl Post {
             v["parent"] = json!(self.parent);
             v["menu_order"] = json!(self.menu_order)
         }
-        if !locked {
+        if !locked && select.field("meta") {
             v["meta"] = c.registry.values(c.db, self, edit)?;
         }
         for tax in c.registry.taxes(&self.kind) {
@@ -241,33 +249,58 @@ impl Post {
             v["_links"]["wp:featuredmedia"] =
                 json!([{"embeddable":true,"href":format!("{api}/media/{}",self.featured)}])
         }
-        if embed {
-            let author = crate::users::get(c.db, self.author)?;
-            v["_embedded"]["author"] = json!([author.json(c, false)]);
-            if self.kind == "post" || c.registry.taxes(&self.kind).next().is_some() {
-                let mut groups = vec![];
-                for tax in ["category", "post_tag"]
-                    .into_iter()
-                    .filter(|_| self.kind == "post")
-                    .chain(c.registry.taxes(&self.kind))
-                {
-                    let mut group = vec![];
-                    for term_id in terms::relationships(c.db, self.id, tax)? {
-                        group.push(terms::get(c.db, tax, term_id)?.json(c))
-                    }
-                    groups.push(group)
-                }
-                v["_embedded"]["wp:term"] = json!(groups);
-            }
-            if !locked
-                && self.featured > 0
-                && let Ok(p) = get(c.db, "attachment", self.featured)
-                && p.visible(c)
-            {
-                v["_embedded"]["wp:featuredmedia"] = json!([p.json(c, false, false)?])
+        if self.parent > 0
+            && matches!(self.kind.as_str(), "page" | "attachment")
+            && let Ok(parent) = by_id(c.db, self.parent)
+            && c.registry.public(&parent.kind)
+            && parent.status == "publish"
+            && parent.visible(c)
+        {
+            v["_links"]["up"] = json!([{"href":format!("{api}/{}/{}",endpoint(&parent.kind),parent.id),"embeddable":true}]);
+            if select.relation("up") {
+                v["_embedded"]["up"] =
+                    json!([parent.representation(c, false, &Selection::brief())?]);
             }
         }
-        Ok(v)
+        if select.relation("author") {
+            let author = crate::users::get(c.db, self.author)?;
+            v["_embedded"]["author"] = json!([embedded("user", author.json(c, false))]);
+        }
+        if select.relation("replies")
+            && !locked
+            && self.status == "publish"
+            && c.registry.public(&self.kind)
+        {
+            v["_embedded"]["replies"] = json!([crate::comments::embedded_replies(c, self.id)?]);
+        }
+        if select.relation("wp:term")
+            && (self.kind == "post" || c.registry.taxes(&self.kind).next().is_some())
+        {
+            let mut groups = vec![];
+            for tax in ["category", "post_tag"]
+                .into_iter()
+                .filter(|_| self.kind == "post")
+                .chain(c.registry.taxes(&self.kind))
+            {
+                let mut group = vec![];
+                for term_id in terms::relationships(c.db, self.id, tax)? {
+                    group.push(embedded("term", terms::get(c.db, tax, term_id)?.json(c)))
+                }
+                groups.push(group)
+            }
+            v["_embedded"]["wp:term"] = json!(groups);
+        }
+        if select.relation("wp:featuredmedia")
+            && !locked
+            && self.featured > 0
+            && let Ok(p) = get(c.db, "attachment", self.featured)
+            && p.status == "inherit"
+            && p.visible(c)
+        {
+            v["_embedded"]["wp:featuredmedia"] =
+                json!([p.representation(c, false, &Selection::brief())?]);
+        }
+        Ok(select.finish(v))
     }
 }
 pub fn get(db: &Connection, kind: &str, id: i64) -> Result<Post> {
@@ -365,7 +398,8 @@ fn listing_select(
         f.clause("NOT EXISTS(SELECT 1 FROM post_passwords WHERE post_id=wp_posts.ID)");
     }
     if kind == "any" {
-        f.any("post_type IN ({})", c.registry.public_types())
+        f.any("post_type IN ({})", c.registry.public_types());
+        f.any("post_type IN ({})", q.list("subtype")?);
     } else {
         f.one("post_type=?", kind.to_owned())
     }
@@ -413,8 +447,9 @@ fn listing_select(
     f.any("post_name IN ({})", q.list("slug")?);
     f.any("post_author IN ({})", q.ids("author")?);
     f.any("post_author NOT IN ({})", q.ids("author_exclude")?);
-    if q.has("parent") {
-        f.one("post_parent=?", q.number("parent", 0)?)
+    filters::filters(&mut f, c, q)?;
+    if q.has("format") {
+        f.any("post_format IN ({})", q.list("format")?);
     }
     if q.has("sticky") {
         f.one("sticky=?", q.flag("sticky", false)? as i64)
@@ -443,45 +478,8 @@ fn listing_select(
             f.one(sql, c.clock.zone.to_utc(q.text(key, ""))?)
         }
     }
-    f.search(
-        q.text("search", ""),
-        &["post_title", "post_content", "post_excerpt"],
-    )?;
-    for tax in ["category", "post_tag"]
-        .into_iter()
-        .chain(c.registry.taxonomies.keys().map(String::as_str))
-    {
-        let key = terms::route_name(tax);
-        let ids = q.ids(key)?;
-        if !ids.is_empty()
-            && let Some(spec) = c.registry.taxonomies.get(tax)
-        {
-            f.any("post_type IN ({})", spec.types.clone());
-        }
-        f.terms(tax, ids, false);
-        f.terms(tax, q.ids(&format!("{key}_exclude"))?, true);
-    }
-    let order = match q.text("orderby", "date") {
-        "date" => "post_date",
-        "modified" => "post_modified",
-        "id" => "ID",
-        "title" => "post_title COLLATE NOCASE",
-        "slug" => "post_name",
-        "author" => "post_author",
-        "menu_order" => "menu_order",
-        "parent" => "post_parent",
-        "relevance" => "post_date",
-        _ => return Err(Fault::bad("Invalid orderby.")),
-    };
-    let dir = query::direction(q, "desc")?;
-    f.page(
-        c.db,
-        columns,
-        "wp_posts",
-        &format!("{order} {dir},ID {dir}"),
-        Page::new(q)?,
-        Post::row,
-    )
+    let order = filters::order(&mut f, q)?;
+    f.page(c.db, columns, "wp_posts", &order, Page::new(q)?, Post::row)
 }
 fn check_size(p: &Post) -> Result<()> {
     if p.title.len() > 4096 || p.content.len() > 4 * 1024 * 1024 || p.excerpt.len() > 100_000 {
@@ -625,14 +623,7 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
             actor.require(Role::Editor)?;
         }
         p.sticky = sticky;
-        p.format = d.only(
-            "format",
-            &[
-                "standard", "aside", "gallery", "link", "image", "quote", "status", "video",
-                "audio", "chat",
-            ],
-            &p.format,
-        )?;
+        p.format = d.only("format", FORMATS, &p.format)?;
     }
     if matches!(kind, "page" | "attachment") {
         p.parent = d.number(
@@ -876,16 +867,16 @@ pub fn route(c: &Ctx, r: &Http, kind: &str, parts: &[&str]) -> Result<Response> 
     }
     if r.read() {
         let edit = r.q.only("context", &["view", "embed", "edit"], "view")? == "edit";
-        let embed = r.q.has("_embed");
+        let select = Selection::from_query(&r.q)?;
         if let Some(id) = id {
-            return Ok(ok(r
-                .q
-                .project(get(c.db, kind, id)?.json(c, edit, embed)?)?));
+            return Ok(ok(r.q.project(
+                get(c.db, kind, id)?.representation(c, edit, &select)?,
+            )?));
         }
         let (total, list) = listing(c, kind, &r.q)?;
         let values = list
             .iter()
-            .map(|p| p.json(c, edit, embed))
+            .map(|p| p.representation(c, edit, &select))
             .collect::<Result<Vec<_>>>()?;
         return paged(&r.q, Page::new(&r.q)?, total, values);
     }

@@ -28,6 +28,8 @@ Public subscriber registration is disabled by default. When enabled in Settings,
 
 ## HTTP and REST
 
+See [REST client examples](REST.md) for discovery, filters, paging, linked resources, search, envelopes and method overrides.
+
 - Submit `log` and `pwd` to `/wp-login.php`. The browser uses an opaque HttpOnly cookie. Authenticated REST requests additionally need `X-WP-Nonce`; the admin client gets its nonce from the authenticated shell. REST reads with only the cookie are deliberately treated as anonymous.
 - To connect a trusted REST client, generate an application password in **My profile**. Use HTTP Basic over HTTPS; the application password is shown once and cannot mint additional application passwords. Revoke it from the same screen. Never use the interactive account password in a client script.
 - The server intentionally listens only on a loopback address. Set the exact public origin when testing behind a separately provisioned encrypted reverse proxy. Do not serve the checkout via PHP or as a static folder. This is a development build, not a hardened production deployment.

@@ -116,6 +116,16 @@ fn status(s: &str) -> Result<&'static str> {
         _ => return Err(Fault::bad("Invalid comment status.")),
     })
 }
+pub(crate) fn embedded_replies(c: &Ctx, id: i64) -> Result<Vec<Value>> {
+    let mut query = Data::default();
+    query.set("post", id);
+    query.set("per_page", 10);
+    let (_, comments) = listing(c, &query)?;
+    comments
+        .into_iter()
+        .map(|item| Ok(crate::rest::embedded("comment", item.json(c, false)?)))
+        .collect()
+}
 pub fn create(c: &Ctx, d: &Data) -> Result<Comment> {
     let post = posts::by_id(c.db, d.number("post", 0)?)?;
     if !c.registry.public(&post.kind)
@@ -189,7 +199,7 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
         return Err(Fault::not_found());
     }
     let id = parts.first().map(|s| positive(s)).transpose()?;
-    let edit = r.q.text("context", "view") == "edit";
+    let edit = r.q.only("context", &["view", "edit", "embed"], "view")? == "edit";
     if r.read() {
         if edit {
             c.require(Role::Editor)?;
@@ -205,7 +215,11 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
             {
                 return Err(Fault::not_found());
             }
-            return Ok(ok(r.q.project(item.json(c, edit)?)?));
+            return Ok(ok(r.q.project(crate::rest::contextual(
+                &r.q,
+                "comment",
+                item.json(c, edit)?,
+            ))?));
         }
         let (total, list) = listing(c, &r.q)?;
         return paged(
@@ -213,7 +227,7 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
             Page::new(&r.q)?,
             total,
             list.iter()
-                .map(|x| x.json(c, edit))
+                .map(|x| Ok(crate::rest::contextual(&r.q, "comment", x.json(c, edit)?)))
                 .collect::<Result<Vec<_>>>()?,
         );
     }

@@ -9,6 +9,7 @@ use rusqlite::{Connection, Row, params_from_iter, types::Value};
 pub struct Filter {
     terms: Vec<String>,
     args: Vec<Value>,
+    order_args: Vec<Value>,
 }
 impl Filter {
     pub fn clause(&mut self, sql: impl Into<String>) {
@@ -25,13 +26,54 @@ impl Filter {
         self.clause(sql.replace("{}", &vec!["?"; args.len()].join(",")));
         self.args.extend(args.into_iter().map(Into::into))
     }
-    pub fn terms(&mut self, tax: &str, ids: Vec<i64>, exclude: bool) {
+    pub(crate) fn group(&mut self, mut group: Filter, or: bool) {
+        if group.terms.is_empty() {
+            return;
+        }
+        self.clause(format!(
+            "({})",
+            group.terms.join(if or { " OR " } else { " AND " })
+        ));
+        self.args.append(&mut group.args);
+    }
+    pub(crate) fn terms(&mut self, tax: &str, ids: Vec<i64>, exclude: bool, require_all: bool) {
         if ids.is_empty() {
             return;
         }
-        let neg = if exclude { "NOT " } else { "" };
+        let body = " FROM wp_term_relationships r JOIN wp_term_taxonomy x USING(term_taxonomy_id) WHERE r.object_id=wp_posts.ID AND x.taxonomy=? AND x.term_id IN ({})";
         self.args.push(Value::Text(tax.to_owned()));
-        self.any(&format!("{neg}EXISTS(SELECT 1 FROM wp_term_relationships r JOIN wp_term_taxonomy x USING(term_taxonomy_id) WHERE r.object_id=wp_posts.ID AND x.taxonomy=? AND x.term_id IN ({{}}))"),ids);
+        if require_all {
+            let n = ids.len();
+            self.any(
+                &format!("(SELECT count(DISTINCT x.term_id){body})={n}"),
+                ids,
+            );
+        } else {
+            let neg = if exclude { "NOT " } else { "" };
+            self.any(&format!("{neg}EXISTS(SELECT 1{body})"), ids);
+        }
+    }
+    pub(crate) fn explicit_order<T: Into<Value>>(
+        &mut self,
+        col: &str,
+        items: Vec<T>,
+    ) -> Result<String> {
+        if items.is_empty() {
+            return Err(Fault::bad("Requested ordering requires a nonempty list."));
+        }
+        let mut sort = format!("CASE {col}");
+        for (i, v) in items.into_iter().enumerate() {
+            sort.push_str(&format!(" WHEN ? THEN {i}"));
+            self.order_args.push(v.into());
+        }
+        Ok(format!("{sort} END ASC,{col} ASC"))
+    }
+    pub(crate) fn relevance(&mut self, text: &str, dir: &str) -> String {
+        self.order_args
+            .extend([Value::Text(text.into()), Value::Text(text.into())]);
+        format!(
+            "CASE WHEN instr(lower(post_title),lower(?))>0 THEN 2 WHEN instr(lower(post_excerpt),lower(?))>0 THEN 1 ELSE 0 END {dir},post_date DESC,ID DESC"
+        )
     }
     pub fn ids(&mut self, q: &Data, col: &str) -> Result<()> {
         self.any(&format!("{col} IN ({{}})"), q.ids("include")?);
@@ -79,7 +121,10 @@ impl Filter {
         );
         let mut st = conn.prepare(&sql)?;
         let records = st
-            .query_map(params_from_iter(self.args.iter()), mapper)?
+            .query_map(
+                params_from_iter(self.args.iter().chain(self.order_args.iter())),
+                mapper,
+            )?
             .collect::<rusqlite::Result<_>>()?;
         Ok((total, records))
     }

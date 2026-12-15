@@ -12,6 +12,32 @@ use rusqlite::OptionalExtension;
 use std::fmt::Write as _;
 
 fn public_page(c: &Ctx, view: &str, title: &str, main: &str) -> Result<Response> {
+    resource_page(c, view, title, main, None)
+}
+fn resource_page(
+    c: &Ctx,
+    view: &str,
+    title: &str,
+    main: &str,
+    resource: Option<&Post>,
+) -> Result<Response> {
+    let alternate = resource.map(|p| {
+        format!(
+            "{}/wp-json/wp/v2/{}/{}",
+            c.base,
+            posts::endpoint(&p.kind),
+            p.id
+        )
+    });
+    let alternate_head = alternate
+        .as_ref()
+        .map(|url| {
+            format!(
+                r#"<link rel="alternate" type="application/json" href="{}">"#,
+                esc(url)
+            )
+        })
+        .unwrap_or_default();
     let site = esc(&c.opt("blogname", "WordPress")?);
     let desc = esc(&c.opt("blogdescription", "")?);
     let theme = crate::themes::active(c.db)?;
@@ -75,7 +101,7 @@ fn public_page(c: &Ctx, view: &str, title: &str, main: &str) -> Result<Response>
     let page = format!(
         r##"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title><meta name="description" content="{desc}">{robots}
-<link href="{root}/assets/style.css" rel="stylesheet"><link rel="alternate" type="application/rss+xml" href="{root}/feed/"><link rel="https://api.w.org/" href="{root}/wp-json/">{}{style_link}
+<link href="{root}/assets/style.css" rel="stylesheet"><link rel="alternate" type="application/rss+xml" href="{root}/feed/"><link rel="https://api.w.org/" href="{root}/wp-json/">{alternate_head}{}{style_link}
 </head><body class="site {}"{}><a class="skip" href="#content">Skip to content</a>
 {}
 </body></html>"##,
@@ -87,6 +113,13 @@ fn public_page(c: &Ctx, view: &str, title: &str, main: &str) -> Result<Response>
         c.base
     )) {
         resp.headers_mut().insert("link", value);
+    }
+    if let Some(url) = alternate {
+        let header = format!(r#"<{url}>; rel="alternate"; type="application/json""#);
+        resp.headers_mut().append(
+            "link",
+            HeaderValue::from_str(&header).map_err(Fault::internal)?,
+        );
     }
     Ok(resp)
 }
@@ -158,11 +191,12 @@ fn single(c: &Ctx, p: Post) -> Result<Response> {
         media::featured(c, p.featured)?,
         crate::blocks::content(c, &p)?
     );
-    public_page(
+    resource_page(
         c,
         if p.kind == "page" { "page" } else { "single" },
         &p.title,
         &markup,
+        (p.status == "publish").then_some(&p),
     )
 }
 fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str) -> Result<Response> {
@@ -199,6 +233,9 @@ fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str) -> Result<Res
             {
                 params.append_pair("post_type", source);
             }
+            if q.has("format") {
+                params.append_pair("post_format", q.text("format", ""));
+            }
             if q.has("search") {
                 params.append_pair("s", q.text("search", ""));
             }
@@ -217,7 +254,7 @@ fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str) -> Result<Res
         c,
         if q.has("search") {
             "search"
-        } else if path == "/" {
+        } else if path == "/" && !q.has("format") {
             "front"
         } else {
             "archive"
@@ -329,6 +366,14 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
                 r.q.text("post_type", "post"),
                 r.q.text("feed", "") == "atom",
             );
+        }
+        if r.q.has("post_format") {
+            let format = r.q.text("post_format", "");
+            if !posts::FORMATS.contains(&format) {
+                return Err(Fault::not_found());
+            }
+            q.set("format", format);
+            return archive(c, &q, format, "post", "/");
         }
         if r.q.has("post_type") {
             let kind = r.q.text("post_type", "");

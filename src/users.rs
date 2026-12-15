@@ -169,7 +169,7 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
         );
     }
     if r.read() {
-        let edit = r.q.text("context", "view") == "edit";
+        let edit = r.q.only("context", &["view", "edit", "embed"], "view")? == "edit";
         let admin = c.at_least(Role::Administrator);
         if let Some(id) = id {
             let user = get(c.db, id)?;
@@ -186,7 +186,11 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
                     return Err(Fault::not_found());
                 }
             }
-            return Ok(ok(r.q.project(user.json(c, edit))?));
+            return Ok(ok(r.q.project(crate::rest::contextual(
+                &r.q,
+                "user",
+                user.json(c, edit),
+            ))?));
         }
         if (edit || r.q.has("roles")) && !admin {
             return Err(Fault::denied());
@@ -219,7 +223,10 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
             &r.q,
             page,
             total,
-            items.iter().map(|u| u.json(c, edit)).collect(),
+            items
+                .iter()
+                .map(|u| crate::rest::contextual(&r.q, "user", u.json(c, edit)))
+                .collect(),
         );
     }
     db::atomic(c.db, || {

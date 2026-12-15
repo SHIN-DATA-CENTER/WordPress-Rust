@@ -1,15 +1,19 @@
 use crate::{
     auth::Role,
     comments,
-    data::{Page, email},
+    data::email,
     db,
     error::{Fault, Result},
     posts, terms, users,
-    web::{Ctx, Http, ok, paged},
+    web::{Ctx, Http, ok},
 };
 use axum::{http::HeaderValue, response::Response};
 use serde_json::{Value, json};
 
+mod search;
+mod selection;
+pub(crate) mod transport;
+pub(crate) use selection::{Selection, contextual, embedded};
 pub(crate) const ENDPOINTS: &[&str] = &[
     "plugins",
     "templates",
@@ -314,21 +318,6 @@ fn dictionary(c: &Ctx, ep: &str) -> Result<Value> {
     }
     Ok(dict)
 }
-fn search(c: &Ctx, r: &Http) -> Result<Response> {
-    if r.q.text("type", "post") != "post" {
-        return Err(Fault::bad("Only post search is available."));
-    }
-    let kind = r.q.text("subtype", "any");
-    if kind != "any" && !c.registry.public(kind) {
-        return Err(Fault::bad("Unknown content subtype."));
-    }
-    let mut q = r.q.clone();
-    q.set("status", "publish");
-    let (total, list) = posts::listing(c, kind, &q)?;
-    let data=list.into_iter().map(|p|Ok(json!({"id":p.id,"title":p.title,"url":p.link(c)?,"type":"post","subtype":p.kind,
-        "_links":{"self":[{"href":format!("{}/wp-json/wp/v2/{}/{}",c.base,posts::endpoint(&p.kind),p.id),"embeddable":true}]}}))).collect::<Result<Vec<_>>>()?;
-    paged(&r.q, Page::new(&q)?, total, data)
-}
 fn themes(c: &Ctx, key: Option<&str>) -> Result<Response> {
     c.require(Role::Editor)?;
     let all = crate::themes::catalog(c.db)?;
@@ -341,6 +330,11 @@ fn themes(c: &Ctx, key: Option<&str>) -> Result<Response> {
     Ok(ok(json!(all)))
 }
 pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
+    let mut response = endpoint(c, r)?;
+    transport::pagination(c, r, &mut response)?;
+    Ok(response)
+}
+fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     let path = r.path.trim_end_matches('/');
     if matches!(path, "/wp-json" | "/wp-json/wp/v2") && r.read() {
         return Ok(ok(r.q.project(index(c, path != "/wp-json")?)?));
@@ -420,7 +414,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
                 change_settings(c, r)
             }
         }
-        "search" if rest.is_empty() => search(c, r),
+        "search" if rest.is_empty() => search::route(c, r),
         "themes" if rest.len() <= 1 => themes(c, rest.first().copied()),
         "types" | "statuses" | "taxonomies" if rest.len() <= 1 => {
             let dict = dictionary(c, ep)?;

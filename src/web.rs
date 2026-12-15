@@ -126,7 +126,16 @@ pub fn ok(v: Value) -> Response {
     Json(v).into_response()
 }
 pub fn created(v: Value) -> Response {
-    (StatusCode::CREATED, Json(v)).into_response()
+    let location = v
+        .pointer("/_links/self/0/href")
+        .and_then(Value::as_str)
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .and_then(|s| HeaderValue::from_str(s).ok());
+    let mut response = (StatusCode::CREATED, Json(v)).into_response();
+    if let Some(value) = location {
+        response.headers_mut().insert(header::LOCATION, value);
+    }
+    response
 }
 pub fn redirect(to: &str) -> Result<Response> {
     let mut resp = StatusCode::SEE_OTHER.into_response();
@@ -223,6 +232,7 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
             r.q.text("rest_route", "").trim_start_matches('/')
         );
     }
+    rest::transport::override_method(&mut r)?;
     let path = db::site_path(&app.root, &key)?;
     let base = format!("{}{prefix}", app.origin);
     let cookie = if key.is_empty() {
@@ -352,7 +362,15 @@ async fn handle(
                 raw,
                 multipart,
             };
-            dispatch(&app, r)
+            let envelope = rest::transport::wants_envelope(&r);
+            let result = dispatch(&app, r);
+            if envelope {
+                Ok(rest::transport::envelope(
+                    result.unwrap_or_else(IntoResponse::into_response),
+                ))
+            } else {
+                result
+            }
         })
         .await
         .map_err(Fault::internal)?
