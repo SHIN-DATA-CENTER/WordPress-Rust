@@ -45,6 +45,12 @@ The default is UTC. Change **Settings → Site timezone** or POST `{"timezone":"
 
 The tests in `tests/timezone.rs` exercise Tokyo midnight, a fractional offset, DST folds and gaps, a skipped civil day, dynamic blocks, WXR round trips, SQL settings and cron. No live site data is involved.
 
+## Admin language
+
+Go to **Settings → Site language** and choose **English** (`en_US`) or **日本語** (`ja`). Saving a changed language reloads the settings page. The selected site language applies to the signed-in administration menu, page shell and general settings labels as well as dates on the public site. The other administration forms, login, Gutenberg, and REST error messages are not translated; English-only content panes and notices are marked as English for assistive technology. User content and labels supplied by extensions are not translated.
+
+This uses a local catalog keyed by purpose and source string, with English fallback. It does not install WordPress language packs, implement locale filters, or offer a per-user override.
+
 ## Permalinks
 
 Choose the permalink format in **Settings** (the REST field is `permalink_structure`). These formats correspond to [WordPress 7.2's standard permalink settings](https://github.com/WordPress/WordPress/blob/7.2/wp-admin/options-permalink.php):

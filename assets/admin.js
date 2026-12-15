@@ -32,7 +32,8 @@
     ${headings.map(h => `<th scope="col">${e(h)}</th>`).join('')}</tr></thead><tbody>
     ${rows.length ? rows.join('') : `<tr><td colspan="${headings.length}">No items found.</td></tr>`}</tbody></table></div>`;
   const row = cells => `<tr>${cells.map(cell => `<td>${cell}</td>`).join('')}</tr>`;
-  function show(message = '', fail = false) {
+  function show(message = '', fail = false, lang = 'en') {
+    notification.lang = lang;
     notification.textContent = message;
     notification.className = fail ? 'error' : 'success';
   }
@@ -537,28 +538,34 @@
   }
   async function settings(){
     const [s,menus]=await Promise.all([get('settings'),get('navigation?status=publish&per_page=100&_fields=id,title')]);
-    panel.innerHTML=intro('Settings')+`<form id="settings" class="card narrow">
-      ${input('title','Site title',s.title,'text','required')}${input('description','Tagline',s.description)}${input('email','Administration email',s.email,'email','required')}
-      ${input('timezone','Site timezone',s.timezone,'text','required maxlength="80" placeholder="Asia/Tokyo"')}
-      <p>Use UTC, an IANA city such as Asia/Tokyo, or a fixed offset such as +05:45. Existing scheduled instants stay fixed.</p>
-      ${input('date_format','Date format',s.date_format,'text','required maxlength="80"')}
-      ${input('time_format','Time format',s.time_format,'text','required maxlength="80"')}
-      ${select('language','Site language',[['en_US','English'],['ja','日本語']],s.language)}
-      ${select('start_of_week','Week starts on',['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].map((day,i)=>[i,day]),s.start_of_week)}
-      ${input('permalink_structure','Permalink format (blank for plain links)',s.permalink_structure)}
-      ${input('posts_per_page','Posts per page',s.posts_per_page,'number','min="1" max="100" required')}
-      ${input('posts_per_rss','Items per feed',s.posts_per_rss,'number','min="1" max="100" required')}
-      ${select('rss_use_excerpt','Feed content',[[false,'Full articles'],[true,'Excerpts only']],s.rss_use_excerpt)}
-      ${select('primary_navigation','Header menu',[[0,'Automatic page list'],...menus.map(menu=>[menu.id,decode(menu.title.rendered)])],s.primary_navigation)}
-      ${select('show_on_front','Homepage',[['posts','Latest posts'],['page','A static page']],s.show_on_front)}
-      ${input('page_on_front','Homepage ID (0 = none)',s.page_on_front,'number','min="0"')}
-      ${input('page_for_posts','Posts page ID (0 = none)',s.page_for_posts,'number','min="0"')}
-      ${select('default_comment_status','Comments on new posts',[['open','Open'],['closed','Closed']],s.default_comment_status)}
-      ${select('comment_moderation','Comment moderation',[[true,'Require approval'],[false,'Publish immediately']],s.comment_moderation)}
-      ${select('users_can_register','Subscriber registration',[[false,'Closed'],[true,'Open (no email verification)']],s.users_can_register)}
-      ${select('blog_public','Search engines',[[true,'Allow indexing'],[false,'Discourage indexing']],s.blog_public)}
-      <button>Save changes</button></form>`;
-    submit('#settings',async d=>{await call('settings',d);show('Settings saved.');});
+    const strings=JSON.parse(document.body.dataset.settingsCatalog || '{}');
+    const t=message=>Object.hasOwn(strings,message) ? strings[message] : message;
+    panel.innerHTML=intro(t('Settings'))+`<form id="settings" class="card narrow">
+      ${input('title',t('Site title'),s.title,'text','required')}${input('description',t('Tagline'),s.description)}${input('email',t('Administration email'),s.email,'email','required')}
+      ${input('timezone',t('Site timezone'),s.timezone,'text','required maxlength="80" placeholder="Asia/Tokyo"')}
+      <p>${e(t('Use UTC, an IANA city such as Asia/Tokyo, or a fixed offset such as +05:45. Existing scheduled instants stay fixed.'))}</p>
+      ${input('date_format',t('Date format'),s.date_format,'text','required maxlength="80"')}
+      ${input('time_format',t('Time format'),s.time_format,'text','required maxlength="80"')}
+      ${select('language',t('Site language'),[['en_US','English'],['ja','日本語']],s.language)}
+      ${select('start_of_week',t('Week starts on'),['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].map((day,i)=>[i,t(day)]),s.start_of_week)}
+      ${input('permalink_structure',t('Permalink format (blank for plain links)'),s.permalink_structure)}
+      ${input('posts_per_page',t('Posts per page'),s.posts_per_page,'number','min="1" max="100" required')}
+      ${input('posts_per_rss',t('Items per feed'),s.posts_per_rss,'number','min="1" max="100" required')}
+      ${select('rss_use_excerpt',t('Feed content'),[[false,t('Full articles')],[true,t('Excerpts only')]],s.rss_use_excerpt)}
+      ${select('primary_navigation',t('Header menu'),[[0,t('Automatic page list')],...menus.map(menu=>[menu.id,decode(menu.title.rendered)])],s.primary_navigation)}
+      ${select('show_on_front',t('Homepage'),[['posts',t('Latest posts')],['page',t('A static page')]],s.show_on_front)}
+      ${input('page_on_front',t('Homepage ID (0 = none)'),s.page_on_front,'number','min="0"')}
+      ${input('page_for_posts',t('Posts page ID (0 = none)'),s.page_for_posts,'number','min="0"')}
+      ${select('default_comment_status',t('Comments on new posts'),[['open',t('Open')],['closed',t('Closed')]],s.default_comment_status)}
+      ${select('comment_moderation',t('Comment moderation'),[[true,t('Require approval')],[false,t('Publish immediately')]],s.comment_moderation)}
+      ${select('users_can_register',t('Subscriber registration'),[[false,t('Registration closed')],[true,t('Open (no email verification)')]],s.users_can_register)}
+      ${select('blog_public',t('Search engines'),[[true,t('Allow indexing')],[false,t('Discourage indexing')]],s.blog_public)}
+      <button>${e(t('Save changes'))}</button></form>`;
+    submit('#settings',async d=>{
+      await call('settings',d);
+      if(d.language!==s.language) location.reload();
+      else show(t('Settings saved.'),false,panel.lang);
+    });
   }
   async function themes(){
     const items=await get('themes');

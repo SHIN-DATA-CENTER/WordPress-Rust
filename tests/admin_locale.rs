@@ -1,0 +1,50 @@
+mod common;
+
+use common::Site;
+use serde_json::json;
+
+#[tokio::test]
+async fn saved_site_language_localizes_only_supported_admin_content() {
+    let site = Site::new(true);
+    let admin = site.admin().await;
+    let settings = "/wp-admin/options-general.php";
+    let browse = |path| site.request(&admin, "GET", path, &[("accept-language", "ja")], vec![]);
+    let initial = browse(settings).await.expect(200).text();
+    assert!(initial.contains(r#"<html lang="en">"#));
+    assert!(initial.contains(">Settings</a>"));
+    assert!(!initial.contains("data-settings-catalog="));
+
+    site.api(&admin, "POST", "settings", json!({"language":"ja"}))
+        .await
+        .expect(200);
+    let translated = browse(settings).await.expect(200).text();
+    for text in [
+        r#"<html lang="ja">"#,
+        r#"aria-label="管理メニュー""#,
+        r#">設定</a>"#,
+        r#"id="panel" lang="ja""#,
+        "&quot;Settings&quot;:&quot;一般設定&quot;",
+        "Testing &amp; Notes",
+    ] {
+        assert!(translated.contains(text), "missing {text}");
+    }
+    let posts = browse("/wp-admin/edit.php").await.expect(200).text();
+    assert!(posts.contains(">投稿</a>"));
+    assert!(posts.contains(r#"id="panel" lang="en""#));
+    assert!(!posts.contains("data-settings-catalog="));
+
+    site.api(&admin, "POST", "settings", json!({"language":"ja-JP"}))
+        .await
+        .expect(400);
+    assert!(
+        browse(settings)
+            .await
+            .expect(200)
+            .text()
+            .contains(r#"<html lang="ja">"#)
+    );
+    site.api(&admin, "POST", "settings", json!({"language":"en_US"}))
+        .await
+        .expect(200);
+    assert_eq!(browse(settings).await.expect(200).text(), initial);
+}

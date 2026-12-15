@@ -6,6 +6,9 @@ use crate::{
 };
 use axum::response::Response;
 
+mod locale;
+use locale::Locale;
+
 pub fn setup() -> Response {
     html(r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Set up your site</title><link rel="stylesheet" href="/assets/style.css"></head>
 <body class="access"><main><span class="mark">W</span><h1>Set up your site</h1>
@@ -131,6 +134,30 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     }
     let root = &c.prefix;
     let title = esc(&c.opt("blogname", "")?);
+    let locale = Locale::from_site(&c.opt("WPLANG", "en_US")?);
+    let lang = locale.html_lang();
+    // English-only views identify their content language for assistive
+    // technology even when the surrounding dashboard chrome is Japanese.
+    let panel_lang = if section == "settings" { lang } else { "en" };
+    let settings_catalog = if panel_lang == "ja" {
+        let messages = locale
+            .messages("settings")
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let json = serde_json::to_string(&messages).map_err(Fault::internal)?;
+        format!(r#" data-settings-catalog="{}""#, esc(&json))
+    } else {
+        String::new()
+    };
+    let admin_title = esc(locale.text("shell", "Administration"));
+    let admin_menu = esc(locale.text("landmark", "Administration"));
+    let skip = esc(locale.text("shell", "Skip to content"));
+    let logout = esc(locale.text("shell", "Log out"));
+    let view_site = esc(locale.text("shell", "View site"));
+    let loading = esc(locale.text("shell", "Loading…"));
+    let noscript = esc(locale.text(
+        "shell",
+        "JavaScript is required for the editor. The REST API is also available.",
+    ));
     let mut nav = String::new();
     for (id, href, label, min) in [
         ("dashboard", "", "Overview", Role::Subscriber),
@@ -189,7 +216,8 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
             ""
         };
         nav.push_str(&format!(
-            "<a href=\"{root}/wp-admin/{href}\"{current}>{label}</a>"
+            "<a href=\"{root}/wp-admin/{href}\"{current}>{}</a>",
+            esc(locale.text("nav", label))
         ))
     }
     if a.role >= Role::Editor {
@@ -221,13 +249,13 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     let role = a.role.as_str();
     let zone = esc(&c.clock.zone.name());
     let mut response = html(format!(
-        r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · Administration</title>
+        r##"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · {admin_title}</title>
 <link rel="stylesheet" href="{root}/assets/style.css"><script src="{root}/assets/admin.js" defer></script></head>
-<body class="admin" data-page="{section}" data-root="{root}" data-role="{role}" data-timezone="{zone}" data-nonce="{nonce}">
-<a class="skip" href="#workspace">Skip to content</a><aside><a class="brand" href="{root}/wp-admin/"><span class="mark">W</span><strong>{title}</strong></a><nav aria-label="Administration">{nav}</nav>
-<form method="post" action="{root}/wp-login.php?action=logout"><input type="hidden" name="_wpnonce" value="{nonce}"><button class="quiet">Log out</button></form></aside>
-<div class="workspace"><header><a href="{root}/">View site ↗</a><span>{name}</span></header>
-<main id="workspace"><div id="notice" role="status" aria-live="polite"></div><section id="panel" aria-busy="true"><p>Loading…</p></section><noscript>JavaScript is required for the editor. The REST API is also available.</noscript></main></div></body></html>"##
+<body class="admin" data-page="{section}" data-root="{root}" data-role="{role}" data-timezone="{zone}" data-nonce="{nonce}"{settings_catalog}>
+<a class="skip" href="#workspace">{skip}</a><aside><a class="brand" href="{root}/wp-admin/"><span class="mark">W</span><strong>{title}</strong></a><nav aria-label="{admin_menu}">{nav}</nav>
+<form method="post" action="{root}/wp-login.php?action=logout"><input type="hidden" name="_wpnonce" value="{nonce}"><button class="quiet">{logout}</button></form></aside>
+<div class="workspace"><header><a href="{root}/">{view_site} ↗</a><span>{name}</span></header>
+<main id="workspace"><div id="notice" role="status" aria-live="polite" lang="en"></div><section id="panel" lang="{panel_lang}" aria-busy="true"><p lang="{lang}">{loading}</p></section><noscript>{noscript}</noscript></main></div></body></html>"##
     ));
     if section == "editor" {
         // Gutenberg positions selection controls and applies React styles at runtime.

@@ -1,0 +1,178 @@
+//! Fixed, reviewed admin UI strings. No browser locale negotiation, external
+//! language packs, PHP loading or automatic translation of site content.
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Locale {
+    English,
+    Japanese,
+}
+
+impl Locale {
+    pub(super) fn from_site(value: &str) -> Self {
+        match value {
+            "ja" => Self::Japanese,
+            _ => Self::English,
+        }
+    }
+
+    pub(super) fn html_lang(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::Japanese => "ja",
+        }
+    }
+
+    pub(super) fn text(self, context: &str, message: &'static str) -> &'static str {
+        self.messages(context)
+            .find(|(source, _)| *source == message)
+            .map_or(message, |(_, translation)| translation)
+    }
+
+    pub(super) fn messages(
+        self,
+        context: &str,
+    ) -> impl Iterator<Item = (&'static str, &'static str)> + use<'_> {
+        JAPANESE
+            .iter()
+            .filter_map(move |(group, source, translation)| {
+                (self == Self::Japanese && *group == context).then_some((*source, *translation))
+            })
+    }
+}
+
+// Context is independent of the visible English wording. For example, the
+// Settings navigation destination and the Administration landmark must not
+// be confused with a page title or status notification.
+const JAPANESE: &[(&str, &str, &str)] = &[
+    ("nav", "Overview", "ダッシュボード"),
+    ("nav", "Posts", "投稿"),
+    ("nav", "Pages", "固定ページ"),
+    ("nav", "Patterns", "パターン"),
+    ("nav", "Navigation", "ナビゲーション"),
+    ("nav", "Media", "メディア"),
+    ("nav", "Categories", "カテゴリー"),
+    ("nav", "Tags", "タグ"),
+    ("nav", "Comments", "コメント"),
+    ("nav", "Appearance", "外観"),
+    ("nav", "Site editor", "サイトエディター"),
+    ("nav", "Plugins", "プラグイン"),
+    ("nav", "Users", "ユーザー"),
+    ("nav", "Settings", "設定"),
+    ("nav", "Network sites", "ネットワーク内のサイト"),
+    ("nav", "My profile", "プロフィール"),
+    ("shell", "Administration", "管理画面"),
+    ("landmark", "Administration", "管理メニュー"),
+    ("shell", "Skip to content", "コンテンツへスキップ"),
+    ("shell", "Log out", "ログアウト"),
+    ("shell", "View site", "サイトを表示"),
+    ("shell", "Loading…", "読み込み中…"),
+    (
+        "shell",
+        "JavaScript is required for the editor. The REST API is also available.",
+        "エディターの使用には JavaScript が必要です。REST API も利用できます。",
+    ),
+    ("settings", "Settings", "一般設定"),
+    ("settings", "Site title", "サイトのタイトル"),
+    ("settings", "Tagline", "キャッチフレーズ"),
+    ("settings", "Administration email", "管理者メールアドレス"),
+    ("settings", "Site timezone", "サイトのタイムゾーン"),
+    (
+        "settings",
+        "Use UTC, an IANA city such as Asia/Tokyo, or a fixed offset such as +05:45. Existing scheduled instants stay fixed.",
+        "UTC、Asia/Tokyo などの IANA タイムゾーン、または +05:45 のような固定オフセットを指定してください。予約済みの公開時刻は変わりません。",
+    ),
+    ("settings", "Date format", "日付形式"),
+    ("settings", "Time format", "時刻形式"),
+    ("settings", "Site language", "サイトの言語"),
+    ("settings", "Week starts on", "週の開始曜日"),
+    ("settings", "Sunday", "日曜日"),
+    ("settings", "Monday", "月曜日"),
+    ("settings", "Tuesday", "火曜日"),
+    ("settings", "Wednesday", "水曜日"),
+    ("settings", "Thursday", "木曜日"),
+    ("settings", "Friday", "金曜日"),
+    ("settings", "Saturday", "土曜日"),
+    (
+        "settings",
+        "Permalink format (blank for plain links)",
+        "パーマリンク形式（基本形式の場合は空欄）",
+    ),
+    ("settings", "Posts per page", "1ページに表示する投稿数"),
+    ("settings", "Items per feed", "フィードに表示する投稿数"),
+    ("settings", "Feed content", "フィードの表示内容"),
+    ("settings", "Full articles", "全文"),
+    ("settings", "Excerpts only", "抜粋のみ"),
+    ("settings", "Header menu", "ヘッダーメニュー"),
+    ("settings", "Automatic page list", "自動の固定ページ一覧"),
+    ("settings", "Homepage", "ホームページ"),
+    ("settings", "Latest posts", "最新の投稿"),
+    ("settings", "A static page", "固定ページ"),
+    (
+        "settings",
+        "Homepage ID (0 = none)",
+        "ホームページの固定ページ ID（未指定は 0）",
+    ),
+    (
+        "settings",
+        "Posts page ID (0 = none)",
+        "投稿ページの固定ページ ID（未指定は 0）",
+    ),
+    ("settings", "Comments on new posts", "新規投稿へのコメント"),
+    ("settings", "Open", "受け付ける"),
+    ("settings", "Closed", "受け付けない"),
+    ("settings", "Comment moderation", "コメントの承認"),
+    ("settings", "Require approval", "承認を必須にする"),
+    ("settings", "Publish immediately", "すぐに公開する"),
+    ("settings", "Subscriber registration", "購読者の登録"),
+    ("settings", "Registration closed", "登録を許可しない"),
+    (
+        "settings",
+        "Open (no email verification)",
+        "登録を許可する（メール確認なし）",
+    ),
+    ("settings", "Search engines", "検索エンジン"),
+    ("settings", "Allow indexing", "インデックスを許可する"),
+    (
+        "settings",
+        "Discourage indexing",
+        "インデックスを控えるよう求める",
+    ),
+    ("settings", "Save changes", "変更を保存"),
+    ("settings", "Settings saved.", "設定を保存しました。"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn only_pinned_site_locale_is_selected() {
+        assert_eq!(Locale::from_site("ja").html_lang(), "ja");
+        for value in ["en_US", "", "ja-JP", "JA", "fr_FR", "<bad>"] {
+            assert_eq!(Locale::from_site(value).html_lang(), "en");
+            assert_eq!(Locale::from_site(value).messages("settings").count(), 0);
+        }
+    }
+
+    #[test]
+    fn contextual_lookup_falls_back_to_source_text() {
+        let ja = Locale::from_site("ja");
+        assert_eq!(ja.text("nav", "Settings"), "設定");
+        assert_eq!(ja.text("settings", "Settings"), "一般設定");
+        assert_eq!(ja.text("shell", "Administration"), "管理画面");
+        assert_eq!(ja.text("landmark", "Administration"), "管理メニュー");
+        assert_eq!(ja.text("shell", "Settings"), "Settings");
+        assert_eq!(ja.text("settings", "Untranslated"), "Untranslated");
+        assert_eq!(Locale::English.text("nav", "Posts"), "Posts");
+    }
+
+    #[test]
+    fn no_duplicate_or_blank_catalog_entries() {
+        let mut seen = BTreeSet::new();
+        for &(context, source, translation) in JAPANESE {
+            assert!(seen.insert((context, source)));
+            assert!(!context.is_empty() && !source.is_empty() && !translation.is_empty());
+        }
+    }
+}
