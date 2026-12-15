@@ -77,7 +77,7 @@
     const n = Number(params.get('paged') || 1);
     const to = i => { const q = new URLSearchParams(params); q.set('paged', String(i)); return location.pathname + '?' + q; };
     if (pages < 2) return '';
-    return `<nav class="pagination">${n > 1 ? link(to(n - 1), '← Previous') : ''}<span>${n} / ${pages}</span>${n < pages ? link(to(n + 1), 'Next →') : ''}</nav>`;
+    return `<nav class="pagination">${n > 1 ? link(to(n - 1), t('← Previous')) : ''}<span>${n} / ${pages}</span>${n < pages ? link(to(n + 1), t('Next →')) : ''}</nav>`;
   }
   const editUrl = (type, id = '') => url(admin + (id ? 'post.php' : 'post-new.php'), { post_type: type, post: id });
   async function network() {
@@ -740,12 +740,120 @@
       await taxonomy();
     });
   }
-  async function comments(){
-    const {data,pages}=await call(url('comments',{context:'edit',status:'all',page:params.get('paged')||1,per_page:20}));
-    panel.innerHTML=intro('Comments')+table(['Author','Comment','Status','Moderation'],data.map(c=>row([
-      e(c.author_name),e(c.content.raw),pill(c.status),button('approved:'+c.id,'Approve')+' '+button('hold:'+c.id,'Hold')+' '+button('spam:'+c.id,'Spam')+' '+button('trash:'+c.id,'Trash','danger')
-    ])))+nav(pages);
-    handle(async (status,id)=>{await call('comments/'+id,{status});await comments();});
+  async function comments() {
+    const statuses=[['all','All'],['hold','Pending'],['approved','Approved'],['spam','Spam'],['trash','Trash']];
+    const actions=[['approved','Approve'],['hold','Hold'],['spam','Mark as spam'],['trash','Move to Trash']];
+    const kinds=[['','All types'],['comment','Comment'],['pingback','Pingback'],['trackback','Trackback']];
+    const labels=items=>items.map(([key,text])=>[key,t(text)]);
+    const choose=(list,key)=>list.find(([k])=>k===params.get(key))?.[0] ?? list[0][0];
+    const status=choose(statuses,'comment_status'), kind=choose(kinds,'comment_type');
+    const search=params.get('s')||'', post=params.get('p')||'';
+    const query={context:'edit',status,page:params.get('paged')||1,per_page:20,
+      _fields:'id,post,parent,author_name,type,date,status,content.raw,version,can_reply'};
+    if(search)query.search=search;
+    if(kind)query.type=kind;
+    if(/^[1-9]\d*$/.test(post))query.post=post;
+    const {data,pages,count}=await call(url('comments',query));
+    const find=id=>data.find(item=>String(item.id)===String(id));
+    const lang=document.body.dataset.commentsCatalog?'ja':'en';
+    const tell=(key,fail=false)=>show(t(key),fail,lang);
+    const stateLabel=value=>t(statuses.find(([k])=>k===value)?.[1] || value);
+    const out=comment=>{
+      const controls=actions.filter(([k])=>k!==comment.status)
+        .map(([k,text])=>button(k+':'+comment.id,t(text),k==='trash'?'danger':'outline'));
+      controls.unshift(button('edit:'+comment.id,t('Quick Edit')));
+      if(comment.can_reply)controls.push(button('reply:'+comment.id,t('Reply')));
+      return row([
+        `<label><input type="checkbox" name="selected" value="${comment.id}"> #${comment.id}</label>`,
+        `<strong>${e(comment.author_name)}</strong><br><small>${e(shortDate(comment.date))}</small>`,
+        `<p>${e(comment.content.raw)}</p>`+link(url(admin+'edit-comments.php',{p:comment.post}),t('Post')+' #'+comment.post)+
+        ' · '+e(t(kinds.find(([k])=>k===comment.type)?.[1]||'Comment'))+(comment.parent?' · '+e(t('In reply to'))+' #'+comment.parent:''),
+        pill(stateLabel(comment.status)),`<div class="actions">${controls.join(' ')}</div>`
+      ]);
+    };
+    panel.innerHTML=intro(t('Comments')+' ('+count+')')+
+      `<form class="filter" method="get">
+      ${select('comment_status',t('Status'),labels(statuses),status)}
+      ${select('comment_type',t('Type'),labels(kinds),kind)}
+      ${input('s',t('Search'),search,'search','maxlength="500"')}
+      ${query.post?`<input type="hidden" name="p" value="${e(query.post)}">`:''}
+      <button class="outline">${e(t('Filter'))}</button>${link(admin+'edit-comments.php',t('Clear filters'))}</form>
+      <div id="comment-editor"></div>`+
+      (data.length?`<form id="comment-bulk" class="actions">
+      <label><input type="checkbox" id="comment-all"> ${e(t('Select page'))}</label>
+      ${select('action',t('Bulk actions'),[['',t('Choose an action')],...labels(actions)],'')}
+      <button>${e(t('Apply'))}</button></form>`:'')+
+      table(['Select','Author','Comment','Status','Moderation'].map(t),data.map(out))+nav(pages);
+    const editor=panel.querySelector('#comment-editor');
+    const boxes=()=>Array.from(panel.querySelectorAll('input[name="selected"]'));
+    panel.querySelector('#comment-all')?.addEventListener('change',event=>{
+      for(const box of boxes())box.checked=event.target.checked;
+    });
+    let busy=false,editing=null;
+    async function save(route,body){
+      if(busy)return;
+      busy=true;
+      let saved=false;
+      try{
+        await call(route,body);
+        saved=true;
+        await comments();
+        tell('Changes saved.');
+      }catch(err){
+        if(!saved){busy=false;throw err;}
+        // Never repeat an accepted write: a filtered last page can disappear.
+        if(err.status===400&&Number(query.page)>1){
+          const q=new URLSearchParams(params);q.set('paged',String(Number(query.page)-1));
+          location.assign(location.pathname+'?'+q);return;
+        }
+        tell('Saved. Reload to see the updated list.',true);
+      }
+    }
+    function leave(){
+      if(!editing)return true;
+      if(editor.querySelector('textarea').value!==editing.initial&&!confirm(t('Discard unsaved comment text?')))return false;
+      editing=null;
+      editor.replaceChildren();
+      return true;
+    }
+    submit('#comment-bulk',async ({action})=>{
+      if(busy)return;
+      const selected=boxes().filter(box=>box.checked).map(box=>find(box.value));
+      if(!selected.length||selected.some(item=>!item)||!actions.some(([k])=>k===action)){
+        tell('Select comments and an action.',true);return;
+      }
+      if(!confirm(t('Apply to the selected comments?')+' ('+selected.length+')')||!leave())return;
+      await save('comments/moderate',{status:action,items:selected.map(({id,version})=>({id,version}))});
+    });
+    handle(async(op,id)=>{
+      if(busy)return;
+      if(op==='cancel'){leave();return;}
+      const item=find(id);
+      if(!item)return;
+      if(op==='edit'||op==='reply'){
+        const isReply=op==='reply';
+        if((isReply&&!item.can_reply)||!leave())return;
+        const initial=isReply?'':item.content.raw;
+        const heading=t(isReply?'Reply':'Quick Edit')+' #'+item.id;
+        editor.innerHTML=`<form id="comment-form" class="card"><h2>${e(heading)}</h2>
+          ${textarea('content',t('Comment'),initial,5)}
+          <div class="actions"><button>${e(t(isReply?'Publish reply':'Save changes'))}</button>
+          ${button('cancel',t('Cancel'))}</div></form>`;
+        const area=editor.querySelector('textarea');
+        const current={initial:area.value};
+        editing=current;
+        area.focus();
+        submit('#comment-form',async ({content})=>{
+          if(busy||editing!==current)return;
+          if(!content?.trim()){tell('Enter a comment.',true);return;}
+          if(isReply)await save('comments',{post:item.post,parent:item.id,parent_version:item.version,content});
+          else await save('comments/'+item.id,{version:item.version,content});
+        });
+        return;
+      }
+      if(!actions.some(([k])=>k===op)||!leave())return;
+      await save('comments/'+item.id,{version:item.version,status:op});
+    });
   }
   const roles = ['subscriber','contributor','author','editor','administrator'].map(v=>[v,t(v)]);
   async function users(){

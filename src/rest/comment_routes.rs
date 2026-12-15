@@ -24,6 +24,10 @@ fn args(item: bool, method: &str) -> Value {
     if item {
         value["id"] = json!({"type":"integer","minimum":1,"required":true});
     }
+    let state = json!({"type":"string","pattern":"^[a-f0-9]{64}$"});
+    if item && method != "GET" {
+        value["version"] = state.clone();
+    }
     match method {
         "GET" => {
             value["context"] =
@@ -66,6 +70,7 @@ fn args(item: bool, method: &str) -> Value {
             if !item {
                 value["post"] = json!({"type":"integer","minimum":1,"required":true});
                 value["parent"] = json!({"type":"integer","minimum":0,"default":0});
+                value["parent_version"] = state;
                 value["type"] = json!({"type":"string","enum":["comment"]});
             }
         }
@@ -82,6 +87,8 @@ fn schema() -> Value {
         "author_name":{"type":"string","readonly":true,"context":all},
         "author_url":{"type":"string","readonly":true,"context":all},
         "author_email":{"type":"string","format":"email","readonly":true,"context":["edit"]},
+        "version":{"type":"string","readonly":true,"context":["edit"]},
+        "can_reply":{"type":"boolean","readonly":true,"context":["edit"]},
         "date":{"type":"string","format":"date-time","context":all},
         "date_gmt":{"type":"string","format":"date-time","context":regular},
         "post":{"type":"integer","context":regular},
@@ -115,6 +122,9 @@ fn resource(c: &Ctx, item: bool, help: bool) -> Value {
 }
 pub(super) fn register(c: &Ctx, help: bool, routes: &mut Value) {
     routes["/wp/v2/comments"] = resource(c, false, help);
+    if c.at_least(Role::Editor) {
+        routes["/wp/v2/comments/moderate"] = comments::moderation::describe();
+    }
     routes[r"/wp/v2/comments/(?P<id>[\d]+)"] = resource(c, true, help);
 }
 
@@ -167,6 +177,9 @@ fn allow(c: &Ctx, r: &Http, id: Option<&str>) -> Result<&'static str> {
 }
 
 pub(super) fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
+    if parts == ["moderate"] {
+        return comments::moderation::route(c, r);
+    }
     let options = r.method == Method::OPTIONS;
     let id = match parts {
         [] => None,

@@ -61,6 +61,18 @@ Reference: [Users](https://developer.wordpress.org/rest-api/reference/users/), [
 - Links use the current article permalink and visible `cpage` when appropriate. Public `_links` identify the collection, article (`up`), author with a public byline, visible parent (`in-reply-to`), and direct approved replies (`children`). Request `_embed=up,author,in-reply-to` for one-level public projections. Follow `children` explicitly: reply collections are not recursively embedded. `_fields` also gates these expansions.
 - The public response does not include private author fields or raw comment text. This is a native subset, not a full comment controller: no editorial notes/reactions API, author reassignment, anonymous REST writes, moderation notifications, or external avatar service. Run `cargo test --test rest_comments --test comment_threads --test latest_blocks` on synthetic data.
 
+### Reviewed moderation
+
+The **Comments** screen (`/wp-admin/edit-comments.php`) uses the active administrator or editor profile language. Filter by status, type, post or author/content search, select up to one page (20), then confirm a single action. **Quick Edit** changes only the text; **Reply** posts as the signed-in moderator on an eligible comment. Replies must still meet the article's status, openness and thread-depth rules. Admin replies are published immediately; use **Hold** or **Move to Trash** to keep a comment out of the public list. Selecting a new status is not the same as restoring historical state. The admin screen never issues a permanent delete. See the [WordPress screen](https://wordpress.org/documentation/article/comments-screen/) and [upstream list controls](../wp-admin/includes/class-wp-comments-list-table.php).
+
+Native extensions, not required fields on standard WordPress clients:
+
+- An edit-context comment includes `can_reply` and a 64-character `version` covering the displayed moderation state. This is a comparison token, not an authorization credential or a monotonic revision number. Reverting all compared fields can reproduce it. It excludes email and URL. The UI does not request email, and always quotes raw comment text.
+- Supply `version` to an edit or deletion and `parent_version` to a moderator reply to reject stale state with HTTP 409. A malformed token returns 400. Clients that omit the token retain existing behavior. Following a conflict, preserve any local edits, reload and review the current version before applying an action.
+- The editor-only `POST /wp-json/wp/v2/comments/moderate` takes `{"status":"hold","items":[{"id":23,"version":"…"}]}`. Use a single target (`approved`, `hold`, `spam` or `trash`) and 1–20 distinct IDs with versions. No mixed operations or permanent removal. All entries must be discussion comments, pingbacks or trackbacks; plugin-private records are excluded. One write transaction validates every entry, rolls back on any error and returns `status`, `updated` (IDs) and `unchanged` (count) on success. This is not `/batch/v1`. The whole site or another page is never implicitly selected.
+
+No author identity editing, emails, automatic spam scoring, or arbitrary plugin moderation actions.
+
 ## Transport
 
 `_envelope` wraps REST JSON as `{"body":...,"status":...,"headers":{...}}`, including JSON errors. The outer response is HTTP 200; check the **inner** status. Only collection totals, pagination links, location, allowed methods and retry timing are eligible for the headers object. No cookies or authentication material are copied into it. HEAD still produces no body. Newly created resources that supply a self link advertise `Location`.

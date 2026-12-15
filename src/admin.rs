@@ -184,7 +184,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     // technology even when the surrounding dashboard chrome is Japanese.
     let panel_lang = if matches!(
         section,
-        "settings" | "profile" | "dashboard" | "users" | "tools"
+        "settings" | "profile" | "dashboard" | "users" | "tools" | "comments"
     ) {
         lang
     } else {

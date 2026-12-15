@@ -12,6 +12,7 @@ use axum::response::Response;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 
+pub(crate) mod moderation;
 mod threads;
 pub(crate) use threads::permalink;
 pub use threads::requested_html;
@@ -99,10 +100,20 @@ impl Comment {
             "_links":{"self":[{"href":format!("{root}/{}",self.id)}],"collection":[{"href":root}]}
         });
         if edit {
+            value["version"] = json!(moderation::token(self));
             value["author_email"] = json!(self.email);
             value["content"]["raw"] = json!(self.content);
         }
         let public = page.status == "publish" && page.unlocked(c) && c.registry.public(&page.kind);
+        if edit {
+            value["can_reply"] = json!(
+                public
+                    && page.comments == "open"
+                    && self.status == "approved"
+                    && self.kind == "comment"
+                    && threads::can_reply(c, self.post, self.id)?
+            );
+        }
         if public {
             let endpoint = posts::endpoint(&page.kind);
             value["_links"]["up"] = json!([{"href":format!("{api}/{endpoint}/{}",self.post),"post_type":page.kind,"embeddable":true}]);
@@ -290,6 +301,17 @@ pub fn create(c: &Ctx, d: &Data) -> Result<Comment> {
         return Err(Fault::denied());
     }
     let parent = d.number("parent", 0)?;
+    if d.has("parent_version") {
+        c.require(Role::Editor)?;
+        if parent <= 0 {
+            return Err(Fault::bad("A parent version requires a parent."));
+        }
+        let prior = get(c.db, parent)?;
+        if prior.post != post.id || prior.kind != "comment" {
+            return Err(Fault::bad("Invalid parent comment."));
+        }
+        moderation::check(d, "parent_version", &prior)?;
+    }
     if parent != 0 && !threads::can_reply(c, post.id, parent)? {
         return Err(Fault::bad("Invalid parent comment."));
     }
@@ -417,6 +439,8 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
         if let Some(id) = id {
             c.require(Role::Editor)?;
             let prior = get(c.db, id)?;
+            moderation::check(&r.body, "version", &prior)?;
+            moderation::check(&r.q, "version", &prior)?;
             if r.is_delete() && r.q.flag("force", false)? {
                 c.db.execute(
                     &format!("UPDATE wp_comments SET comment_parent=? WHERE comment_ID IN (
