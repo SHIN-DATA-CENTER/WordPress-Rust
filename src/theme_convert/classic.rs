@@ -103,6 +103,7 @@ struct Piece {
 impl Piece {
     fn emit(&mut self, a: &mut Analyzer, part: &str) {
         if self.content {
+            a.generated_body = None;
             a.limit("Multiple classic content branches use one native content region.");
             return;
         }
@@ -304,6 +305,13 @@ impl Analyzer {
                     self.limit("get_search_form() uses the site-scoped native search form; custom searchform.php and filters are not executed.");
                 }
                 "the_custom_logo" if args.is_empty() => output.html.push_str("{{siteLogo}}"),
+                "twentyfourteen_list_authors"
+                    if args.is_empty() && self.visited.len() == 1 && !output.content =>
+                {
+                    self.generated_body = Some(crate::themes::generated::Body::Contributors {});
+                    output.emit(self, &slot("content"));
+                    self.limit("The authors list is a native, local approximation: up to 100 contributors and no avatars or filters.");
+                }
                 "the_content" | "the_excerpt" => output.emit(self, &slot("content")),
                 "get_template_part" => {
                     output.parts = true;

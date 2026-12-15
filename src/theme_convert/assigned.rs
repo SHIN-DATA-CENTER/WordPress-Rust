@@ -3,6 +3,51 @@
 use super::{Analyzer, BTreeSet, Fault, Result, Source, Value, header};
 use crate::themes::assigned::{self, Assignment};
 
+/// A standalone, non-inheriting date/title list can be represented exactly
+/// at the data level. Never reinterpret an arbitrary loop as all recent posts.
+pub(super) fn recent(
+    query: &Value,
+    inner: &[super::Block],
+) -> Option<crate::themes::generated::Body> {
+    use super::Block;
+    use crate::themes::generated::Body;
+    let mut expected = serde_json::json!({"perPage":0,"pages":0,"offset":0,"postType":"post","order":"desc","orderBy":"date","author":"","search":"","exclude":[],"sticky":"","inherit":false});
+    let count = query.get("perPage")?.as_u64()?;
+    if !(1..=20).contains(&count) {
+        return None;
+    }
+    expected["perPage"] = Value::from(count);
+    if &expected != query {
+        return None;
+    }
+    fn inspect(items: &[Block], root: bool, slots: &mut [usize; 3]) -> bool {
+        items.iter().all(|block| {
+            let Block::Part { kind, inner, attrs } = block else {
+                return true;
+            };
+            match kind.as_str() {
+                "post-template" if root => {
+                    slots[0] += 1;
+                    inspect(inner, false, slots)
+                }
+                "columns" | "column" | "group" if !root => inspect(inner, false, slots),
+                "post-title" if !root && attrs["isLink"] == true && inner.is_empty() => {
+                    slots[1] += 1;
+                    true
+                }
+                "post-date" if !root && attrs.get("format").is_none() && inner.is_empty() => {
+                    slots[2] += 1;
+                    true
+                }
+                _ => false,
+            }
+        })
+    }
+    let mut slots = [0; 3];
+    (inspect(inner, true, &mut slots) && slots == [1, 1, 1])
+        .then_some(Body::RecentPosts { count: count as u8 })
+}
+
 struct Candidate {
     name: String,
     title: String,
@@ -40,7 +85,7 @@ impl Analyzer {
         for (i, item) in items.iter().take(assigned::MAX).enumerate() {
             let Some(name) = item["name"]
                 .as_str()
-                .filter(|s| !s.ends_with(".php") && assigned::valid_name(s))
+                .filter(|s| !s.ends_with(".php") && (assigned::valid_name(s) || *s == "404"))
             else {
                 self.report.excluded_custom_templates.insert(
                     format!("customTemplates[{i}]"),
@@ -119,8 +164,17 @@ impl Analyzer {
     }
 
     fn assigned_layout(&mut self, item: Candidate, block: bool) -> Result<Assignment> {
-        let layout = self.project_layout(&item.file, block, false)?;
-        if block && !self.article {
+        let not_found = block && item.name == "404";
+        let layout = self.project_layout(&item.file, block, not_found)?;
+        let body = if not_found && !self.body {
+            Some(crate::themes::generated::Body::MissingPage {})
+        } else {
+            self.generated_body.take()
+        };
+        if body.is_some() {
+            self.limit(format!("{}: a native generated page body replaces the stored article body. Inspect headings and styling; original page content is retained in the editor.",item.name));
+        }
+        if block && !self.article && body.is_none() {
             return Err(Fault::bad(
                 "The custom template does not place the selected article's post-content first.",
             ));
@@ -129,7 +183,8 @@ impl Analyzer {
             name: item.name,
             title: item.title,
             post_types: item.types,
-            hide_title: block && !self.article_title,
+            hide_title: block && !self.article_title && !not_found,
+            body,
             layout,
         };
         template.validate()?;

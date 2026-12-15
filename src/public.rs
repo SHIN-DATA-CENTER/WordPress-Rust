@@ -111,7 +111,7 @@ fn resource_page(
         c,
         view,
         crate::themes::Fragments {
-            selection: article.map(|p| (p.kind.as_str(), p.template.as_str())),
+            article,
             header: &header,
             content: main,
             footer: &footer,
@@ -325,33 +325,35 @@ fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str, view: &str) -
     markup.push_str("</nav>");
     public_page(c, view, label, &markup)
 }
+pub(crate) fn missing(c: &Ctx) -> Result<(&'static str, String)> {
+    let (title, heading, detail, home) = if c.opt("WPLANG", "en_US")? == "ja" {
+        (
+            "ページが見つかりません",
+            "ページが見つかりません",
+            "お探しのページは見つかりませんでした。",
+            "ホームに戻る",
+        )
+    } else {
+        (
+            "Not found",
+            "Page not found",
+            "We couldn’t find that page.",
+            "Return home",
+        )
+    };
+    Ok((
+        title,
+        format!(
+            r#"<article class="single"><h1>{heading}</h1><p>{detail}</p><a href="{}/">{home}</a></article>"#,
+            c.prefix
+        ),
+    ))
+}
 pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     match page_route(c, r) {
         Err(Fault(axum::http::StatusCode::NOT_FOUND, _, _)) => {
-            let (title, heading, detail, home) = if c.opt("WPLANG", "en_US")? == "ja" {
-                (
-                    "ページが見つかりません",
-                    "ページが見つかりません",
-                    "お探しのページは見つかりませんでした。",
-                    "ホームに戻る",
-                )
-            } else {
-                (
-                    "Not found",
-                    "Page not found",
-                    "We couldn’t find that page.",
-                    "Return home",
-                )
-            };
-            let mut response = public_page(
-                c,
-                "notFound",
-                title,
-                &format!(
-                    r#"<article class="single"><h1>{heading}</h1><p>{detail}</p><a href="{}/">{home}</a></article>"#,
-                    c.prefix
-                ),
-            )?;
+            let (title, markup) = missing(c)?;
+            let mut response = public_page(c, "notFound", title, &markup)?;
             *response.status_mut() = axum::http::StatusCode::NOT_FOUND;
             Ok(response)
         }

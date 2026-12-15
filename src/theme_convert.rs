@@ -229,6 +229,7 @@ struct Analyzer {
     body: bool,
     article: bool,
     article_title: bool,
+    generated_body: Option<themes::generated::Body>,
 }
 impl Analyzer {
     fn limit(&mut self, s: impl Into<String>) {
@@ -236,6 +237,7 @@ impl Analyzer {
     }
     fn body_slot(&mut self) -> String {
         if self.body {
+            self.generated_body = None;
             self.limit("Additional query loops or content regions require manual mapping.");
             return String::new();
         }
@@ -354,6 +356,9 @@ impl Analyzer {
                     r#"<nav class="wp-block-navigation">{{navigation}}</nav>"#.into()
                 }
                 "query" | "post-template" => {
+                    if kind == "query" && !self.body {
+                        self.generated_body = assigned::recent(&attrs["query"], inner);
+                    }
                     self.scan_inner(inner);
                     self.limit("Queries use the Rust listing, pagination and article layout, not arbitrary block query attributes.");
                     self.body_slot()
@@ -463,6 +468,7 @@ impl Analyzer {
         self.body = false;
         self.article = false;
         self.article_title = false;
+        self.generated_body = None;
         let raw = if block {
             self.pattern(name)?
         } else {
@@ -824,6 +830,7 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
         body: false,
         article: false,
         article_title: false,
+        generated_body: None,
     };
     if license.is_empty() {
         state.limit("No License header: verify redistribution rights before sharing.")

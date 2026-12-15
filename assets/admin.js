@@ -567,7 +567,7 @@
     }));
     const choices = definition.wpr_templates || [];
     const assigned = p.template === 'default' ? '' : p.template || '';
-    const templates = [['','Default template'],...choices.map(t=>[t.name,t.title])];
+    const templates = [['','Default template'],...choices.map(t=>[t.name,t.title+(t.generated?' (replaces page body)':'')])];
     if (assigned && !choices.some(t=>t.name===assigned)) templates.push([assigned,'Not available in this theme (keep current)']);
     const status = [['draft','Draft'],['pending','Pending review']];
     if (canPublish) status.push(['publish','Published'],['future','Scheduled'],['private','Private']);

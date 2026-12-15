@@ -19,6 +19,8 @@ interface WprTheme {
     postTypes: readonly string[];
     layout: string;
     hideTitle?: boolean;
+    /** Page only. Replaces visible body; stored editor text is never deleted. */
+    body?: { type: 'recentPosts'; count: number } | { type: 'contributors' } | { type: 'missingPage' };
   }[];
   /** Shared structural fragments. Site-editor overrides take precedence. */
   parts?: Partial<Record<'header' | 'footer', string>>;

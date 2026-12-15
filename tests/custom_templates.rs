@@ -132,11 +132,39 @@ async fn assigned_layouts_in_the_pinned_themes_are_selectable_only_with_their_de
                 .expect(200);
                 let html = s.visit(url).await.expect(200).text();
                 assert!(
-                    html.contains("Selected article body")
-                        && html.contains(&format!("data-post-template=\"{key}\"")),
+                    html.contains(&format!("data-post-template=\"{key}\"")),
                     "{} {key}",
                     r.slug
                 );
+                if let Some(body) = item.get("body") {
+                    assert!(!html.contains("Selected article body"), "{} {key}", r.slug);
+                    assert_eq!(kind, "page");
+                    assert_eq!(
+                        choices.iter().find(|t| t["name"] == key).unwrap()["generated"],
+                        true
+                    );
+                    match body["type"].as_str().unwrap() {
+                        "recentPosts" => {
+                            assert_eq!(body["count"], 3);
+                            assert!(
+                                html.contains("wpr-recent-posts") && html.contains("Test article")
+                            );
+                        }
+                        "contributors" => assert!(
+                            html.contains("class=\"contributors\"")
+                                && html.contains("/author/admin/")
+                        ),
+                        "missingPage" => {
+                            assert!(
+                                html.contains("Page not found") && html.contains("Return home")
+                            );
+                            s.visit("/really-missing/").await.expect(404);
+                        }
+                        other => panic!("unexpected generated page: {other}"),
+                    }
+                } else {
+                    assert!(html.contains("Selected article body"), "{} {key}", r.slug);
+                }
                 assert_eq!(
                     html.contains(" data-hide-post-title"),
                     item["hideTitle"] == true
@@ -152,7 +180,8 @@ async fn assigned_layouts_in_the_pinned_themes_are_selectable_only_with_their_de
         "Applied {templates} registered layouts in {combinations} type/layout combinations; {omitted} unsupported registrations."
     );
     assert_eq!(templates + omitted, 24);
-    assert!(templates >= 21 && combinations >= 25);
+    assert_eq!((templates, omitted), (24, 0));
+    assert_eq!(combinations, 28);
 }
 
 #[tokio::test]
@@ -366,4 +395,144 @@ fn child_layout_and_inherited_registration_are_resolved_independently() {
             .excluded_custom_templates
             .contains_key("missing")
     );
+}
+
+#[tokio::test]
+async fn generated_pages_preserve_source_obey_unlock_and_do_not_publish_hidden_posts() {
+    let s = Site::new(true);
+    let a = s.admin().await;
+    let result = analyze(&shipped().join("twentytwentythree"), &Options::default()).unwrap();
+    install(&s, &result.package);
+    let page = publish(&s, &a, "pages", "Journal").await;
+    let path = format!("pages/{page}");
+    for name in ["Old", "Design", "Projects", "Notes"] {
+        publish(&s, &a, "posts", name).await;
+    }
+    s.api(
+        &a,
+        "POST",
+        "posts",
+        json!({"status":"publish","title":"Protected sample","password":"other-password"}),
+    )
+    .await
+    .expect(201);
+    s.api(
+        &a,
+        "POST",
+        "posts",
+        json!({"status":"draft","title":"Draft sample"}),
+    )
+    .await
+    .expect(201);
+    let item = s
+        .api(&a, "POST", &path, json!({"template":"blog-alternative"}))
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(item["content"]["raw"], "Selected article body");
+    let html = s.visit("/journal/").await.expect(200).text();
+    assert!(html.contains("wpr-recent-posts"));
+    for title in ["Design", "Projects", "Notes"] {
+        assert!(html.contains(&format!(">{title}</a>")));
+    }
+    for hidden in [
+        ">Old</a>",
+        "Protected sample",
+        "Draft sample",
+        "Selected article body",
+    ] {
+        assert!(!html.contains(hidden));
+    }
+    assert!(html.find(">Notes</a>") < html.find(">Design</a>"));
+    s.api(&a, "POST", &path, json!({"password":"test-local-password"}))
+        .await
+        .expect(200);
+    let hidden = s.visit("/journal/").await.expect(200).text();
+    assert!(!hidden.contains("wpr-recent-posts") && !hidden.contains("Selected article body"));
+    s.api(&a, "POST", &path, json!({"password":"","template":"404"}))
+        .await
+        .expect(200);
+    let display = s.visit("/journal/").await.expect(200).text();
+    assert!(display.contains("Page not found"));
+    assert_eq!(display.matches("role=\"search\"").count(), 1);
+    s.visit("/unregistered/").await.expect(404);
+    s.api(&a, "POST", &path, json!({"template":"default"}))
+        .await
+        .expect(200);
+    assert!(
+        s.visit("/journal/")
+            .await
+            .expect(200)
+            .text()
+            .contains("Selected article body")
+    );
+}
+
+#[test]
+fn generated_templates_reject_unknown_data_and_ambiguous_queries() {
+    let result = analyze(&shipped().join("twentytwentythree"), &Options::default()).unwrap();
+    let mut spec: Value = serde_json::from_str(&result.package).unwrap();
+    for bad in [
+        json!({"type":"recentPosts","count":21}),
+        json!({"type":"recentPosts","count":0}),
+        json!({"type":"recentPosts","count":3,"status":"private"}),
+        json!({"type":"dynamic"}),
+        json!({"type":"contributors","source":"remote"}),
+    ] {
+        let mut invalid = spec.clone();
+        let item = invalid["customTemplates"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|t| t["name"] == "blog-alternative")
+            .unwrap();
+        item["body"] = bad;
+        assert!(Package::parse(&invalid.to_string()).is_err());
+    }
+    let item = spec["customTemplates"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|t| t["name"] == "blog-alternative")
+        .unwrap();
+    item["postTypes"] = json!(["post"]);
+    assert!(Package::parse(&spec.to_string()).is_err());
+
+    let d = tempfile::tempdir().unwrap();
+    fs::create_dir(d.path().join("templates")).unwrap();
+    fs::write(
+        d.path().join("style.css"),
+        "/*\nTheme Name: Review\nLicense: GPL-2.0-or-later\n*/",
+    )
+    .unwrap();
+    fs::write(
+        d.path().join("theme.json"),
+        r#"{"version":3,"customTemplates":[{"name":"filtered","title":"Filtered"}]}"#,
+    )
+    .unwrap();
+    fs::write(d.path().join("templates/index.html"), "<!-- wp:query /-->").unwrap();
+    let source =
+        fs::read_to_string(shipped().join("twentytwentythree/templates/blog-alternative.html"))
+            .unwrap();
+    for altered in [
+        source.replace("\"inherit\":false", "\"inherit\":true"),
+        source.replace("\"search\":\"\"", "\"search\":\"filter\""),
+        source.replace("\"perPage\":3", "\"perPage\":21"),
+        source.replace(
+            "<!-- /wp:post-template -->",
+            "<!-- wp:post-content /--><!-- /wp:post-template -->",
+        ),
+        format!("{source}<!-- wp:post-content /-->"),
+    ] {
+        assert_ne!(source, altered);
+        fs::write(d.path().join("templates/filtered.html"), altered).unwrap();
+        let converted = analyze(d.path(), &Options::default()).unwrap();
+        assert!(!converted.report.custom_templates.contains_key("filtered"));
+        assert!(
+            converted
+                .report
+                .excluded_custom_templates
+                .contains_key("filtered")
+        );
+    }
 }

@@ -17,6 +17,8 @@ pub(crate) struct Assignment {
     pub layout: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hide_title: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<super::generated::Body>,
 }
 
 fn segment(s: &str) -> bool {
@@ -38,7 +40,17 @@ pub(crate) fn valid_name(s: &str) -> bool {
 
 impl Assignment {
     pub(crate) fn validate(&mut self) -> Result<()> {
-        if !valid_name(&self.name)
+        if let Some(mode) = &self.body {
+            if self.post_types != ["page"] {
+                return Err(Fault::bad(
+                    "Generated content is restricted to page templates.",
+                ));
+            }
+            mode.validate()?;
+        }
+        let registered_404 =
+            self.name == "404" && matches!(self.body, Some(super::generated::Body::MissingPage {}));
+        if !(valid_name(&self.name) || registered_404)
             || self.title.trim().is_empty()
             || self.title.len() > 200
             || self.title.chars().any(char::is_control)
@@ -86,7 +98,13 @@ impl Active {
     pub(crate) fn choices(&self, kind: &str) -> Value {
         Value::Array(
             self.assignments(kind)
-                .map(|t| json!({"name":t.name,"title":t.title}))
+                .map(|t| {
+                    let mut info = json!({"name":t.name,"title":t.title});
+                    if t.body.is_some() {
+                        info["generated"] = json!(true);
+                    }
+                    info
+                })
                 .collect(),
         )
     }

@@ -1,6 +1,7 @@
 //! Versioned, prebuilt browser themes. No JavaScript, PHP, build script or archive
 //! is executed or extracted by this server. Installation is a local CLI action.
 pub(crate) mod assigned;
+pub(crate) mod generated;
 use crate::{
     auth,
     data::esc,
@@ -75,7 +76,7 @@ pub struct Active {
     revision: String,
 }
 pub struct Fragments<'a> {
-    pub selection: Option<(&'a str, &'a str)>,
+    pub article: Option<&'a crate::posts::Post>,
     pub header: &'a str,
     pub content: &'a str,
     pub footer: &'a str,
@@ -434,14 +435,21 @@ impl Active {
     }
     pub fn render(&self, c: &Ctx, view: &str, f: Fragments<'_>) -> Result<Render> {
         let choice = f
-            .selection
-            .and_then(|(kind, name)| self.assignment(kind, name));
+            .article
+            .and_then(|page| self.assignment(&page.kind, &page.template));
         let (template, selected) = crate::layouts::resolve_assigned(
             c.db,
             self,
             view,
             choice.map(|item| item.layout.as_str()),
         )?;
+        let body = choice
+            .filter(|_| selected)
+            .and_then(|item| item.body.as_ref());
+        let generated = body
+            .zip(f.article)
+            .map(|(mode, article)| mode.render(c, article))
+            .transpose()?;
         // Do not load or render pattern content in layouts without this slot.
         let sidebar = if template.contains("{{sidebar}}") {
             crate::blocks::sidebar(c)?
@@ -454,10 +462,14 @@ impl Active {
             "searchForm" => f.search_form.into(),
             "sidebar" => sidebar.clone(),
             "loginOut" => f.account_link.into(),
-            "content" => f.content.into(),
+            "content" => generated.as_deref().unwrap_or(f.content).into(),
             // A converted 404 can already have a search inside its main
             // region. Do not add the same form in the native fallback footer.
-            "footer" if view == "notFound" && template.contains("{{searchForm}}") => {
+            "footer"
+                if (view == "notFound"
+                    || matches!(body, Some(generated::Body::MissingPage {})))
+                    && template.contains("{{searchForm}}") =>
+            {
                 f.footer.replacen(f.search_form, "", 1)
             }
             "footer" => f.footer.into(),
