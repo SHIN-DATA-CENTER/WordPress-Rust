@@ -16,6 +16,7 @@ hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 percent-encoding = "2"
 rand = "0.8"
+regex = "1"
 roxmltree = "0.21"
 rusqlite = { version = "0.37", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }

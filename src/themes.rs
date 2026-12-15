@@ -8,6 +8,7 @@ use crate::{
     web::{Ctx, content},
 };
 use axum::response::Response;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{Datelike, Utc};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -55,6 +56,10 @@ pub struct Package {
     templates: BTreeMap<String, String>,
     style: String,
     script: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    assets: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    notice: String,
 }
 pub struct Active {
     pub slug: String,
@@ -76,7 +81,7 @@ pub struct Render {
     pub body_attributes: String,
     pub layout: String,
 }
-fn valid_slug(s: &str) -> bool {
+pub(crate) fn valid_slug(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 48
         && s.as_bytes()[0].is_ascii_lowercase()
@@ -116,7 +121,7 @@ fn expand(input: &str, mut replace: impl FnMut(&str) -> String) -> Result<String
     out.push_str(remainder);
     Ok(out)
 }
-fn clean_layout(input: &str) -> Result<String> {
+pub(crate) fn clean_layout(input: &str) -> Result<String> {
     if input.len() > 64 * 1024 || input.contains('\0') {
         return Err(Fault::bad("Invalid template length."));
     }
@@ -142,6 +147,23 @@ fn clean_layout(input: &str) -> Result<String> {
         .to_string();
     expand(&clean, |_| String::new())?;
     Ok(clean)
+}
+pub(crate) fn asset_mime(name: &str, bytes: &[u8]) -> Result<&'static str> {
+    let (stem, ext) = name
+        .rsplit_once('.')
+        .ok_or_else(|| Fault::bad("Invalid asset filename."))?;
+    if !valid_slug(stem) || bytes.len() > 480 * 1024 {
+        return Err(Fault::bad("Invalid asset name or size."));
+    }
+    match ext {
+        "woff2" if bytes.starts_with(b"wOF2") => Ok("font/woff2"),
+        "png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Ok("image/png"),
+        "jpg" | "jpeg" if bytes.starts_with(b"\xff\xd8\xff") => Ok("image/jpeg"),
+        "webp" if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") => {
+            Ok("image/webp")
+        }
+        _ => Err(Fault::bad("Unsupported theme asset or invalid type.")),
+    }
 }
 impl Package {
     pub fn parse(raw: &str) -> Result<Self> {
@@ -179,6 +201,17 @@ impl Package {
             || p.script.contains('\0')
         {
             return Err(Fault::bad("Invalid theme assets."));
+        }
+        if p.assets.len() > 32 || p.notice.len() > 128 * 1024 {
+            return Err(Fault::bad(
+                "Theme contains too many assets or oversized notices.",
+            ));
+        }
+        for (name, encoded) in &p.assets {
+            let bytes = STANDARD
+                .decode(encoded)
+                .map_err(|_| Fault::bad("Invalid base64 asset."))?;
+            asset_mime(name, &bytes)?;
         }
         Ok(p)
     }
@@ -368,7 +401,11 @@ pub fn asset(c: &Ctx, path: &str) -> Result<Response> {
     match *file {
         "style.css" => Ok(content("text/css; charset=utf-8", pkg.style)),
         "theme.js" => Ok(content("text/javascript; charset=utf-8", pkg.script)),
-        _ => Err(Fault::not_found()),
+        _ => {
+            let encoded = pkg.assets.get(*file).ok_or_else(Fault::not_found)?;
+            let bytes = STANDARD.decode(encoded).map_err(Fault::internal)?;
+            Ok(content(asset_mime(file, &bytes)?, bytes))
+        }
     }
 }
 pub fn command(db: &Connection, args: &[String]) -> Result<()> {

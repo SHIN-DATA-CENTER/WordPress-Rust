@@ -87,11 +87,15 @@ async fn serve(app: App, listen: SocketAddr) -> Result<()> {
     Ok(())
 }
 async fn execute() -> Result<()> {
-    let mut args = env::args().skip(1);
+    let mut args = env::args().skip(1).peekable();
     let command = args.next().unwrap_or_else(|| "serve".into());
     if matches!(command.as_str(), "help" | "-h" | "--help") {
         println!("{HELP}");
         return Ok(());
+    }
+    if command == "theme" && args.peek().is_some_and(|x| x == "convert") {
+        args.next();
+        return wordpress_rust::theme_convert::command(&args.collect::<Vec<_>>());
     }
     let root = PathBuf::from(var("WP_DATA_DIR", "var"));
     let listen: SocketAddr = var("WP_LISTEN", "127.0.0.1:8787")

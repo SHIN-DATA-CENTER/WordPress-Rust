@@ -9,6 +9,8 @@ interface WprTheme {
   description: string;
   templates: {index:string} & Partial<Record<Exclude<WprView,'index'>, string>>;
   style: string;
+  assets?: Record<string,string>;
+  notice?: string;
 }
 interface WprContext {
   readonly apiVersion: 1;

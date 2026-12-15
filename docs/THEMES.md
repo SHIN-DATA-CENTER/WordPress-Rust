@@ -4,6 +4,8 @@ This independent API accepts **TypeScript or JavaScript theme source**. The publ
 
 WordPress itself has [classic and block themes](https://developer.wordpress.org/themes/getting-started/what-is-a-theme/). Classic templates generally rely on PHP; [block themes](https://developer.wordpress.org/themes/core-concepts/theme-structure/) use block HTML, with style.css and templates/index.html as core files. Neither an arbitrary PHP theme nor every WordPress block or theme.json setting is natively equivalent to this contract.
 
+[Migrate existing WordPress themes offline](THEME-CONVERSION.md), or create a new native theme as follows.
+
 ## Try a verified example
 
 The samples are committed prebuilt, so **Node, npm and PHP are not runtime requirements**. Run in the repository root after installing a test site. `wordpress-rust` below means the compiled executable, or `cargo run --locked --` followed by its arguments.
@@ -53,7 +55,7 @@ Start with `themes/examples/fieldnotes.ts` or `themes/examples/afterhours.js`; c
 | `{{siteTitle}}`, `{{siteDescription}}`, `{{pageTitle}}` | Escaped text |
 | `{{year}}` | UTC year |
 
-This is real Rust-side template composition plus browser enhancement, **not** server-side JS rendering, a PHP interpreter or complete WordPress template hierarchy. CSS follows the base stylesheet, with a slug class on the public body. Keep styles scoped. The package limit is 1 MiB, with a 256 KiB stylesheet, 512 KiB script, 64 KiB per view and up to 48 slot references per view.
+This is real Rust-side template composition plus browser enhancement, **not** server-side JS rendering, a PHP interpreter or complete WordPress template hierarchy. CSS follows the base stylesheet, with a slug class on the public body. Keep styles scoped. The optional `assets` map holds base64-encoded PNG, JPEG, WebP or WOFF2 files under simple lowercase filenames such as `body-font.woff2`; use relative CSS URLs. Optional `notice` text travels with the bundle. The package limit is 1 MiB, with a 256 KiB stylesheet, 512 KiB script, 64 KiB per view and up to 48 slot references per view.
 
 ## Trust boundary
 
