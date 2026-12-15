@@ -481,6 +481,84 @@ fn listing_select(
     let order = filters::order(&mut f, q)?;
     f.page(c.db, columns, "wp_posts", &order, Page::new(q)?, Post::row)
 }
+fn select_template(c: &Ctx, kind: &str, p: &mut Post, d: &Data) -> Result<()> {
+    if let Some(value) = d.0.get("template") {
+        let name = value
+            .as_str()
+            .ok_or_else(|| Fault::bad("Choose a template name."))?;
+        let selection = if name == "default" { "" } else { name };
+        // Unknown legacy names survive imports and theme changes. New
+        // assignments must resolve for this post type in the active theme.
+        if selection != p.template
+            && !selection.is_empty()
+            && crate::themes::active(c.db)?
+                .assignment(kind, selection)
+                .is_none()
+        {
+            return Err(Fault::bad(
+                "This theme does not offer that template for this post type.",
+            ));
+        }
+        p.template = selection.into();
+    }
+    Ok(())
+}
+
+pub(crate) fn preview_record(c: &Ctx, d: &Data) -> Result<Post> {
+    let kind = d.required("post_type", 20)?;
+    if !c.registry.public(kind) {
+        return Err(Fault::bad("Choose a public post type."));
+    }
+    let actor = c.require(editable_kind(kind))?;
+    let id = d.number("id", -1)?;
+    let expected = d.number("version", -1)?;
+    let mut page = if id == 0 && expected == 0 {
+        let date = now();
+        Post {
+            kind: kind.into(),
+            author: actor.id,
+            status: "draft".into(),
+            date: date.clone(),
+            modified: date,
+            slug: "preview".into(),
+            format: "standard".into(),
+            comments: "closed".into(),
+            pings: "closed".into(),
+            ..Post::default()
+        }
+    } else if id > 0 {
+        let item = get(c.db, kind, id)?;
+        if !item.editable(actor) {
+            return Err(Fault::denied());
+        }
+        if item.status == "trash" || item.version != expected {
+            return Err(Fault::conflict(
+                "Reload this item before previewing changes.",
+            ));
+        }
+        item
+    } else {
+        return Err(Fault::bad("Expected an item and current version."));
+    };
+    for (field, destination) in [
+        ("title", &mut page.title),
+        ("content", &mut page.content),
+        ("excerpt", &mut page.excerpt),
+    ] {
+        if let Some(raw) = d.0.get(field) {
+            *destination = raw
+                .as_str()
+                .filter(|s| !s.contains('\0'))
+                .ok_or_else(|| Fault::bad("Expected plain text fields."))?
+                .replace("\r\n", "\n");
+        }
+    }
+    page.title = page.title.trim().to_owned();
+    check_size(&page)?;
+    select_template(c, kind, &mut page, d)?;
+    Ok(page)
+}
+
 fn check_size(p: &Post) -> Result<()> {
     if p.title.len() > 4096 || p.content.len() > 4 * 1024 * 1024 || p.excerpt.len() > 100_000 {
         return Err(Fault::bad("Post is too large."));
@@ -608,25 +686,7 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
     }
     p.comments = d.only("comment_status", &["open", "closed"], &p.comments)?;
     p.pings = d.only("ping_status", &["open", "closed"], &p.pings)?;
-    if let Some(value) = d.0.get("template") {
-        let name = value
-            .as_str()
-            .ok_or_else(|| Fault::bad("Choose a template name."))?;
-        let selection = if name == "default" { "" } else { name };
-        // Unknown legacy names survive imports and theme changes. New
-        // assignments must resolve for this post type in the active theme.
-        if selection != p.template
-            && !selection.is_empty()
-            && crate::themes::active(c.db)?
-                .assignment(kind, selection)
-                .is_none()
-        {
-            return Err(Fault::bad(
-                "This theme does not offer that template for this post type.",
-            ));
-        }
-        p.template = selection.into();
-    }
+    select_template(c, kind, &mut p, d)?;
     if kind == "post" {
         let sticky = d.flag("sticky", p.sticky)?;
         if sticky != p.sticky {

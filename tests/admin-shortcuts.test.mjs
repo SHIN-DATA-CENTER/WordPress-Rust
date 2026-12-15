@@ -7,7 +7,7 @@ import { Script } from 'node:vm';
 
 const admin = new Script(readFileSync(new URL('../assets/admin.js', import.meta.url), 'utf8'));
 async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '' } = {}) {
-  const notice = {}, writes = [];
+  const notice = {}, writes = [], previews=[];
   const record = { id:42, status, template, version:7, title:{raw:'Title'}, content:{raw:'Body'}, excerpt:{raw:''},
     date:'2026-12-01T10:00:00', slug:'title', link:'/title/' };
   const values = { title:'Title', content:'Body', excerpt:'', status, date:existing ? '2026-12-01T10:00' : '',
@@ -36,6 +36,12 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     body:{dataset:{page:'editor',role:'contributor',root:'/test',nonce:'test-nonce',timezone:'UTC'}},
     querySelector:sel=>sel==='#panel' ? panel : notice
   };
+  document.createElement=tag=>tag==='input'?{}:{
+    fields:{},append(node){this.fields[node.name]=node.value;},
+    submit(){assert.ok(this.attached);previews.push(this);},
+    remove(){this.attached=false;}
+  };
+  document.body.append=node=>{node.attached=true;};
   class FormData extends Map {
     constructor() {
       super(Object.entries(fields).filter(([key])=>key!=='remove_password').map(([key,item])=>[key,item.value]));
@@ -62,8 +68,29 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     form.dispatchEvent(event);
     return event.defaultPrevented;
   };
-  return {form,edit,key,fields,writes,notice,save,panel};
+  return {form,edit,key,fields,writes,notice,save,panel,previews};
 }
+
+test('preview submits only current text and template in a separate private form, never the whole editor',async()=>{
+  for(const existing of [true,false]){
+    const ui=await editor({existing,recovery:existing,status:'publish',templates:[{name:'canvas',title:'Canvas'}]});
+    ui.fields.content.value='Unsaved & <b>quoted</b>';
+    ui.fields.password.value='not-for-preview';
+    ui.fields.template.value='canvas';
+    ui.edit();
+    ui.panel.onclick({target:{closest:()=>({dataset:{action:'preview-text'}})}});
+    await flush();
+    assert.equal(ui.writes.length,0);
+    assert.equal(ui.form.submits,0);
+    assert.equal(ui.previews.length,1);
+    const item=ui.previews[0];
+    assert.equal(item.attached,false);assert.equal(item.rel,'noopener');
+    assert.equal(item.method,'post');assert.equal(item.target,'_blank');
+    assert.equal(item.action,'/test/wp-admin/post-preview.php');
+    assert.deepEqual(item.fields,{title:'Title',content:'Unsaved & <b>quoted</b>',excerpt:'',template:'canvas',
+      id:existing?'42':'0',version:existing?'7':'0',post_type:'post',_wpnonce:'test-nonce'});
+  }
+});
 
 test('the template picker lists active choices and only sends a changed assignment',async()=>{
   const options=[{name:'canvas',title:'Canvas & titleless'}];

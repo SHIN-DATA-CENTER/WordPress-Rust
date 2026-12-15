@@ -77,6 +77,7 @@ pub struct Active {
 }
 pub struct Fragments<'a> {
     pub article: Option<&'a crate::posts::Post>,
+    pub preview: bool,
     pub header: &'a str,
     pub content: &'a str,
     pub footer: &'a str,
@@ -497,10 +498,13 @@ impl Active {
             });
         }
         let base = format!("{}/assets/themes/{}/{}", c.prefix, self.slug, self.revision);
-        let head = format!(
-            r#"<link rel="stylesheet" href="{base}/style.css"><script type="module" src="{}/assets/theme-runtime.js"></script>"#,
-            c.prefix
-        );
+        let mut head = format!(r#"<link rel="stylesheet" href="{base}/style.css">"#);
+        if !f.preview {
+            head.push_str(&format!(
+                r#"<script type="module" src="{}/assets/theme-runtime.js"></script>"#,
+                c.prefix
+            ));
+        }
         let mut body_attributes = format!(
             r#" data-theme="{}" data-theme-module="{base}/theme.js" data-view="{}" data-site-name="{}" data-base="{}""#,
             self.slug,

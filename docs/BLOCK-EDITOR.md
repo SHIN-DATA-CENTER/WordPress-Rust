@@ -91,6 +91,14 @@ With focus inside the editor form, **Ctrl+S** (Windows/Linux) or **Command+S** (
 
 Run `node --test tests/admin-shortcuts.test.mjs` for dependency-free checks of the admin script with simulated form events and REST responses. To check in a browser, edit a draft and use the shortcut, then select Published and use it again: the Save button should receive focus without publishing.
 
+## Previewing unsaved text
+
+**Preview text ↗** opens a separate tab for the current title, content, excerpt and selected template. It works before the first save and for saved posts, pages and active public content types. **View saved ↗** opens the stored item, which may differ. The preview uses the active layout, Rust block renderer and local styles. Existing categories, featured media, byline and metadata stay as stored; unsaved changes to those fields, passwords, visibility and publication time are never included. The posts-index page is an archive, so previewing its page text is refused. Patterns and navigation use their own editors.
+
+Unlike [the upstream draft/autosave workflow](https://developer.wordpress.org/reference/functions/post_preview/), this native preview does not create, overwrite, publish or restore a working copy. The form submits `POST /wp-admin/post-preview.php` with the editor session nonce, `post_type`, `id` and `version` (both zero on a new item) and the text fields. There is no shareable preview URL. A stale version returns 409. Save your local text elsewhere before reloading a conflict. A signed-in editor may pass `page` to test a later page break; public navigation links point at saved content, not this transient view.
+
+The response disallows caching, scripts, connections, external images, form actions and indexing. Theme JavaScript and interactive forms are intentionally unavailable. Use an isolated test site with synthetic data to verify trusted browser behavior separately. Close the preview tab when finished; unsaved text can still be visible on your own screen.
+
 ## Recovery, revisions and concurrent tabs
 
 Save a draft once to start server-backed working copies. The editor checks for changes to the title, content and excerpt every 30 seconds; **Save working copy** triggers the same operation now. It does not submit passwords, visibility, media, taxonomy, or schedule changes, and does not publish. If a copy is already present, recover it into the editor or discard it explicitly before the next save. Recovery is not publication. Select **Compare** to inspect the raw revision beside your editor, or **Restore** to apply it immediately (including to a published article).

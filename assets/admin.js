@@ -540,6 +540,28 @@
     area.focus();area.setSelectionRange(cursor,cursor);
     field('label').value='';field('url').value='';field('tab').checked=false;
   }
+  // Preview a restrictive allowlist in a separate tab. Never serialize the
+  // editor form itself (password, visibility and schedule are not preview data).
+  function previewText(form,type,id,version){
+    const preview=document.createElement('form');
+    preview.hidden=true;
+    preview.method='post';
+    preview.target='_blank';
+    preview.rel='noopener';
+    preview.action=admin+'post-preview.php';
+    const body={_wpnonce:nonce,post_type:type,id,version};
+    for(const name of ['title','content','excerpt','template']){
+      const field=form.elements.namedItem(name);
+      if(field)body[name]=field.value;
+    }
+    for(const [name,value] of Object.entries(body)){
+      const input=document.createElement('input');
+      input.type='hidden';input.name=name;input.value=String(value);
+      preview.append(input);
+    }
+    document.body.append(preview);
+    try{preview.submit();}finally{preview.remove();}
+  }
   async function editor() {
     stopEditor?.();sourceMode();
     const type=params.get('post_type') || 'post';
@@ -577,7 +599,7 @@
     const controls = menu
       ? `${button('insert-home','+ Home')}${insert(targets,'Published page','insert-page')}<small>Add links here, publish, then select the menu under Settings.</small>`
       : `${button('visual','Visual editor')}${insert(patterns,'Synced pattern','insert-pattern')}<small>Gutenberg · WordPress 7.2</small>`;
-    panel.innerHTML = `<form id="editor">${intro((id ? 'Edit ' : 'New ') + label, (id && story ? link(p.link,'Preview ↗') : '') + '<button type="submit" data-save aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S or Command+S)">Save</button>')}
+    panel.innerHTML = `<form id="editor">${intro((id ? 'Edit ' : 'New ') + label, (story ? button('preview-text','Preview text ↗') : '') + (id && story ? link(p.link,'View saved ↗') : '') + '<button type="submit" data-save aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S or Command+S)">Save</button>')}
       ${copies.length?`<div class="card recovery" data-recovery><strong>Previous working copy · ${e(shortDate(copies[0].date))} UTC</strong><p>${e(copies[0].title.raw)}</p><div class="actions">${button('recover','Recover in editor')}${button('discard','Discard','danger')}</div></div>`:''}
       <div class="editor-grid"><div class="card">
       ${input('title','Title',p.title?.raw,'text','maxlength="4096"')}
@@ -634,6 +656,7 @@
     });
     handle(async (op,rid) => {
       if(form.dataset.busy) return;
+      if(op==='preview-text'&&story) return previewText(form,type,id,id?p.version:0);
       if(op==='visual') return visualMode(photos);
       if(op==='compare') return copiesApi.compare(rid);
       if(op==='close-compare') {panel.querySelector('#comparison').hidden=true; return;}

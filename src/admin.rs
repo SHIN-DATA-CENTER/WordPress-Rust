@@ -75,6 +75,9 @@ const DESTINATIONS: &[(&str, &str, &str, Role)] = &[
 ];
 
 pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
+    if r.path == "/wp-admin/post-preview.php" {
+        return crate::public::preview::route(c, r);
+    }
     if !r.read() {
         if matches!(
             r.path.as_str(),

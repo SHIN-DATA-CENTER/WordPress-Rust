@@ -1,5 +1,6 @@
 mod dates;
 mod feeds;
+pub(crate) mod preview;
 mod sitemap;
 mod xml;
 use crate::{
@@ -16,7 +17,7 @@ use rusqlite::OptionalExtension;
 use std::fmt::Write as _;
 
 fn public_page(c: &Ctx, view: &str, title: &str, main: &str) -> Result<Response> {
-    resource_page(c, view, title, main, None)
+    resource_page(c, view, title, main, None, false)
 }
 fn resource_page(
     c: &Ctx,
@@ -24,6 +25,7 @@ fn resource_page(
     title: &str,
     main: &str,
     article: Option<&Post>,
+    preview: bool,
 ) -> Result<Response> {
     let resource = article.filter(|p| p.status == "publish");
     let alternate = resource.map(|p| {
@@ -84,7 +86,7 @@ fn resource_page(
     } else {
         format!("{} · {site}", esc(title))
     };
-    let robots = if c.opt("blog_public", "1")? == "0" {
+    let robots = if preview || c.opt("blog_public", "1")? == "0" {
         "<meta name=robots content=\"noindex,nofollow\">"
     } else {
         ""
@@ -112,6 +114,7 @@ fn resource_page(
         view,
         crate::themes::Fragments {
             article,
+            preview,
             header: &header,
             content: main,
             footer: &footer,
@@ -218,30 +221,46 @@ fn singular_page(c: &Ctx, p: Post, r: &Http, number: Option<usize>) -> Result<Re
         let path = if number.is_some() { "/" } else { &r.path };
         return archive(c, &q, &p.title, "post", path, "home");
     }
+    render_singular(c, &p, view, &r.q, number, false)
+}
+fn render_singular(
+    c: &Ctx,
+    p: &Post,
+    view: &str,
+    query: &Data,
+    number: Option<usize>,
+    preview: bool,
+) -> Result<Response> {
     let title = esc(&p.title);
-    let banner = if p.status != "publish" {
+    let banner = if preview {
+        if c.clock.japanese {
+            r#"<p class="badge">未保存のプレビュー</p>"#
+        } else {
+            r#"<p class="badge">Unsaved preview</p>"#
+        }
+    } else if p.status != "publish" {
         "<p class=\"badge\">Private preview</p>"
     } else {
         ""
     };
     let byline = if p.kind != "page" {
-        byline(c, &p)?
+        byline(c, p)?
     } else {
         String::new()
     };
     let replies = if p.status == "publish" {
-        comments::requested_html(c, &p, &r.q)?
+        comments::requested_html(c, p, query)?
     } else {
         String::new()
     };
-    let extra = c.registry.display(c.db, &p)?;
+    let extra = c.registry.display(c.db, p)?;
     let markup = format!(
         r#"<article class="single">{banner}<div class="tags">{}</div><h1>{title}</h1>{byline}{}<div class="prose">{}</div>{extra}{replies}</article>"#,
-        tags(c, &p)?,
+        tags(c, p)?,
         media::featured(c, p.featured)?,
-        posts::sections::public_body(c, &p, &r.q, number)?
+        posts::sections::public_body(c, p, query, number)?
     );
-    resource_page(c, view, &p.title, &markup, Some(&p))
+    resource_page(c, view, &p.title, &markup, Some(p), preview)
 }
 fn taxonomy_view(tax: &str) -> &'static str {
     match tax {
