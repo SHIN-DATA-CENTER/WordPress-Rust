@@ -84,6 +84,7 @@ pub fn render(value: &str) -> String {
         .add_tags([
             "details",
             "summary",
+            "nav",
             "time",
             "figure",
             "figcaption",
@@ -98,6 +99,9 @@ pub fn render(value: &str) -> String {
         )
         .add_tag_attributes("source", ["src", "type"])
         .add_tag_attributes("img", ["loading"])
+        .add_tag_attributes("nav", ["aria-label"])
+        .add_tag_attributes("span", ["aria-current", "aria-hidden"])
+        .add_tag_attributes("a", ["aria-label"])
         .add_tag_attributes("td", ["aria-current"])
         .add_tag_attributes("th", ["scope"])
         .add_tag_attributes("time", ["datetime"])
@@ -107,6 +111,7 @@ pub fn render(value: &str) -> String {
         || safe.contains("<p>")
         || safe.contains("<p ")
         || safe.contains("<div")
+        || safe.contains("<nav")
         || safe.contains("<h")
         || safe.contains("<ul")
         || ["<ol", "<pre", "<table", "<blockquote", "<details", "<hr"]

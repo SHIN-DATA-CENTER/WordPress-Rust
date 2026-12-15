@@ -1,4 +1,5 @@
 //! Bounded reader for WordPress comment-delimited block markup. Never processes PHP.
+mod query_loop;
 use crate::{
     auth::Role,
     data::{Data, esc, plain_html},
@@ -113,6 +114,11 @@ const DYNAMIC: &[&str] = &[
     "query",
     "post-template",
     "query-no-results",
+    "query-total",
+    "query-pagination",
+    "query-pagination-numbers",
+    "query-pagination-previous",
+    "query-pagination-next",
 ];
 static METADATA: LazyLock<Vec<Value>> = LazyLock::new(|| {
     let mut all: Vec<Value> =
@@ -162,60 +168,11 @@ fn link(url: &str, text: &str) -> String {
     format!("<a href=\"{}\">{}</a>", esc(url), esc(text))
 }
 fn ids(v: &Value) -> Vec<i64> {
+    let id = |item: &Value| number(item.get("id").unwrap_or(item), 0);
     match v.as_array() {
-        Some(items) => items
-            .iter()
-            .filter_map(|x| x.as_i64().or_else(|| x.get("id")?.as_i64()))
-            .filter(|x| *x > 0)
-            .take(50)
-            .collect(),
-        None => v.as_i64().into_iter().filter(|x| *x > 0).collect(),
+        Some(items) => items.iter().map(id).filter(|i| *i > 0).take(50).collect(),
+        None => [id(v)].into_iter().filter(|i| *i > 0).collect(),
     }
-}
-fn query(c: &Ctx, kind: &str, a: &Value, limit: i64) -> Result<Vec<Post>> {
-    let mut q = Data::default();
-    q.set(
-        "per_page",
-        number(&a["perPage"], number(&a["postsToShow"], limit)).clamp(1, 20),
-    );
-    q.set("offset", number(&a["offset"], 0).clamp(0, 100_000));
-    if matches!(
-        a["orderBy"].as_str(),
-        Some("date" | "title" | "menu_order" | "modified" | "id" | "slug" | "author" | "parent")
-    ) {
-        q.set("orderby", a["orderBy"].clone())
-    }
-    if matches!(a["order"].as_str(), Some("asc" | "desc" | "ASC" | "DESC")) {
-        q.set("order", a["order"].clone())
-    }
-    if kind == "page" && !q.has("orderby") {
-        q.set("orderby", "menu_order");
-        q.set("order", "asc");
-    }
-    if let Some(s) = a["search"].as_str() {
-        q.set("search", s.chars().take(100).collect::<String>())
-    }
-    for (key, list) in [
-        ("categories", &a["categories"]),
-        ("categories", &a["taxQuery"]["category"]),
-        ("tags", &a["taxQuery"]["post_tag"]),
-        ("exclude", &a["exclude"]),
-        ("author", &a["author"]),
-        ("author", &a["selectedAuthor"]),
-    ] {
-        let values = ids(list);
-        if !values.is_empty() {
-            q.set(key, json!(values));
-        }
-    }
-    for tax in c.registry.taxes(kind) {
-        let values = ids(&a["taxQuery"][tax]);
-        if !values.is_empty() {
-            q.set(tax, json!(values));
-        }
-    }
-    // Do not forward arbitrary editor attributes: every visitor gets published items only.
-    posts::listing_preview(c, kind, &q).map(|(_, items)| items)
 }
 struct Renderer<'a, 'b> {
     c: &'a Ctx<'b>,
@@ -223,6 +180,7 @@ struct Renderer<'a, 'b> {
     refs: Vec<i64>,
     remaining: usize,
     operations: usize,
+    pages: query_loop::Request,
 }
 impl<'a, 'b> Renderer<'a, 'b> {
     fn new(c: &'a Ctx<'b>) -> Self {
@@ -232,6 +190,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
             refs: vec![],
             remaining: 6 * 1024 * 1024,
             operations: 512,
+            pages: query_loop::Request::default(),
         }
     }
     fn add(&mut self, s: &str) -> Result<()> {
@@ -246,7 +205,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
         &mut self,
         list: &[Block],
         post: &Post,
-        rows: Option<&[Post]>,
+        rows: Option<&query_loop::Loop>,
         depth: usize,
     ) -> Result<()> {
         if depth > 80 {
@@ -306,6 +265,9 @@ impl<'a, 'b> Renderer<'a, 'b> {
         }
         self.refs.push(id);
         if let Ok(nodes) = tree(&stored.content) {
+            if kind == "wp_block" {
+                self.pages.discover(&nodes);
+            }
             self.render(&nodes, post, None, depth + 1)?;
         } else {
             self.add(&stored.content)?;
@@ -319,7 +281,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
         a: &Value,
         inner: &[Block],
         p: &Post,
-        rows: Option<&[Post]>,
+        rows: Option<&query_loop::Loop>,
         depth: usize,
     ) -> Result<()> {
         let c = self.c;
@@ -465,7 +427,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
                     q["perPage"] = json!(20);
                 }
                 write!(s, "<ul class=\"wp-block-{k}\">").unwrap();
-                for row in query(c, if page { "page" } else { "post" }, &q, 5)? {
+                for row in query_loop::latest(c, if page { "page" } else { "post" }, &q, 5)? {
                     s.push_str("<li>");
                     if yes(&a["displayFeaturedImage"]) {
                         s.push_str(&media::featured(c, row.featured)?)
@@ -556,25 +518,36 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 if rows.is_some() {
                     return Ok(());
                 }
-                let args = &a["query"];
-                let kind = args["postType"].as_str().unwrap_or("post");
-                let items = if c.registry.public(kind) {
-                    query(c, kind, args, 10)?
-                } else {
-                    vec![]
-                };
-                self.render(inner, p, Some(&items), depth)?;
+                let state = query_loop::Loop::run(c, a, p, &self.pages)?;
+                self.render(inner, p, Some(&state), depth)?;
             }
-            "post-template" if rows.is_some() => {
-                self.add(r#"<ul class="wp-block-post-template">"#)?;
-                for row in rows.unwrap_or_default() {
-                    self.add("<li>")?;
-                    self.render(inner, row, rows, depth)?;
-                    self.add("</li>")?;
+            "post-template" => {
+                if let Some(state) = rows
+                    && !state.items.is_empty()
+                {
+                    self.add(r#"<ul class="wp-block-post-template">"#)?;
+                    for row in &state.items {
+                        self.add("<li>")?;
+                        self.render(inner, row, rows, depth)?;
+                        self.add("</li>")?;
+                    }
+                    self.add("</ul>")?;
                 }
-                self.add("</ul>")?;
             }
-            "query-no-results" if rows.is_some_and(<[Post]>::is_empty) => {
+            "query-total" => {
+                if let Some(state) = rows {
+                    s = state.total(a);
+                }
+            }
+            "query-pagination"
+            | "query-pagination-next"
+            | "query-pagination-previous"
+            | "query-pagination-numbers" => {
+                if let Some(state) = rows {
+                    s = state.navigation(k, a, inner, &self.pages)?;
+                }
+            }
+            "query-no-results" if rows.is_some_and(|state| state.items.is_empty()) => {
                 self.render(inner, p, rows, depth)?
             }
             _ => {}
@@ -631,6 +604,9 @@ pub fn navigation(c: &Ctx, id: i64) -> Result<Option<String>> {
 }
 /// Keep raw editor content intact. Malformed source falls back to sanitized static HTML.
 pub fn content(c: &Ctx, p: &Post) -> Result<String> {
+    requested_content(c, p, &Data::default())
+}
+pub(crate) fn requested_content(c: &Ctx, p: &Post, input: &Data) -> Result<String> {
     if !p.content.contains("wp:") {
         return crate::shortcodes::render(c, p, &p.content);
     }
@@ -638,6 +614,7 @@ pub fn content(c: &Ctx, p: &Post) -> Result<String> {
         return Ok(posts::render(&p.content));
     };
     let mut render = Renderer::new(c);
+    render.pages = query_loop::Request::parse(&nodes, input);
     render.refs.push(p.id);
     match render.render(&nodes, p, None, 0) {
         Ok(()) => crate::shortcodes::render(c, p, &render.out),
@@ -778,16 +755,45 @@ pub(crate) fn remap(
             "latest-posts" => &[("categories", "term"), ("selectedAuthor", "user")],
             "query" => {
                 if let Some(q) = attrs.get_mut("query").and_then(Value::as_object_mut) {
-                    for (key, table) in
-                        [("exclude", "post"), ("parents", "post"), ("author", "user")]
-                    {
+                    for (key, table) in [
+                        ("exclude", "post"),
+                        ("parents", "post"),
+                        ("author", "user"),
+                        ("categories", "term"),
+                    ] {
                         if let Some(field) = q.get_mut(key) {
-                            rewrite(table, field)?;
+                            if key == "author"
+                                && let Some(raw) = field.as_str().filter(|s| s.contains(','))
+                            {
+                                let mut values = Value::Array(
+                                    raw.split(',')
+                                        .map(|n| Value::String(n.trim().to_owned()))
+                                        .collect(),
+                                );
+                                rewrite("user", &mut values)?;
+                                let ids = values
+                                    .as_array()
+                                    .expect("array rewritten in-place")
+                                    .iter()
+                                    .filter_map(Value::as_str)
+                                    .collect::<Vec<_>>();
+                                *field = Value::String(ids.join(","));
+                            } else {
+                                rewrite(table, field)?;
+                            }
                         }
                     }
                     if let Some(tax) = q.get_mut("taxQuery").and_then(Value::as_object_mut) {
-                        for field in tax.values_mut() {
-                            rewrite("term", field)?;
+                        for (name, field) in tax {
+                            if matches!(name.as_str(), "include" | "exclude")
+                                && let Some(nested) = field.as_object_mut()
+                            {
+                                for ids in nested.values_mut() {
+                                    rewrite("term", ids)?;
+                                }
+                            } else {
+                                rewrite("term", field)?;
+                            }
                         }
                     }
                 }

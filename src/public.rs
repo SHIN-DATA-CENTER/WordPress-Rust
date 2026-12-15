@@ -168,7 +168,7 @@ fn byline(c: &Ctx, p: &Post) -> Result<String> {
         esc(&author.name)
     ))
 }
-fn single(c: &Ctx, p: Post) -> Result<Response> {
+fn single(c: &Ctx, p: Post, r: &Http) -> Result<Response> {
     if !p.visible(c) || !c.registry.public(&p.kind) || p.status == "trash" {
         return Err(Fault::not_found());
     }
@@ -201,7 +201,7 @@ fn single(c: &Ctx, p: Post) -> Result<Response> {
         r#"<article class="single">{banner}<div class="tags">{}</div><h1>{title}</h1>{byline}{}<div class="prose">{}</div>{extra}{replies}</article>"#,
         tags(c, &p)?,
         media::featured(c, p.featured)?,
-        crate::blocks::content(c, &p)?
+        crate::blocks::requested_content(c, &p, &r.q)?
     );
     resource_page(
         c,
@@ -339,10 +339,10 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
         if r.q.has("pagename") {
             let page = posts::page_by_path(c.db, r.q.text("pagename", ""))?
                 .ok_or_else(Fault::not_found)?;
-            return single(c, page);
+            return single(c, page, r);
         }
         if r.q.has("name") {
-            return single(c, posts::by_slug(c.db, r.q.text("name", ""))?);
+            return single(c, posts::by_slug(c.db, r.q.text("name", ""))?, r);
         }
         if r.q.has("author") {
             let id = positive(r.q.text("author", ""))?;
@@ -374,6 +374,7 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
             return single(
                 c,
                 posts::by_id(c.db, r.q.number("p", r.q.number("page_id", 0)?)?)?,
+                r,
             );
         }
         if r.q.has("attachment_id") {
@@ -399,7 +400,7 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
             && let Ok(p) = posts::get(c.db, "page", id)
             && p.status == "publish"
         {
-            return single(c, p);
+            return single(c, p, r);
         }
         return archive(c, &q, "Latest stories", "post", "/");
     }
@@ -470,7 +471,7 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
             {
                 return archive(c, &q, &p.title, "post", &r.path);
             }
-            single(c, p)
+            single(c, p, r)
         }
     }
 }

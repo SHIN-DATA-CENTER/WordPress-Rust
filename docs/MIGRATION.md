@@ -29,6 +29,8 @@ wordpress-rust export new-site.xml
 - UTF-8 WXR 1.2 only; 64 MiB XML, 1,000,000 XML nodes, no DTD. Image input up to 10 MiB, 16 million pixels, 8192 per side. Archive large sites in tested batches; relationships can only resolve to records already present or in the same batch. The current exporter loads XML into memory. Date defaults, absent parents, unknown types, unresolved media and ID collisions need review.
 - This does not transfer WordPress settings, arbitrary plugin tables, mail queues, executable code, account passwords, revision records or active sessions. For a native clone, prefer the SQLite backup command and a separate verification copy. For rollback, stop the process and use a separate protected data directory with the verified backup as `main.sqlite`; do not overwrite the live SQLite file or mix stale WAL sidecars.
 
+Query Loop block remapping covers author IDs (including comma-separated lists), category IDs, legacy flat taxonomy filters and nested `taxQuery.include` / `taxQuery.exclude` term lists. Check `remapped_block_ids` and `missing_block_ids`, then compare [rendered loops](BLOCK-EDITOR.md#paginated-query-loops) before cutover: missing filter references can change which public posts appear.
+
 ## Reassign reviewed bylines
 
 WordPress [WP-CLI import](https://developer.wordpress.org/cli/commands/import/) offers author mapping. This port instead preserves untrusted identities as disabled subscribers and makes each transfer **after** import a separate local decision. Matching an email address or display name never grants a login or links a privileged account.

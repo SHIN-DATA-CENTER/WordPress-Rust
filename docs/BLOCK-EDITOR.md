@@ -4,6 +4,27 @@ The original [WordPress 7.2](https://github.com/WordPress/WordPress/tree/7.2) br
 
 [Date blocks, archives and calendars](OPERATIONS.md#timezones-and-publication-dates) honor the site timezone. The editor displays the publishing timezone explicitly; scheduling is not tied to the browser’s local time.
 
+## Paginated query loops
+
+On a post or page, save this source to display two public posts at a time:
+
+```html
+<!-- wp:query {"queryId":7,"query":{"postType":"post","perPage":2,"orderBy":"date","order":"desc","inherit":false}} -->
+<!-- wp:query-total {"displayType":"range-display"} /-->
+<!-- wp:post-template --><!-- wp:post-title {"isLink":true} /--><!-- /wp:post-template -->
+<!-- wp:query-no-results --><p>No posts found.</p><!-- /wp:query-no-results -->
+<!-- wp:query-pagination {"paginationArrow":"arrow"} -->
+<!-- wp:query-pagination-previous /--><!-- wp:query-pagination-numbers /--><!-- wp:query-pagination-next /-->
+<!-- /wp:query-pagination --><!-- /wp:query -->
+```
+
+- Assign distinct nonnegative numeric `queryId` values to independent loops. The [7.2 page key](../wp-includes/blocks/query-pagination-next.php) is `query-7-page` here, or `query-page` without an ID. Links use the local permalink and keep only recognized page selections (up to 32, page numbers 1–1,000,000); other request data is not copied. Synced patterns can contain loops.
+- Native controls render English/Japanese labels, arrows, numbered links with current-page indicators, totals, ranges and no-results branches. Navigation requests a full document; no enhanced JS pagination. Feeds and REST content always render the first page.
+- `perPage` is limited to 1–20 and `offset` to 0–100,000. Supported fields include `pages`, selected orderings, search, sticky-only/excluded, author lists, current/excluded IDs, page parents, post formats and registered taxonomy include/exclude terms. Counts and results omit nonpublic and password-protected rows.
+- `inherit:true` in this singular content path refers to the current public post. This is not a complete archive template context or a general WP_Query interpreter. The theme converter and site editor support a separate structural subset.
+
+Run `cargo test --test query_loop` for request isolation, pagination, filtering, localization, synced references and WXR ID remapping.
+
 ## Keyboard save
 
 With focus inside the editor form, **Ctrl+S** (Windows/Linux) or **Command+S** (macOS) runs the regular **Save** action, not **Save working copy**. This updates an already published item immediately. If you changed visibility, the publication date or password protection, the shortcut instead focuses **Save** for explicit review. An untouched form, held key or save already in progress does not submit again. Shortcuts do not override composition or keys handled by a block.
@@ -34,7 +55,7 @@ Use **Navigation** to build a `wp_navigation` record: add Home and published pag
 - The integration uses [BlockEditorProvider and BlockList](https://developer.wordpress.org/block-editor/reference-guides/packages/packages-block-editor/) and the official block library, not the entire wp-admin post editing application. It permits a subset of core blocks. The block canvas does not have core's complete settings, media picker, template editing, plugin integration, translations, or full undo and autosave UI.
 - Editor CSP allows inline **styles** for React and positioning, not inline scripts or eval. The editor bundles need a contributor session. The editor fetch adapter permits only read requests below this site's REST root; the administration application saves via the normal authentication, role and nonce checks.
 - The [block types endpoint](https://developer.wordpress.org/rest-api/reference/block-types/) exposes the bundled metadata at `/wp-json/wp/v2/block-types` and `.../block-types/core/paragraph`. Metadata is **not** a promise that every block has a native runtime. `is_dynamic` indicates a native dynamic handler, not an upstream PHP callback. The authenticated `block-renderer/core/{kind}` route accepts a POST JSON object with `attributes` and optional editable `post_id`, or simple GET attributes in bracket notation.
-- Public pages, feeds and REST `content.rendered` sanitize the output. The native parser shares the theme importer's comment parser. Static markup is retained where the HTML allowlist permits it. Dynamic support includes reference patterns and navigation, site title/tagline, post fields, recent posts and comments, page/category/tag/archive lists, plus basic query, post-template and no-results layouts. Queries use published data only. Reference cycles, work, nesting and expanded size are bounded. Unsupported dynamic blocks with no stored HTML have no output. Unknown saved markup and malformed boundaries fall back to sanitized HTML; the original `content.raw` remains available in edit context.
-- No PHP filters, arbitrary dynamic plugins, external RSS downloads, complete query pagination, style engine, all CSS classes, per-block attribute parity, or arbitrary shortcode handling. Published content should be visually checked before migration.
+- Public pages, feeds and REST `content.rendered` sanitize the output. The native parser shares the theme importer's comment parser. Static markup is retained where the HTML allowlist permits it. Dynamic support includes reference patterns and navigation, site title/tagline, post fields, recent posts and comments, page/category/tag/archive lists, plus query, post-template, pagination, total and no-results layouts. Queries use published data only. Reference cycles, work, nesting and expanded size are bounded. Unsupported dynamic blocks with no stored HTML have no output. Unknown saved markup and malformed boundaries fall back to sanitized HTML; the original `content.raw` remains available in edit context.
+- No PHP filters, arbitrary dynamic plugins, external RSS downloads, enhanced client-side pagination, style engine, all CSS classes, per-block attribute parity, or arbitrary shortcode handling. Published content should be visually checked before migration.
 
 `cargo test --test blocks` covers the editor asset boundary, official metadata, preview endpoints, static fallback, nested collections, privacy and cycle handling. Manual Chrome verification used a disposable loopback site, Japanese paragraph, separator, save, mode switches, public rendering and logout.
