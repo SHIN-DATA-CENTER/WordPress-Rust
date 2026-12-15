@@ -1,17 +1,15 @@
 //! Account recovery is local-operator initiated. No email, webhook or external service is contacted.
 mod imported;
 use crate::{
+    admin::access::Screen,
     auth::{self, Role},
     data::{Data, esc},
     db,
     error::{Fault, Result},
     users,
-    web::{Ctx, Http, html, redirect},
+    web::{Ctx, Http, redirect},
 };
-use axum::{
-    http::{HeaderValue, Method},
-    response::Response,
-};
+use axum::{http::Method, response::Response};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub fn revoke(db: &Connection, user: i64) -> Result<()> {
@@ -60,99 +58,89 @@ fn set_hash(db: &Connection, user: i64, hash: &str) -> Result<()> {
     )?;
     revoke(db, user)
 }
-fn layout(c: &Ctx, title: &str, body: &str) -> Response {
-    let mut resp = html(format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <link rel="stylesheet" href="{0}/assets/style.css"><title>{title}</title></head>
-    <body class="access"><main><h1>{title}</h1>{body}<a href="{0}/wp-login.php">Return to log in</a></main></body></html>"#,
-        c.prefix
-    ));
-    resp.headers_mut()
-        .insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-    resp
-}
 pub fn login(c: &Ctx, r: &Http) -> Result<Response> {
+    let screen = Screen::select(c, r);
+    match process(c, r, screen) {
+        Ok(mut out) => {
+            screen.remember(c, r, &mut out)?;
+            Ok(out)
+        }
+        Err(e) => screen.failure(c, r, e),
+    }
+}
+
+fn process(c: &Ctx, r: &Http, screen: Screen) -> Result<Response> {
     let post = r.method == Method::POST;
     if !post && !r.read() {
         return Err(Fault::not_found());
     }
-    match r.q.text("action", "login") {
-        "logout" if post => auth::signout(c, r),
-        "logout" => {
-            let actor = c.actor()?;
-            let target = auth::return_field(auth::return_post(c, &r.q)?);
-            Ok(layout(
-                c,
-                "Log out",
-                &format!(
-                    r#"<form action="{}/wp-login.php?action=logout" method="post">{target}<input type="hidden" name="_wpnonce" value="{}"><button>Confirm log out</button></form>"#,
-                    c.prefix,
-                    esc(&actor.nonce)
-                ),
-            ))
+    let t = |s| screen.t(s);
+    match r.q.text("action","login"){
+        "logout" if post=>auth::signout(c,r),
+        "logout"=>{
+            let actor=c.actor()?;
+            let target=auth::return_field(auth::return_post(c,&r.q)?);
+            Ok(screen.layout(c,"Log out",&format!(
+                r#"<form action="{}/wp-login.php?action=logout" method="post">{target}<input type="hidden" name="_wpnonce" value="{}"><button type="submit">{}</button></form>"#,
+                c.prefix,esc(&actor.nonce),t("Confirm log out")
+            )))
         }
-        "login" if post => auth::signin(c, &r.body),
-        "login" => crate::admin::login_with_return(c, auth::return_post(c, &r.q)?),
-        "lostpassword" | "retrievepassword" => Ok(layout(
-            c,
-            "Reset your password",
-            "<p>Ask your site operator for a private, single-use reset link. This development site does not send email.</p>",
-        )),
-        "rp" | "resetpass" => {
-            let data = if post { &r.body } else { &r.q };
-            let login = data.required("login", 60)?;
-            let key = data.required("key", 64)?;
-            validate_reset(c.db, login, key)?;
+        "login" if post=>auth::signin(c,&r.body),
+        "login"=>{
+            let notice=if r.q.text("reset","")=="success"{
+                Some(("Password updated. Log in with your new password.",false))
+            }else if r.q.text("registered","")=="1"{
+                Some(("Account created. You can now log in.",false))
+            }else{None};
+            screen.login(c,auth::return_post(c,&r.q)?,notice)
+        }
+        "lostpassword"|"retrievepassword"=>Ok(screen.layout(c,"Reset your password",&format!("<p>{}</p>",
+            t("Ask your site operator for a private, single-use reset link. This development site does not send email.")))),
+        "rp"|"resetpass"=>{
+            let data=if post{&r.body}else{&r.q};
+            let login=data.required("login",60)?;
+            let key=data.required("key",64)?;
+            validate_reset(c.db,login,key)?;
             if !post {
-                let body = format!(
-                    r#"<form method="post" action="{}/wp-login.php?action=resetpass">
-                <input type="hidden" name="login" value="{}"><input type="hidden" name="key" value="{}">
-                <label>New password<input name="pass1" type="password" autocomplete="new-password" required minlength="12"></label>
-                <label>Repeat password<input name="pass2" type="password" autocomplete="new-password" required minlength="12"></label>
-                <button>Set password</button></form>"#,
-                    c.prefix,
-                    esc(login),
-                    esc(key)
-                );
-                return Ok(layout(c, "Choose a new password", &body));
+                let body=format!(r#"<form method="post" action="{}/wp-login.php?action=resetpass">
+<input type="hidden" name="login" value="{}"><input type="hidden" name="key" value="{}">
+<label>{}<input name="pass1" type="password" autocomplete="new-password" required minlength="12" aria-describedby="length"></label>
+<small id="length">{}</small>
+<label>{}<input name="pass2" type="password" autocomplete="new-password" required minlength="12"></label>
+<button type="submit">{}</button></form>"#,
+                c.prefix,esc(login),esc(key),t("New password"),t("Use at least 12 characters."),t("Repeat password"),t("Set password"));
+                return Ok(screen.layout(c,"Choose a new password",&body));
             }
-            let pwd = data.text("pass1", "");
-            if !auth::matches(pwd, data.text("pass2", "")) {
+            let pwd=data.text("pass1","");
+            if !auth::matches(pwd,data.text("pass2","")) {
                 return Err(Fault::bad("Passwords do not match."));
             }
-            let hash = auth::hash_password(pwd)?;
-            db::atomic(c.db, || {
-                let user = validate_reset(c.db, login, key)?;
-                set_hash(c.db, user, &hash)
+            let hash=auth::hash_password(pwd)?;
+            db::atomic(c.db,||{
+                let user=validate_reset(c.db,login,key)?;
+                set_hash(c.db,user,&hash)
             })?;
-            redirect(&format!("{}/wp-login.php?reset=success", c.prefix))
+            redirect(&format!("{}/wp-login.php?reset=success",c.prefix))
         }
-        "register" => {
-            if c.opt("users_can_register", "0")? != "1" || c.user.is_some() {
-                return Err(Fault::denied());
-            }
+        "register"=>{
+            if c.opt("users_can_register","0")?!="1"||c.user.is_some(){return Err(Fault::denied());}
             if !post {
-                return Ok(layout(
-                    c,
-                    "Create an account",
-                    &format!(
-                        r#"<form method="post" action="{}/wp-login.php?action=register">
-                <label>Username<input name="user_login" autocomplete="username" maxlength="60" required></label>
-                <label>Email<input name="user_email" type="email" required></label>
-                <label>Password<input name="password" type="password" autocomplete="new-password" minlength="12" required></label><button>Create account</button></form>"#,
-                        c.prefix
-                    ),
-                ));
+                return Ok(screen.layout(c,"Create an account",&format!(r#"<form method="post" action="{}/wp-login.php?action=register">
+<label>{}<input name="user_login" autocomplete="username" maxlength="60" required></label>
+<label>{}<input name="user_email" type="email" autocomplete="email" required></label>
+<label>{}<input name="password" type="password" autocomplete="new-password" minlength="12" required aria-describedby="length"></label>
+<small id="length">{}</small><button type="submit">{}</button></form>"#,
+                    c.prefix,t("Username"),t("Email"),t("Password"),t("Use at least 12 characters."),t("Create account"))))
             }
-            let mut d = Data::default();
-            d.set("username", r.body.text("user_login", ""));
-            d.set("email", r.body.text("user_email", ""));
-            d.set("password", r.body.text("password", ""));
-            d.set("role", "subscriber");
-            db::atomic(c.db, || users::create(c.db, &d))?;
-            redirect(&format!("{}/wp-login.php?registered=1", c.prefix))
+            let mut d=Data::default();
+            d.set("username",r.body.text("user_login",""));
+            d.set("email",r.body.text("user_email",""));
+            d.set("password",r.body.text("password",""));
+            d.set("role","subscriber");
+            db::atomic(c.db,||users::create(c.db,&d))?;
+            redirect(&format!("{}/wp-login.php?registered=1",c.prefix))
         }
-        _ => Err(Fault::not_found()),
+        _=>Err(Fault::not_found()),
     }
 }
 pub fn command(db: &Connection, base: &str, args: &[String]) -> Result<()> {

@@ -179,6 +179,14 @@ fn install_inner(
     password: &str,
     exclusive: bool,
 ) -> Result<()> {
+    let language = if d.has("language") {
+        d.text("language", "")
+    } else {
+        "en_US"
+    };
+    if !matches!(language, "en_US" | "ja") {
+        return Err(Fault::bad("Expected site language en_US or ja."));
+    }
     let empty = d.flag("empty", false)?;
     let title = d.required("title", 250)?;
     let login = d.required("user", 60)?;
@@ -246,7 +254,7 @@ fn install_inner(
             ("blog_public", "1"),
             ("stylesheet", "paper"),
             ("permalink_structure", "/%postname%/"),
-            ("WPLANG", "en_US"),
+            ("WPLANG", language),
             ("blog_charset", "UTF-8"),
             ("users_can_register", "0"),
         ] {

@@ -19,7 +19,7 @@ Inventory: plugin-inventory wxr FILE | plugin-inventory mysql FILE [--prefix wp_
 wordpress-rust reconcile-attachments DIR [--prepare SOURCE_URL | --dry-run | --apply MANIFEST_SHA256]
 Configuration: WP_DATA_DIR (var), WP_LISTEN (127.0.0.1:8787), WP_ORIGIN (http://127.0.0.1:8787).
 Installation: set WP_TITLE, WP_ADMIN_USER, WP_ADMIN_EMAIL and WP_ADMIN_PASSWORD.
-Optional: WP_SITE=slug for an isolated /sites/slug/ site, WP_EMPTY=1 for no samples.
+Optional: WP_LANGUAGE=en_US or ja, WP_SITE=slug for an isolated /sites/slug/ site, WP_EMPTY=1 for no samples.
 A first-install form is available only when WP_SETUP_KEY is set (minimum 32 bytes).";
 fn var(k: &str, default: &str) -> String {
     env::var(k).unwrap_or_else(|_| default.to_owned())
@@ -147,6 +147,7 @@ async fn execute() -> Result<()> {
             d.set("user", var("WP_ADMIN_USER", "admin"));
             d.set("email", var("WP_ADMIN_EMAIL", ""));
             d.set("empty", var("WP_EMPTY", "0"));
+            d.set("language", var("WP_LANGUAGE", "en_US"));
             db::install(&path, &url, &d, &var("WP_ADMIN_PASSWORD", ""))?;
             println!("Installed {url}/")
         }

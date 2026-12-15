@@ -153,6 +153,12 @@ legend {font-weight:600;font-size:.9rem}
 .access main {width:100%;max-width:28rem;background:white;border:1px solid var(--rule);padding:clamp(1.6rem,4vw,2.8rem);border-radius:1rem;box-shadow:0 12px 36px #142f2b0a}
 .mark {display:grid;place-items:center;min-width:2.35rem;height:2.35rem;border-radius:50%;border:2px solid currentColor;font:700 1.55rem var(--serif);width:2.35rem}
 .access .mark {color:var(--accent);margin-bottom:1.6rem}
+.access .language-switcher {display:flex;align-items:end;flex-wrap:wrap;gap:.65rem;border-top:1px solid var(--rule);padding-top:1rem;margin-bottom:0}
+.access .language-switcher label {flex:1 1 8rem}
+.access .language-switcher select {min-width:0;max-width:100%;font:inherit}
+.access [role="alert"],.access [role="status"] {padding:.8rem 1rem;border-inline-start:.25rem solid var(--accent);background:#f0f7f5}
+.access [role="alert"] {border-inline-start-color:#922b15;color:#782014;background:#fff5f0}
+.access form small {margin-top:-.8rem;line-height:1.5}
 .access h1,.admin h1 {font-size:clamp(1.75rem,4vw,2.3rem)}
 .eyebrow {font-size:.8rem;color:var(--muted);margin:.5rem 0;letter-spacing:.05em}
 .access form {margin:1.8rem 0 1.5rem;display:grid;gap:1.15rem}

@@ -6,42 +6,16 @@ use crate::{
 };
 use axum::response::Response;
 
+pub(crate) mod access;
 mod locale;
 mod tools;
 use locale::Locale;
 
 pub fn setup() -> Response {
-    html(r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Set up your site</title><link rel="stylesheet" href="/assets/style.css"></head>
-<body class="access"><main><span class="mark">W</span><h1>Set up your site</h1>
-<form method="post" action="/wp-admin/install.php">
-<label>Setup key<input type="password" name="setup_key" minlength="32" autocomplete="off" required></label>
-<label>Site title<input name="title" maxlength="250" required></label><label>Administrator<input name="user" autocomplete="username" required></label>
-<label>Email<input type="email" name="email" required></label><label>Password<input type="password" name="password" minlength="12" autocomplete="new-password" required></label>
-<button>Create site</button></form></main></body></html>"##.to_owned())
+    access::Screen::install("en_US").setup(false)
 }
 pub fn login(c: &Ctx) -> Result<Response> {
-    login_with_return(c, None)
-}
-pub(crate) fn login_with_return(c: &Ctx, id: Option<i64>) -> Result<Response> {
-    if c.user.is_some() {
-        return redirect(&crate::auth::account_destination(c, id, "/wp-admin/"));
-    }
-    let target = crate::auth::return_field(id);
-    let root = &c.prefix;
-    let title = esc(&c.opt("blogname", "")?);
-    let signup = if c.opt("users_can_register", "0")? == "1" {
-        format!("<a href=\"{root}/wp-login.php?action=register\">Create account</a> · ")
-    } else {
-        String::new()
-    };
-    Ok(html(format!(
-        r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Log in · {title}</title><link rel="stylesheet" href="{root}/assets/style.css"></head>
-<body class="access"><main><span class="mark">W</span><p class="eyebrow">{title}</p><h1>Welcome back</h1>
-<form method="post" action="{root}/wp-login.php">{target}<label>Username or email<input name="log" autocomplete="username" required></label>
-<label>Password<input name="pwd" type="password" autocomplete="current-password" required></label>
-<label class="check"><input type="checkbox" name="rememberme" value="forever">Remember me</label><button>Log in</button></form>
-<p>{signup}<a href="{root}/wp-login.php?action=lostpassword">Lost your password?</a></p><p><a href="{root}/">← Back to {title}</a></p></main></body></html>"##
-    )))
+    access::Screen::site(c).login(c, None, None)
 }
 const DESTINATIONS: &[(&str, &str, &str, Role)] = &[
     ("dashboard", "", "Overview", Role::Subscriber),

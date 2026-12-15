@@ -283,13 +283,24 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
             return redirect("/wp-admin/install.php");
         }
         if r.read() {
-            return Ok(admin::setup());
+            return Ok(admin::access::Screen::install(r.q.text("language", "en_US")).setup(false));
         }
-        if r.method != Method::POST || !auth::matches(setup, r.body.text("setup_key", "")) {
-            return Err(Fault::denied());
+        let result =
+            if r.method != Method::POST || !auth::matches(setup, r.body.text("setup_key", "")) {
+                Err(Fault::denied())
+            } else {
+                db::install(&path, &base, &r.body, r.body.text("password", ""))
+            };
+        match result {
+            Ok(()) => return redirect("/wp-login.php"),
+            Err(e) if admin::access::browser(&r) && e.0.is_client_error() => {
+                let mut out =
+                    admin::access::Screen::install(r.body.text("language", "en_US")).setup(true);
+                *out.status_mut() = e.0;
+                return Ok(out);
+            }
+            Err(e) => return Err(e),
         }
-        db::install(&path, &base, &r.body, r.body.text("password", ""))?;
-        return redirect("/wp-login.php");
     }
     let db = db::open(&path, false)?;
     if !key.is_empty() {
