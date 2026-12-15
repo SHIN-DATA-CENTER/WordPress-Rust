@@ -5,6 +5,7 @@ mod classic;
 mod inheritance;
 mod parts;
 mod patterns;
+mod presets;
 mod style;
 use crate::{
     auth,
@@ -21,7 +22,6 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt::Write as _,
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -71,6 +71,10 @@ pub struct Report {
     pub resolved_template_parts: BTreeSet<String>,
     pub unresolved_template_parts: BTreeSet<String>,
     pub recovered_style_rules: usize,
+    pub preset_classes: BTreeSet<String>,
+    pub mapped_style_properties: BTreeSet<String>,
+    pub unresolved_style_properties: BTreeSet<String>,
+    pub ignored_style_presets: usize,
     pub mapped_blocks: BTreeSet<String>,
     pub unsupported_blocks: BTreeSet<String>,
     pub php_hooks: BTreeSet<String>,
@@ -618,129 +622,6 @@ impl Analyzer {
             return self.recover_style(input);
         }
         rewritten.into_owned()
-    }
-    fn style_tokens(&mut self, opts: &Options) -> Result<String> {
-        let Some(layer) = self.src.style_layers(opts, &mut self.report)? else {
-            return Ok(String::new());
-        };
-        let theme = layer.data;
-        let mut root = String::new();
-        let mut css = String::new();
-        let safe = |value: &str| {
-            !value.is_empty()
-                && value.len() < 200
-                && value
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "#%.,-() '_\"".contains(c))
-                && !value.to_ascii_lowercase().contains("url(")
-        };
-        if let Some(palette) = theme
-            .pointer("/settings/color/palette")
-            .and_then(Value::as_array)
-        {
-            for token in palette {
-                let key = token["slug"].as_str().unwrap_or("");
-                let color = token["color"].as_str().unwrap_or("");
-                if themes::valid_slug(key) && safe(color) {
-                    write!(root, "--wp--preset--color--{key}:{color};").unwrap();
-                    let alias = match key {
-                        "base" => "paper",
-                        "contrast" => "ink",
-                        "accent" | "accent-1" => "accent",
-                        "accent-6" => "rule",
-                        _ => "",
-                    };
-                    if !alias.is_empty() {
-                        write!(root, "--{alias}:{color};").unwrap()
-                    }
-                }
-            }
-        }
-        for (pointer, token) in [
-            ("/settings/layout/contentSize", "content-size"),
-            ("/settings/layout/wideSize", "wide-size"),
-        ] {
-            if let Some(v) = theme.pointer(pointer).and_then(Value::as_str)
-                && safe(v)
-            {
-                write!(root, "--wp--style--global--{token}:{v};").unwrap();
-            }
-        }
-        for (pointer, kind) in [
-            ("/settings/typography/fontSizes", "font-size"),
-            ("/settings/spacing/spacingSizes", "spacing"),
-        ] {
-            if let Some(list) = theme.pointer(pointer).and_then(Value::as_array) {
-                for item in list {
-                    let key = item["slug"].as_str().unwrap_or("");
-                    let v = item["size"].as_str().unwrap_or("");
-                    if !key.is_empty()
-                        && key.len() <= 40
-                        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                        && safe(v)
-                    {
-                        write!(root, "--wp--preset--{kind}--{key}:{v};").unwrap()
-                    }
-                }
-            }
-        }
-        let family = theme
-            .pointer("/styles/typography/fontFamily")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if let Some(fonts) = theme
-            .pointer("/settings/typography/fontFamilies")
-            .and_then(Value::as_array)
-        {
-            for font in fonts {
-                let key = font["slug"].as_str().unwrap_or("");
-                let stack = font["fontFamily"].as_str().unwrap_or("");
-                if !themes::valid_slug(key) || !safe(stack) {
-                    continue;
-                }
-                write!(root, "--wp--preset--font-family--{key}:{stack};").unwrap();
-                if family != format!("var(--wp--preset--font-family--{key})") {
-                    continue;
-                }
-                write!(root, "--sans:{stack};--serif:{stack};").unwrap();
-                if let Some(faces) = font["fontFace"].as_array() {
-                    for face in faces {
-                        let src = face["src"]
-                            .as_str()
-                            .or_else(|| face["src"].get(0)?.as_str())
-                            .unwrap_or("");
-                        let name = face["fontFamily"].as_str().unwrap_or("");
-                        let weight = face["fontWeight"].as_str().unwrap_or("400");
-                        let style = face["fontStyle"].as_str().unwrap_or("normal");
-                        if src.ends_with(".woff2")
-                            && safe(name)
-                            && safe(weight)
-                            && safe(style)
-                            && let Ok(asset) = self.asset(src, layer.parent_fonts)
-                        {
-                            writeln!(css,"@font-face{{font-family:{name};font-weight:{weight};font-style:{style};font-display:swap;src:url(\"{asset}\") format(\"woff2\")}}").unwrap()
-                        } else {
-                            self.limit("One or more source font faces exceed the local budget or are unsupported.")
-                        }
-                    }
-                }
-            }
-        }
-        for (path, key) in [
-            ("/styles/color/background", "paper"),
-            ("/styles/color/text", "ink"),
-        ] {
-            if let Some(value) = theme
-                .pointer(path)
-                .and_then(Value::as_str)
-                .filter(|v| safe(v))
-            {
-                write!(root, "--{key}:{value};").unwrap();
-            }
-        }
-        self.limit("theme.json mapping covers palette, layout widths, basic sizes and the primary typeface, not the full global style engine.");
-        write!(css,"body.{}{{{root}font-family:var(--sans)}}.wpr-converted .prose{{max-width:var(--wp--style--global--content-size,43rem)}}.wpr-converted main{{max-width:var(--wp--style--global--wide-size,77rem)}}",self.report.slug).unwrap();
-        Ok(css)
     }
     fn check_dependencies(&mut self) -> Result<()> {
         let mut php_bytes = 0;

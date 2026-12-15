@@ -34,6 +34,15 @@ wordpress-rust theme convert LOCAL_CHILD NEW_DIR --parent wp-content/themes/ipsu
 4. [スタイルバリエーション](https://developer.wordpress.org/themes/global-settings-and-styles/style-variations/)の候補は `available_variations` に表示されます。`styles/` 直下、`styles/colors/`、`styles/typography/` の対応ファイルから、拡張子なしで最大 4 件を指定できます。親の `theme.json` → 子の `theme.json` → 指定順のバリエーションとしてオブジェクトを重ね、リストは後のものに置き換えます。`selected_variations` と実際の CSS を確認してください。選択はパッケージごとに固定されます。親がない単一テーマでも利用可能です。`--slug` 省略時は選択の組み合わせごとに別の識別子を付けます。
 5. サイト全体のプリセット、代表書体、幅、色などの対応項目のみです。ブロック個別のバリエーション、データベース上の個人設定、任意の動的 CSS や外部リソース、親の親の継承は対象外です。親子の PHP 処理は一切実行しないため、子テーマの出力は必ず部分変換扱いです。
 
+## theme.json の色と文字の引き継ぎ
+
+親・子・選択済みバリエーションを合成した後に、[WordPress のプリセットクラス](https://developer.wordpress.org/reference/classes/wp_theme_json/compute_preset_classes/)に対応する静的な CSS を生成します。公開側では移行したテーマの `body` の下だけに適用し、管理画面の CSS は変更しません。投稿本文が `has-large-font-size` や `has-accent-1-color` などのクラスを保持している場合、変換時に生成した宣言を利用できます。元のテンプレートや PHP のコードを実行する必要はありません。
+
+- 色（文字・背景・枠線）、リニア／ラジアルグラデーション、文字サイズ、フォントファミリーのプリセットをクラス化します。間隔には CSS 変数を生成します。テーマ側で `defaultPalette` / `defaultGradients` / `defaultFontSizes` が明示的に無効化されていなければ、配布版 `wp-includes/theme.json` の該当する基本値を利用し、同一スラッグはテーマ側で上書きします。
+- 本文、見出し、リンク、ボタン、キャプションの一部の色・書体・サイズ・行間を対象にします。`var:preset|font-size|large` と `var(--wp--preset--font-size--large)` は、定義済みの同じ型のトークンだけを参照できます。Twenty Twenty-Five の Manrope など、明示的に参照するローカル WOFF2 は容量と出所を検査して同梱します。未使用のフォント、外部 URL、任意の CSS はこの設定から取り込みません。
+- `preset_classes` に生成したクラス、`mapped_style_properties` に反映した設定へのパス、`unresolved_style_properties` に対象だが変換できなかったパス、`ignored_style_presets` に未対応・不正・上限超過のプリセット数を出します。対象は最大 112 種類、値は 320 バイトまで。すべてのテーマ設定、CSS の優先順位、可変フォントの全軸、画面サイズによる変化や元サイトの見た目の一致は保証しません。
+- `cargo test --locked --test theme_presets -- --nocapture` で、同梱 5 ブロックテーマ、TS / JS 両モードの合成テーマ、上限と URL の除外を確認できます。クラス名、生成 CSS、フォント配信と実際の HTTP レスポンスを検証し、ブラウザーでの画素比較は行いません。
+
 ## 2. 新規ディレクトリへ出力
 
 レポートの差分を確認したうえで、許容できる場合だけ `--allow-partial` を付けてください。入力元の内部、既存の出力先、リンク・再解析ポイントは使えません。出力先の親ディレクトリをあらかじめ用意します。テーマ更新ごとに新しい出力先を使ってください。
