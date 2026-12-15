@@ -235,6 +235,33 @@ async fn preview_then_stage_and_publish_only_one_selected_pattern_for_a_real_pag
     ] {
         assert!(public.contains(wanted), "{wanted}");
     }
+    // Publication alone does not opt a site into the primary sidebar.
+    assert!(
+        !s.visit("/")
+            .await
+            .expect(200)
+            .text()
+            .contains("Tokyo &amp; London")
+    );
+    s.api(&admin, "POST", "settings", json!({"sidebar_pattern":id}))
+        .await
+        .expect(200);
+    let home = s.visit("/").await.expect(200).text();
+    let area = home
+        .split_once(r#"<aside class="wpr-widget-area""#)
+        .unwrap()
+        .1
+        .split_once("</aside>")
+        .unwrap()
+        .0;
+    for wanted in [
+        "最新記事",
+        "Regional news",
+        "Find stories",
+        "Tokyo &amp; London",
+    ] {
+        assert!(area.contains(wanted), "{wanted}");
+    }
     let again = run(&s, &path, &flags, true);
     assert_eq!(again["existing"], 2);
     assert_eq!(again["staged"], 0);

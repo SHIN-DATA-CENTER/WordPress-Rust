@@ -7,7 +7,7 @@ import { Script } from 'node:vm';
 const script = new Script(readFileSync(new URL('../assets/admin.js', import.meta.url),'utf8'));
 const catalog = {
   Settings:'一般設定', 'Site language':'サイトの言語', 'Settings saved.':'設定を保存しました。',
-  'Save changes':'変更を保存'
+  'Save changes':'変更を保存', 'Sidebar pattern ID':'サイドバーのパターン ID', 'No sidebar':'サイドバーなし'
 };
 async function settings(lang, next, ok=true) {
   const notice={}, writes=[];
@@ -22,13 +22,14 @@ async function settings(lang, next, ok=true) {
   class FormData extends Map { constructor(){super([['language',next]]);} }
   async function fetch(url,request) {
     const route=url.slice('/test/wp-json/wp/v2/'.length);
-    assert.ok(route==='settings' || route.startsWith('navigation?') || route.startsWith('media?'));
+    assert.ok(route==='settings' || route.startsWith('navigation?') || route.startsWith('media?') || route.startsWith('blocks?'));
     if(request.method==='POST') writes.push(JSON.parse(request.body));
     const success=request.method==='GET' || ok;
     return {
       ok:success,
       headers:{get:()=>null},
-      json:async()=>success ? route==='settings' ? {language:lang==='ja' ? 'ja' : 'en_US',site_logo:212, site_icon:11}
+      json:async()=>success ? route==='settings' ? {language:lang==='ja' ? 'ja' : 'en_US',site_logo:212, site_icon:11,sidebar_pattern:212}
+      : route.startsWith('blocks?') ? [{id:73,title:{rendered:'Events &amp; &lt;music&gt;'}}]
       : route.startsWith('media?') ? [
         {id:10,title:{rendered:'Wide &amp; &lt;bright&gt;'},media_details:{width:900,height:350}},
         {id:11,title:{rendered:'Square'},media_details:{width:512,height:512}},
@@ -70,6 +71,15 @@ test('reloads shell only when a language change has saved successfully',async()=
   assert.equal(invalid.notice.textContent,'Unsupported setting.');
   assert.equal(invalid.notice.lang,'en');
   assert.equal(invalid.location.reloads,0);
+});
+
+test('sidebar setting keeps selections outside the suggestion list and escapes translated labels',async()=>{
+  const {panel}=await settings('ja','ja');
+  assert.match(panel.innerHTML,/サイドバーのパターン ID<input name="sidebar_pattern" type="number" value="212"/);
+  const choices=panel.innerHTML.split('<datalist id="sidebar-patterns">')[1].split('</datalist>')[0];
+  assert.match(choices,/value="0"[^>]*>サイドバーなし</);
+  assert.match(choices,/value="73"[^>]*>Events &amp; &lt;music&gt;</);
+  assert.match(panel.innerHTML,/aria-describedby="sidebar-help"/);
 });
 
 test('site identity preserves older image IDs and limits icon suggestions to eligible images',async()=>{

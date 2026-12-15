@@ -775,8 +775,9 @@
     handle(async (_,uuid)=>{if(confirm(t('Revoke this application password?'))){await call('users/me/application-passwords/'+uuid,undefined,'DELETE');await profile();}});
   }
   async function settings(){
-    const [s,menus,images]=await Promise.all([get('settings'),get('navigation?status=publish&per_page=100&_fields=id,title'),
-      get('media?media_type=image&per_page=100&_fields=id,title,media_details')]);
+    const [s,menus,images,patterns]=await Promise.all([get('settings'),get('navigation?status=publish&per_page=100&_fields=id,title'),
+      get('media?media_type=image&per_page=100&_fields=id,title,media_details'),
+      get('blocks?per_page=100&status=publish&_fields=id,title')]);
     const imageField=(key,label)=>{
       const choices=images.filter(({media_details: d}) => d?.width>0 && d.height>0 &&
         (key!=='site_icon' || d.width===d.height && d.width>=512));
@@ -803,6 +804,9 @@
       ${input('posts_per_rss',t('Items per feed'),s.posts_per_rss,'number','min="1" max="100" required')}
       ${select('rss_use_excerpt',t('Feed content'),[[false,t('Full articles')],[true,t('Excerpts only')]],s.rss_use_excerpt)}
       ${select('primary_navigation',t('Header menu'),[[0,t('Automatic page list')],...menus.map(menu=>[menu.id,decode(menu.title.rendered)])],s.primary_navigation)}
+      ${input('sidebar_pattern',t('Sidebar pattern ID'),s.sidebar_pattern??0,'number','min="0" step="1" required list="sidebar-patterns" aria-describedby="sidebar-help"')}
+      <datalist id="sidebar-patterns">${option(0,t('No sidebar'))}${patterns.map(m=>option(m.id,decode(m.title.rendered))).join('')}</datalist>
+      <p id="sidebar-help">${e(t('Choose a published pattern or enter its ID. Use 0 to disable. Only layouts with {{sidebar}} show it.'))}</p>
       ${select('show_on_front',t('Homepage'),[['posts',t('Latest posts')],['page',t('A static page')]],s.show_on_front)}
       ${input('page_on_front',t('Homepage ID (0 = none)'),s.page_on_front,'number','min="0"')}
       ${input('page_for_posts',t('Posts page ID (0 = none)'),s.page_for_posts,'number','min="0"')}
@@ -888,7 +892,7 @@
       ${size('content','Content width (px)',item.settings.layout?.contentSize,320,1800)}
       ${size('wide','Wide width (px)',item.settings.layout?.wideSize,480,2400)}</div>` :
       `<p>${part?'Parts cannot contain {{content}}.':'Use exactly one {{content}} slot.'} Choose structural HTML with slots, or supported WordPress blocks. Check the normalized layout before saving.</p>
-      <div class="actions">${['siteLink','siteLogo','siteLogoImage','siteTitle','siteDescription','navigation','searchForm','loginOut','pageTitle','year',...(part?[]:['header','content','footer'])].map(k=>button('slot:'+k,'+ '+k)).join('')}</div>
+      <div class="actions">${['siteLink','siteLogo','siteLogoImage','siteTitle','siteDescription','navigation','searchForm','loginOut','pageTitle','year',...(part?[]:['header','content','sidebar','footer'])].map(k=>button('slot:'+k,'+ '+k)).join('')}</div>
       ${textarea('content','Template source',item.content.raw,13)}
       <details id="compiled"><summary>Normalized layout</summary><pre>${e(item.content.rendered)}</pre></details>`;
     const versions=history.length?'<h2>Revisions</h2>'+table(['Version','Saved','Source',''],history.map(v=>row([

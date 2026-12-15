@@ -10,6 +10,7 @@ interface WprTheme {
   description: string;
   /** Opt into WordPress-style view selection. Omit for legacy v1 fallbacks. */
   hierarchy?: 'wordpress';
+  /** Exactly one {{content}}; optional {{sidebar}} once per full layout (not parts). */
   templates: {index:string} & Partial<Record<Exclude<WprView,'index'>, string>>;
   /** Extra layouts offered by the post editor, matched by opaque ID. */
   customTemplates?: readonly {

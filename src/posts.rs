@@ -480,9 +480,14 @@ fn check_autosave(db: &Connection, post: i64, actor: i64, d: &Data) -> Result<()
     }
     Ok(())
 }
-fn clear_navigation(db: &Connection, p: &Post) -> Result<()> {
-    if p.kind == "wp_navigation" && db::opt(db, "primary_navigation", "0")? == p.id.to_string() {
-        db::set(db, "primary_navigation", "0")?;
+fn clear_site_selection(db: &Connection, p: &Post) -> Result<()> {
+    let key = match p.kind.as_str() {
+        "wp_navigation" => "primary_navigation",
+        "wp_block" => "sidebar_pattern",
+        _ => return Ok(()),
+    };
+    if db::opt(db, key, "0")? == p.id.to_string() {
+        db::set(db, key, "0")?;
     }
     Ok(())
 }
@@ -558,9 +563,6 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
         return Err(Fault::bad("Title, content and excerpt are empty."));
     }
     check_size(&p)?;
-    if p.kind == "wp_navigation" && p.status != "publish" {
-        clear_navigation(c.db, &p)?;
-    }
     if let Some(stamp) = c.clock.zone.requested(d)? {
         p.date = stamp;
     } else if p.status == "publish"
@@ -575,6 +577,10 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
     }
     if p.status == "future" && p.date <= now() {
         return Err(Fault::bad("Scheduled posts need a future date."));
+    }
+    // Evaluate the final status, including public posts moved to a future date.
+    if prior.is_some() && p.status != "publish" {
+        clear_site_selection(c.db, &p)?;
     }
     p.comments = d.only("comment_status", &["open", "closed"], &p.comments)?;
     p.pings = d.only("ping_status", &["open", "closed"], &p.pings)?;
@@ -737,7 +743,7 @@ fn remove_checked(c: &Ctx, kind: &str, id: i64, force: bool, query: &Data) -> Re
         ));
     }
     let previous = p.json(c, true, false)?;
-    clear_navigation(c.db, &p)?;
+    clear_site_selection(c.db, &p)?;
     if force {
         if p.kind == "page" && p.status == "publish" {
             crate::permalink::remember_descendants(c, &p)?;

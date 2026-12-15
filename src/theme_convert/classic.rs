@@ -117,6 +117,11 @@ fn skeleton(html: &str) -> Result<String> {
     let (before, after) = html
         .split_once("{{content}}")
         .ok_or_else(|| Fault::bad("No content marker."))?;
+    if html.matches("{{sidebar}}").count() > 1 {
+        return Err(Fault::bad(
+            "Multiple sidebar calls; select one primary widget area manually.",
+        ));
+    }
     if after.contains("{{content}}") || before.rfind('<') > before.rfind('>') {
         return Err(Fault::bad(
             "Ambiguous content marker or a tag in a template attribute.",
@@ -146,6 +151,9 @@ fn skeleton(html: &str) -> Result<String> {
     if before.contains("{{navigation}}") {
         out.push_str("{{navigation}}");
     }
+    if before.contains("{{sidebar}}") {
+        out.push_str("{{sidebar}}");
+    }
     if before.contains("{{searchForm}}") {
         out.push_str("{{searchForm}}");
     }
@@ -162,6 +170,9 @@ fn skeleton(html: &str) -> Result<String> {
     out.push_str("</main>");
     if after.contains("{{navigation}}") {
         out.push_str("{{navigation}}");
+    }
+    if after.contains("{{sidebar}}") {
+        out.push_str("{{sidebar}}");
     }
     if after.contains("{{searchForm}}") {
         out.push_str("{{searchForm}}");
@@ -284,6 +295,10 @@ impl Analyzer {
                 "get_header" => output.html.push_str("{{header}}"),
                 "get_footer" => output.html.push_str("{{footer}}"),
                 "wp_nav_menu" => output.html.push_str("{{navigation}}"),
+                "get_sidebar" if args.is_empty() => {
+                    output.html.push_str("{{sidebar}}");
+                    self.limit("get_sidebar() maps to the optional primary sidebar pattern. Review and assign a published pattern in Settings. No sidebar.php, conditional logic, dynamic_sidebar() or PHP hooks execute.");
+                }
                 "get_search_form" if args.is_empty() => {
                     output.html.push_str("{{searchForm}}");
                     self.limit("get_search_form() uses the site-scoped native search form; custom searchform.php and filters are not executed.");

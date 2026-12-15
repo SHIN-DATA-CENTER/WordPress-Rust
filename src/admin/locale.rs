@@ -404,6 +404,13 @@ const JAPANESE: &[(&str, &str, &str)] = &[
     ("settings", "Full articles", "全文"),
     ("settings", "Excerpts only", "抜粋のみ"),
     ("settings", "Header menu", "ヘッダーメニュー"),
+    ("settings", "Sidebar pattern ID", "サイドバーのパターン ID"),
+    ("settings", "No sidebar", "サイドバーなし"),
+    (
+        "settings",
+        "Choose a published pattern or enter its ID. Use 0 to disable. Only layouts with {{sidebar}} show it.",
+        "公開済みパターンを選ぶか ID を入力します。0 で無効になります。{{sidebar}} を含むレイアウトにのみ表示します。",
+    ),
     ("settings", "Automatic page list", "自動の固定ページ一覧"),
     ("settings", "Homepage", "ホームページ"),
     ("settings", "Latest posts", "最新の投稿"),

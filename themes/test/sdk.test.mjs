@@ -12,6 +12,10 @@ for(const name of ['fieldnotes.ts','afterhours.js']){
     const pkg=build(resolve(here,'../examples/',name));
     assert.equal(pkg.replaceAll('\r','').trim(),readFileSync(dist,'utf8').replaceAll('\r','').trim());
     const input=JSON.parse(pkg);
+    for(const layout of Object.values(input.templates)){
+      assert.equal(layout.split('{{sidebar}}').length,2);
+      assert.ok(layout.indexOf('{{sidebar}}')>layout.indexOf('{{content}}'));
+    }
     // Only execute the two project-authored examples above. User input is never evaluated by the builder.
     const mod=await import('data:text/javascript;base64,'+Buffer.from(input.script).toString('base64'));
     let appended, toggled=false, printed=false;

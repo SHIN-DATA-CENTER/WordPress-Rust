@@ -52,6 +52,16 @@ form[data-busy] {opacity:.75;pointer-events:none}
 fieldset {padding:1rem;display:grid;gap:.5rem;border:1px solid var(--rule);border-radius:.5rem}
 legend {font-weight:600;font-size:.9rem}
 .site main,.mast,.foot {max-width:77rem;width:90%;margin-inline:auto}
+.wpr-widget-area {width:90%;max-width:77rem;margin:2.5rem auto;padding-block:1.65rem;border-block-start:1px solid var(--rule)}
+.wpr-widget-area > * + * {margin-block-start:1rem}
+.wpr-widget-area h2 {font:600 1.18rem/1.35 var(--serif);letter-spacing:normal}
+.wpr-widget-area h2:not(:first-child) {margin-block-start:2rem;padding-block-start:1.5rem;border-block-start:1px solid var(--rule)}
+.wpr-widget-area :is(input,select,table,video,img) {max-width:100%}
+@media (min-width:68rem) {
+  .wpr-site-frame:has(> .wpr-widget-area) {display:grid;grid-template-columns:minmax(0,1fr) minmax(16rem,24%);align-items:start;gap:clamp(2rem,4vw,4rem);max-width:77rem;width:90%;margin-inline:auto}
+  .wpr-site-frame:has(> .wpr-widget-area) > main,.wpr-site-frame > .wpr-widget-area {width:100%}
+  .wpr-site-frame > .wpr-widget-area {border-block-start:0;border-inline-start:1px solid var(--rule);padding-inline-start:1.6rem}
+}
 .mast,.foot,.mast nav,.pagination,.byline,.tags,.intro {display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
 .mast,.foot,.intro {justify-content:space-between}
 .wpr-converted :is(.wpr-theme-header,.wpr-theme-footer) > .wp-block-group {width:100%}

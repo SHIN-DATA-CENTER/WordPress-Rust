@@ -285,10 +285,8 @@ impl<'a, 'b> Renderer<'a, 'b> {
         if id <= 0 || self.refs.len() >= 6 || self.refs.contains(&id) {
             return Ok(());
         }
-        let stored = match posts::get(self.c.db, kind, id) {
-            Ok(p) if p.status == "publish" && !p.protected => p,
-            Ok(_) | Err(Fault(axum::http::StatusCode::NOT_FOUND, _, _)) => return Ok(()),
-            Err(e) => return Err(e),
+        let Some(stored) = published_reference(self.c, kind, id)? else {
+            return Ok(());
         };
         if stored.content.len() > self.remaining {
             return Err(Fault::bad("Reusable block too large."));
@@ -514,6 +512,39 @@ impl<'a, 'b> Renderer<'a, 'b> {
         self.add(&s)
     }
 }
+/// Nested synced patterns, navigation and a site-selected widget area must be
+/// safe for any visitor, even when an editor or a post-password holder is
+/// looking at the public page. A missing or unshared record contributes nothing.
+pub(crate) fn published_reference(c: &Ctx, kind: &str, id: i64) -> Result<Option<Post>> {
+    if id <= 0 {
+        return Ok(None);
+    }
+    match posts::get(c.db, kind, id) {
+        Ok(p) if p.status == "publish" && !p.protected => Ok(Some(p)),
+        Ok(_) | Err(Fault(axum::http::StatusCode::NOT_FOUND, _, _)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) fn sidebar(c: &Ctx) -> Result<String> {
+    let id = c.opt("sidebar_pattern", "0")?.parse().unwrap_or(0);
+    let Some(pattern) = published_reference(c, "wp_block", id)? else {
+        return Ok(String::new());
+    };
+    let markup = content(&c.anonymous(), &pattern)?;
+    if markup.trim().is_empty() {
+        return Ok(String::new());
+    }
+    let label = if c.opt("WPLANG", "en_US")? == "ja" {
+        "サイドバー"
+    } else {
+        "Sidebar"
+    };
+    Ok(format!(
+        r#"<aside class="wpr-widget-area" aria-label="{label}">{markup}</aside>"#
+    ))
+}
+
 /// Only navigation blocks can be selected for the global header. Ignore
 /// unsupported layouts rather than injecting unrelated article content.
 pub fn navigation(c: &Ctx, id: i64) -> Result<Option<String>> {

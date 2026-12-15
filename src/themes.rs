@@ -28,6 +28,7 @@ const SLOTS: &[&str] = &[
     "content",
     "navigation",
     "searchForm",
+    "sidebar",
     "loginOut",
     "siteLink",
     "siteLogo",
@@ -108,6 +109,7 @@ fn expand(input: &str, part: bool, mut replace: impl FnMut(&str) -> String) -> R
     let mut out = String::new();
     let mut remainder = input;
     let mut content_count = 0;
+    let mut sidebar_seen = false;
     let mut slot_count = 0;
     while let Some((left, rest)) = remainder.split_once("{{") {
         let (key, right) = rest
@@ -115,6 +117,14 @@ fn expand(input: &str, part: bool, mut replace: impl FnMut(&str) -> String) -> R
             .ok_or_else(|| Fault::bad("Unclosed theme slot."))?;
         if left.contains("}}") || !SLOTS.contains(&key) || left.rfind('<') > left.rfind('>') {
             return Err(Fault::bad("Unknown slot or slot inside an HTML tag."));
+        }
+        if key == "sidebar" {
+            if part || sidebar_seen {
+                return Err(Fault::bad(
+                    "Use {{sidebar}} at most once in a complete layout, not a header or footer part.",
+                ));
+            }
+            sidebar_seen = true;
         }
         content_count += usize::from(key == "content");
         slot_count += 1;
@@ -418,7 +428,7 @@ impl Active {
                 .and_then(|src| src.templates.get(view).map(String::as_str))
                 .or_else(|| {
                     (view == "index")
-                        .then_some(r#"{{header}}<main id="content">{{content}}</main>{{footer}}"#)
+                        .then_some(r#"{{header}}<div class="wpr-site-frame"><main id="content">{{content}}</main>{{sidebar}}</div>{{footer}}"#)
                 }),
         }
     }
@@ -432,10 +442,17 @@ impl Active {
             view,
             choice.map(|item| item.layout.as_str()),
         )?;
+        // Do not load or render pattern content in layouts without this slot.
+        let sidebar = if template.contains("{{sidebar}}") {
+            crate::blocks::sidebar(c)?
+        } else {
+            String::new()
+        };
         let fill = |key: &str| match key {
             "header" => f.header.into(),
             "navigation" => f.navigation.into(),
             "searchForm" => f.search_form.into(),
+            "sidebar" => sidebar.clone(),
             "loginOut" => f.account_link.into(),
             "content" => f.content.into(),
             // A converted 404 can already have a search inside its main

@@ -3,12 +3,12 @@ export const theme = {
   apiVersion: 1,
   slug: 'afterhours',
   name: 'After Hours',
-  version: '1.0.0',
+  version: '1.1.0',
   author: 'WordPress-Rust',
   description: 'A nocturnal magazine with a one-click print layout.',
   templates: {
-    index: `<div class="night"><div class="night-strip">AFTER HOURS · {{year}}</div>{{header}}<main id="content">{{content}}</main>{{footer}}</div>`,
-    single: `<div class="night"><div class="night-strip">LONG READ · {{year}}</div>{{header}}<main id="content">{{content}}</main>{{footer}}</div>`
+    index: `<div class="night"><div class="night-strip">AFTER HOURS · {{year}}</div>{{header}}<div class="wpr-site-frame"><main id="content">{{content}}</main>{{sidebar}}</div>{{footer}}</div>`,
+    single: `<div class="night"><div class="night-strip">LONG READ · {{year}}</div>{{header}}<div class="wpr-site-frame"><main id="content">{{content}}</main>{{sidebar}}</div>{{footer}}</div>`
   },
   style: `
     body.afterhours {color-scheme:dark;--paper:#17172a;--ink:#fff6e7;--accent:#ffb979;--muted:#cdc3e1;--surface:#25243e;--rule:#4e4c69;--tint:#3f3854;--accent-text:#1d1c30}

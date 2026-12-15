@@ -3,14 +3,14 @@ export const theme = {
   apiVersion: 1,
   slug: 'fieldnotes',
   name: 'Fieldnotes',
-  version: '1.0.0',
+  version: '1.1.0',
   author: 'WordPress-Rust',
   description: 'An airy journal in moss and ink, with a reading-width toggle.',
   templates: {
     index: `<div class="fieldnotes"><header class="field-mast"><div>{{siteLink}}</div><nav>{{navigation}}</nav></header>
-      <main id="content"><div class="field-label">THE JOURNAL · {{year}}</div>{{content}}</main>{{footer}}</div>`,
+      <div class="wpr-site-frame"><main id="content"><div class="field-label">THE JOURNAL · {{year}}</div>{{content}}</main>{{sidebar}}</div>{{footer}}</div>`,
     single: `<div class="fieldnotes"><header class="field-mast">{{siteLink}}<nav>{{navigation}}</nav></header>
-      <main id="content"><div class="field-label">FIELD NOTES · {{year}}</div>{{content}}</main>{{footer}}</div>`
+      <div class="wpr-site-frame"><main id="content"><div class="field-label">FIELD NOTES · {{year}}</div>{{content}}</main>{{sidebar}}</div>{{footer}}</div>`
   },
   style: `
     body.fieldnotes { --paper:#f5f2e9; --ink:#243323; --accent:#3c603f; --rule:#c4cbb9 }

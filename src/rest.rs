@@ -186,6 +186,7 @@ pub fn settings(c: &Ctx) -> Result<Value> {
         "page_on_front",
         "page_for_posts",
         "primary_navigation",
+        "sidebar_pattern",
     ] {
         result[name] = json!(c.opt(name, "0")?.parse::<i64>().map_err(Fault::internal)?)
     }
@@ -242,6 +243,15 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                 }
                 "site_logo" | "site_icon" => {
                     crate::media::branding::set(c.db, key, d.number(key, -1)?)?
+                }
+                "sidebar_pattern" => {
+                    let id = d.number(key, -1)?;
+                    if id != 0 && crate::blocks::published_reference(c, "wp_block", id)?.is_none() {
+                        return Err(Fault::bad(
+                            "Choose a published synced pattern, or 0 to disable the sidebar.",
+                        ));
+                    }
+                    db::set(c.db, key, &id.to_string())?;
                 }
                 "primary_navigation" => {
                     let id = d.number(key, 0)?;

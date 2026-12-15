@@ -117,7 +117,7 @@ async fn theme_activation_public_render_persistence_and_recovery() {
     );
     site.visit(original).await.expect(404);
     let mut update: Value = serde_json::from_str(JS).unwrap();
-    update["version"] = json!("1.0.1");
+    update["version"] = json!("1.1.1");
     Package::parse(&update.to_string())
         .unwrap()
         .install(&db, true)
@@ -128,7 +128,7 @@ async fn theme_activation_public_render_persistence_and_recovery() {
             .iter()
             .find(|p| p["stylesheet"] == "afterhours")
             .unwrap()["version"],
-        "1.0.1"
+        "1.1.1"
     );
     themes::rollback(&db, "afterhours").unwrap();
     assert_eq!(
@@ -137,7 +137,7 @@ async fn theme_activation_public_render_persistence_and_recovery() {
             .iter()
             .find(|p| p["stylesheet"] == "afterhours")
             .unwrap()["version"],
-        "1.0.0"
+        "1.1.0"
     );
     assert!(themes::activate(&db, "not-installed").is_err());
     assert_eq!(themes::active(&db).unwrap().slug, "afterhours");
@@ -198,7 +198,7 @@ fn cli_install_activate_and_restore_a_builtin() {
     run(&["check", file.to_str().unwrap()]);
     run(&["install", file.to_str().unwrap()]);
     run(&["activate", "fieldnotes"]);
-    assert!(run(&["list"]).contains("fieldnotes\t1.0.0\tactive"));
+    assert!(run(&["list"]).contains("fieldnotes\t1.1.0\tactive"));
     run(&["activate", "paper"]);
     assert!(run(&["list"]).contains("paper\t0.1.0\tactive"));
 }
