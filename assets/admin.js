@@ -879,7 +879,7 @@
       ${size('content','Content width (px)',item.settings.layout?.contentSize,320,1800)}
       ${size('wide','Wide width (px)',item.settings.layout?.wideSize,480,2400)}</div>` :
       `<p>${part?'Parts cannot contain {{content}}.':'Use exactly one {{content}} slot.'} Choose structural HTML with slots, or supported WordPress blocks. Check the normalized layout before saving.</p>
-      <div class="actions">${['siteLink','siteLogo','siteLogoImage','siteTitle','siteDescription','navigation','year',...(part?[]:['header','content','footer'])].map(k=>button('slot:'+k,'+ '+k)).join('')}</div>
+      <div class="actions">${['siteLink','siteLogo','siteLogoImage','siteTitle','siteDescription','navigation','searchForm','pageTitle','year',...(part?[]:['header','content','footer'])].map(k=>button('slot:'+k,'+ '+k)).join('')}</div>
       ${textarea('content','Template source',item.content.raw,13)}
       <details id="compiled"><summary>Normalized layout</summary><pre>${e(item.content.rendered)}</pre></details>`;
     const versions=history.length?'<h2>Revisions</h2>'+table(['Version','Saved','Source',''],history.map(v=>row([

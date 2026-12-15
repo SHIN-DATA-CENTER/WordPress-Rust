@@ -99,9 +99,17 @@ fn resource_page(
     let header = format!(
         r#"<header class="mast">{identity}<nav aria-label="Pages">{nav}<a href="{root}/feed/">RSS ↗</a></nav></header>"#
     );
+    let (search_label, placeholder, action) = if lang == "ja" {
+        ("検索", "記事を検索", "検索")
+    } else {
+        ("Search", "Find a story", "Go")
+    };
+    let search_form = format!(
+        r#"<form class="wp-block-search" method="get" action="{root}/" role="search"><label>{search_label}<input name="s" type="search" placeholder="{placeholder}" required></label><button>{action}</button></form>"#
+    );
     let footer = format!(
         r#"<footer class="foot"><div><strong>{site}</strong><p>{desc}</p><a href="{root}/wp-admin/">Site admin</a></div>
-<form method="get" action="{root}/" role="search"><label>Search<input name="s" type="search" placeholder="Find a story" required></label><button>Go</button></form></footer>"#
+{search_form}</footer>"#
     );
     let page_layout = theme.render(
         c,
@@ -111,6 +119,7 @@ fn resource_page(
             content: main,
             footer: &footer,
             navigation: &nav,
+            search_form: &search_form,
             site_link: &site_link,
             site_logo: &site_logo,
             site_logo_image: &logo_image,

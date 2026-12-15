@@ -36,6 +36,7 @@ const SLOTS: &[&str] = &[
     "footer",
     "content",
     "navigation",
+    "searchForm",
     "siteLink",
     "siteLogo",
     "siteLogoImage",
@@ -56,6 +57,8 @@ pub struct Package {
     author: String,
     description: String,
     templates: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    parts: BTreeMap<String, String>,
     style: String,
     script: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -73,6 +76,7 @@ pub struct Fragments<'a> {
     pub content: &'a str,
     pub footer: &'a str,
     pub navigation: &'a str,
+    pub search_form: &'a str,
     pub site_link: &'a str,
     pub site_logo: &'a str,
     pub site_logo_image: &'a str,
@@ -162,6 +166,21 @@ pub(crate) fn clean_template(input: &str, part: bool) -> Result<String> {
     expand(&clean, part, |_| String::new())?;
     Ok(clean)
 }
+/// Package parts are leaves. They cannot refer to one another or to a
+/// previous revision; otherwise replacing a part would be ambiguous.
+pub(crate) fn clean_package_part(input: &str) -> Result<String> {
+    let clean = clean_template(input, true)?;
+    if clean.contains("{{header}}")
+        || clean.contains("{{footer}}")
+        || clean.contains("<main")
+        || crate::data::plain_html(&clean).trim().is_empty()
+    {
+        return Err(Fault::bad(
+            "Provide visible part markup or a site slot, without a main region or other template parts.",
+        ));
+    }
+    Ok(clean)
+}
 pub(crate) fn asset_mime(name: &str, bytes: &[u8]) -> Result<&'static str> {
     let (stem, ext) = name
         .rsplit_once('.')
@@ -206,6 +225,12 @@ impl Package {
         }
         for layout in p.templates.values_mut() {
             *layout = clean_layout(layout)?
+        }
+        for (area, part) in &mut p.parts {
+            if !matches!(area.as_str(), "header" | "footer") {
+                return Err(Fault::bad("Package parts must be named header or footer."));
+            }
+            *part = clean_package_part(part)?;
         }
         if p.style.is_empty()
             || p.script.is_empty()
@@ -353,8 +378,15 @@ pub fn catalog(db: &Connection) -> Result<Vec<Value>> {
 impl Active {
     pub(crate) fn exact(&self, view: &str) -> Option<&str> {
         match view {
-            "header" => Some("{{header}}"),
-            "footer" => Some("{{footer}}"),
+            "header" | "footer" => self
+                .source
+                .as_ref()
+                .and_then(|src| src.parts.get(view).map(String::as_str))
+                .or(Some(if view == "header" {
+                    "{{header}}"
+                } else {
+                    "{{footer}}"
+                })),
             _ => self
                 .source
                 .as_ref()
@@ -370,6 +402,7 @@ impl Active {
         let fill = |key: &str| match key {
             "header" => f.header.into(),
             "navigation" => f.navigation.into(),
+            "searchForm" => f.search_form.into(),
             "content" => f.content.into(),
             "footer" => f.footer.into(),
             "siteLink" => f.site_link.into(),

@@ -8,6 +8,8 @@ interface WprTheme {
   author: string;
   description: string;
   templates: {index:string} & Partial<Record<Exclude<WprView,'index'>, string>>;
+  /** Shared structural fragments. Site-editor overrides take precedence. */
+  parts?: Partial<Record<'header' | 'footer', string>>;
   style: string;
   assets?: Record<string,string>;
   notice?: string;

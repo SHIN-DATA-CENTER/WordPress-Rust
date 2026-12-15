@@ -73,6 +73,17 @@ async fn pinned_default_block_theme_converts_without_php_and_serves_its_font() {
     let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(report["source_theme"], "Ipsum");
     assert_eq!(report["source_kind"], "block");
+    assert_eq!(
+        report["block_template_parts"]["header"],
+        "parts/header.html"
+    );
+    assert!(
+        report["inline_template_parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "parts/search-bar.html")
+    );
     assert_eq!(report["partial"], true);
     assert_eq!(report["installable"], true);
     assert!(report["templates"]["single"].is_string());
@@ -107,6 +118,11 @@ async fn pinned_default_block_theme_converts_without_php_and_serves_its_font() {
     assert!(
         front.contains("wpr-converted")
             && front.contains("site wp-ipsum")
+            && front.contains("wpr-theme-header")
+            && front.contains("wp-block-navigation")
+            && front.contains("wp-block-search")
+            && front.contains("Designed with WordPress")
+            && front.matches("role=\"search\"").count() == 1
             && front.contains("Hello world!")
             && !front.contains("<?php")
     );
@@ -259,6 +275,25 @@ async fn every_pinned_theme_yields_an_activatable_review_copy_without_source_exe
             reference_count += report.resolved_template_parts.len();
             if report.recovered_style_rules > 0 {
                 recovered += 1;
+            }
+        } else {
+            assert_eq!(report.block_template_parts["header"], "parts/header.html");
+            assert_eq!(
+                report
+                    .block_template_parts
+                    .get("footer")
+                    .map(String::as_str),
+                Some("parts/footer.html"),
+                "{}: {:?}",
+                report.slug,
+                report.limitations
+            );
+            if report.slug == "wp-twentytwentytwo" {
+                assert!(
+                    report
+                        .legacy_array_patterns
+                        .contains("inc/patterns/footer-default.php")
+                );
             }
         }
         let package = Package::parse(&result.package).unwrap();

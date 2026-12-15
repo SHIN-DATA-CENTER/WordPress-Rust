@@ -49,16 +49,31 @@ Start with `themes/examples/fieldnotes.ts` or `themes/examples/afterhours.js`; c
 
 ### Rust server-rendered layout
 
-`templates.index` is mandatory. Optional views: `front`, `archive`, `search`, `single`, `page`, `attachment`. Front/search fall back to archive, pages/attachments to single, then index. `notFound` is reserved. Templates are restricted structural HTML; no executable tags, inline event handlers, forms, styles, remote embeds or template code. Unknown structural elements and attributes may be stripped. Use a `main` element with `id="content"` for accessibility. The following text slots are substituted once; never put them in HTML attributes:
+`templates.index` is mandatory. Optional views: `front`, `archive`, `search`, `single`, `page`, `attachment`, `notFound`. Front/search fall back to archive, pages/attachments to single, then index. `notFound` uses index as a fallback and preserves HTTP 404. Templates are restricted structural HTML; no executable tags, inline event handlers, forms, styles, remote embeds or template code. Unknown structural elements and attributes may be stripped. Use a `main` element with `id="content"` for accessibility. The following text slots are substituted once; never put them in HTML attributes:
 
 | Slot | Result |
 |---|---|
 | `{{content}}` | Required **exactly once**, the server-rendered list or article, including applicable forms |
-| `{{header}}`, `{{footer}}` | Built-in accessible site chrome |
+| `{{header}}`, `{{footer}}` | Site override → package part → built-in chrome |
+| `{{searchForm}}` | A native GET form (`s`) with a localized label, submitted to the current site's root |
 | `{{siteLink}}`, `{{navigation}}` | Site home anchor and [selected menu list](CLASSIC-MENUS.md) (fallback: published page anchors). Place the navigation slot inside a `nav` landmark, not inside another `ul`. |
 | `{{siteLogo}}`, `{{siteLogoImage}}` | [Site identity](OPERATIONS.md#site-logo-and-icon): home-linked logo or just its image; both empty if none |
 | `{{siteTitle}}`, `{{siteDescription}}`, `{{pageTitle}}` | Escaped text |
 | `{{year}}` | UTC year |
+
+### Shared parts
+
+Both TypeScript and JavaScript can provide `parts.header` and/or `parts.footer` alongside `templates`. No migration is needed for older v1 packages. Example properties inside a literal theme definition:
+
+```ts
+templates: { index: '{{header}}<main id="content">{{content}}</main>{{footer}}' },
+parts: {
+  header: '<header class="mast">{{siteLink}}<nav>{{navigation}}</nav></header>',
+  footer: '<footer class="foot"><span>{{siteTitle}} · {{year}}</span>{{searchForm}}</footer>',
+},
+```
+
+A part must have displayable text or a site slot. Package parts are leaves: no `main` region, `{{content}}`, `{{header}}` or `{{footer}}`. Each uses the same structural allowlist, 64 KiB and 48-slot bounds as a view. No arbitrary form HTML is accepted. A template must reference a part to show it. The [Site Editor](SITE-EDITOR.md) saves overrides by site and theme; reset returns to the currently active package part or native fallback.
 
 This is real Rust-side template composition plus browser enhancement, **not** server-side JS rendering, a PHP interpreter or complete WordPress template hierarchy. CSS follows the base stylesheet, with a slug class on the public body. Keep styles scoped. The optional `assets` map holds base64-encoded PNG, JPEG, WebP or WOFF2 files under simple lowercase filenames such as `body-font.woff2`; use relative CSS URLs. Optional `notice` text travels with the bundle. The package limit is 1 MiB, with a 256 KiB stylesheet, 512 KiB script, 64 KiB per view and up to 48 slot references per view.
 
@@ -68,4 +83,4 @@ This is real Rust-side template composition plus browser enhancement, **not** se
 
 ## Test evidence
 
-`tests/themes.rs` exercises actual CLI package checks, installation, persisted activation, admin REST changes, SSR, CSS/JS retrieval and MIME types, unknown-path rejection, version rollback and safe fallback. `themes/test/sdk.test.mjs` rebuilds both shipped examples, compares the generated packages, and exercises their client hooks using a minimal DOM double. This is not a screenshot or an audit of third-party code.
+`tests/theme_parts.rs` covers part resolution, editor override/reset, scoped search and legacy/child conversion. `tests/themes.rs` exercises actual CLI package checks, installation, persisted activation, admin REST changes, SSR, CSS/JS retrieval and MIME types, unknown-path rejection, version rollback and safe fallback. `themes/test/sdk.test.mjs` rebuilds both shipped examples, compares the generated packages, and exercises their client hooks using a minimal DOM double. This is not a screenshot or an audit of third-party code.

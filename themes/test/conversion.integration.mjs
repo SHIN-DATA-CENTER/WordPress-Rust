@@ -33,6 +33,13 @@ for(const name of fixtures) {
         assert.ok(report.installable && report.partial);
         assert.match(report.slug,/^[a-z0-9-]+$/);
         const original=JSON.parse(readFileSync(join(output,report.slug+'.wpr.json'),'utf8'));
+        if (report.source_kind === 'block') {
+          assert.equal(report.block_template_parts.header, 'parts/header.html');
+          assert.equal(report.block_template_parts.footer, 'parts/footer.html');
+          assert.ok(original.parts.footer.includes('<footer'));
+          assert.ok(original.parts.header.includes('{{siteLink}}'));
+          if (name === 'ipsum') assert.ok(original.templates.index.includes('{{searchForm}}'));
+        }
         const compiled=join(output,'rebuilt.wpr.json');
         const rebuilt=JSON.parse(build(join(output,report.slug+'.'+extension),compiled));
         const {script,...actual}=rebuilt;
@@ -56,6 +63,8 @@ test('explicit Ipsum child and selected parent variations survive the TS and JS 
     const parent=join(root,'wp-content','themes','ipsum');
     const child=join(temp.path,'coast');
     mkdirSync(join(child,'templates'),{recursive:true});
+    mkdirSync(join(child,'parts'));
+    writeFileSync(join(child,'parts','header.html'),'<p>Harbour office</p><!-- wp:site-title /--><!-- wp:search /-->');
     writeFileSync(join(child,'style.css'),'/*\nTheme Name: Coast\nTemplate: ipsum\nText Domain: coast\nLicense: GPL-2.0-or-later\n*/\n.child-article {color:#172845}');
     writeFileSync(join(child,'templates','single.html'),'<section class="child-article"><!-- wp:post-content /--></section>');
     const invoke=(...args)=>execFileSync(program,['theme',...args],{
@@ -72,6 +81,10 @@ test('explicit Ipsum child and selected parent variations survive the TS and JS 
       const file=join(output,'rebuilt.wpr.json');
       const compiled=JSON.parse(build(join(output,report.slug+'.'+extension),file));
       assert.deepEqual(compiled.templates,generated.templates);
+      assert.ok(report.child_overrides.includes('parts/header.html'));
+      assert.deepEqual(compiled.parts,generated.parts);
+      assert.match(compiled.parts.header,/Harbour office/);
+      assert.ok(compiled.parts.header.includes('{{searchForm}}'));
       assert.equal(compiled.style,generated.style);
       assert.match(compiled.style,/#ecf7fe/);
       assert.match(compiled.templates.single,/child-article/);

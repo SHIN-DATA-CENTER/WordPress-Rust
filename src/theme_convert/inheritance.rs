@@ -93,11 +93,11 @@ impl Source {
                 "Expected one named standalone parent, not a nested child theme.",
             ));
         }
-        let block = parent.owns("templates/index.html");
+        let block = parent.block_file(false, "index").is_some();
         if !block && !parent.owns("index.php") {
             return Err(Fault::bad("Parent is missing an index template."));
         }
-        if !block && self.owns("templates/index.html") {
+        if !block && self.block_file(false, "index").is_some() {
             return Err(Fault::bad(
                 "Switching a classic parent to block templates needs manual migration.",
             ));
@@ -119,9 +119,38 @@ impl Source {
             let is_template =
                 name.ends_with(".php") && name != "functions.php" && !name.starts_with("inc/")
                     || name.ends_with(".html")
-                        && ["parts/", "patterns/", "templates/"]
-                            .iter()
-                            .any(|start| name.starts_with(start));
+                        && [
+                            "parts/",
+                            "patterns/",
+                            "templates/",
+                            "block-template-parts/",
+                            "block-templates/",
+                        ]
+                        .iter()
+                        .any(|start| name.starts_with(start));
+            // Child and parent can use different generations of folder
+            // names. Compare active templates by logical slug, not only path.
+            if let Some((dir, base)) = name
+                .strip_suffix(".html")
+                .and_then(|path| path.split_once('/'))
+                && matches!(
+                    dir,
+                    "parts" | "templates" | "block-template-parts" | "block-templates"
+                )
+            {
+                let part = matches!(dir, "parts" | "block-template-parts");
+                if parent.block_file(part, base).as_deref() == Some(name) {
+                    if let Some(replacement) = self.block_file(part, base) {
+                        report.child_overrides.insert(replacement);
+                        continue;
+                    }
+                    if self.owns(name) {
+                        return Err(Fault::bad(
+                            "An inactive child folder shadows a parent template. Remove mixed folder names in a separate source copy.",
+                        ));
+                    }
+                }
+            }
             if self.owns(name) {
                 if is_template {
                     report.child_overrides.insert(name.clone());

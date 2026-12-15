@@ -54,6 +54,12 @@ legend {font-weight:600;font-size:.9rem}
 .site main,.mast,.foot {max-width:77rem;width:90%;margin-inline:auto}
 .mast,.foot,.mast nav,.pagination,.byline,.tags,.intro {display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
 .mast,.foot,.intro {justify-content:space-between}
+.wpr-converted :is(.wpr-theme-header,.wpr-theme-footer) > .wp-block-group {width:100%}
+.wpr-converted .wpr-part-flex,.wpr-converted .wp-block-navigation,.site .wp-block-search {display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
+.wpr-converted .wpr-part-flex {justify-content:space-between}
+.site .wp-block-search {max-width:100%;padding-block:.6rem}
+.site .wp-block-search label,.site .wp-block-search input {max-width:100%;min-width:0}
+.site .wp-block-search input {margin-inline-start:.5rem}
 .mast {padding:2rem 0;border-bottom:1px solid var(--ink)}
 .mast a,.foot a,.story h2 a,.byline a,.tags a {color:inherit;text-decoration:none}
 .mast a:hover,.foot a:hover,.story h2 a:hover,.byline a:hover,.tags a:hover {text-decoration:underline}

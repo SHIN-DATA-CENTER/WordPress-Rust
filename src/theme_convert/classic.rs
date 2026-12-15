@@ -146,6 +146,9 @@ fn skeleton(html: &str) -> Result<String> {
     if before.contains("{{navigation}}") {
         out.push_str("{{navigation}}");
     }
+    if before.contains("{{searchForm}}") {
+        out.push_str("{{searchForm}}");
+    }
     out.push_str("<main id=\"content\">");
     let mut count = 0;
     for (_, class) in stack {
@@ -159,6 +162,9 @@ fn skeleton(html: &str) -> Result<String> {
     out.push_str("</main>");
     if after.contains("{{navigation}}") {
         out.push_str("{{navigation}}");
+    }
+    if after.contains("{{searchForm}}") {
+        out.push_str("{{searchForm}}");
     }
     if after.contains("{{footer}}") {
         out.push_str("{{footer}}");
@@ -254,6 +260,10 @@ impl Analyzer {
                 "get_header" => output.html.push_str("{{header}}"),
                 "get_footer" => output.html.push_str("{{footer}}"),
                 "wp_nav_menu" => output.html.push_str("{{navigation}}"),
+                "get_search_form" if args.is_empty() => {
+                    output.html.push_str("{{searchForm}}");
+                    self.limit("get_search_form() uses the site-scoped native search form; custom searchform.php and filters are not executed.");
+                }
                 "the_custom_logo" if args.is_empty() => output.html.push_str("{{siteLogo}}"),
                 "the_content" | "the_excerpt" => output.emit(self, &slot("content")),
                 "get_template_part" => {

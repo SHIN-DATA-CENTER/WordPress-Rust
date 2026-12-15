@@ -2,6 +2,8 @@
 //! No PHP engine, Node process, package-manager hooks, downloads or executable source loading.
 mod classic;
 mod inheritance;
+mod parts;
+mod patterns;
 mod style;
 use crate::{
     auth,
@@ -59,6 +61,9 @@ pub struct Report {
     pub partial: bool,
     pub templates: BTreeMap<String, String>,
     pub excluded_templates: BTreeSet<String>,
+    pub block_template_parts: BTreeMap<String, String>,
+    pub inline_template_parts: BTreeSet<String>,
+    pub legacy_array_patterns: BTreeSet<String>,
     pub converted_assets: BTreeMap<String, String>,
     pub resolved_template_parts: BTreeSet<String>,
     pub unresolved_template_parts: BTreeSet<String>,
@@ -93,6 +98,7 @@ struct Source {
     root: PathBuf,
     files: BTreeMap<String, PathBuf>,
     parent: Option<Box<Source>>,
+    legacy_folders: bool,
 }
 impl Source {
     fn new(input: &Path) -> Result<Self> {
@@ -104,6 +110,7 @@ impl Source {
             root: root.clone(),
             files: BTreeMap::new(),
             parent: None,
+            legacy_folders: false,
         };
         let mut remaining = MAX_FILES;
         s.scan(&root, 0, &mut remaining)?;
@@ -130,6 +137,9 @@ impl Source {
                 return Err(Fault::bad("Invalid theme path."));
             }
             if meta.is_dir() {
+                if depth == 0 && matches!(name, "block-templates" | "block-template-parts") {
+                    self.legacy_folders = true;
+                }
                 if !matches!(name, ".git" | ".svn" | "node_modules" | "vendor") {
                     self.scan(&path, depth + 1, remaining)?
                 }
@@ -236,6 +246,9 @@ impl Analyzer {
             if let Some(local) = LOCALIZE.captures(src) {
                 return esc(&local[1]);
             }
+            if let Some(text) = self.credit(src, "printf") {
+                return text;
+            }
             self.report.dynamic_php.insert(file.into());
             String::new()
         })
@@ -291,11 +304,24 @@ impl Analyzer {
             };
             let slug = attrs["slug"].as_str().unwrap_or("");
             let mapped = match kind.as_str() {
+                "group" if attrs["layout"]["type"] == "flex" => {
+                    parts::flex_group(self.blocks(inner)?)
+                }
                 "group" | "columns" | "column" | "paragraph" | "heading" | "spacer"
                 | "separator" | "list" | "list-item" | "quote" | "row" | "stack" | "html" => {
                     self.blocks(inner)?
                 }
-                "site-title" => slot("siteLink"),
+                "site-title" => slot(if attrs["isLink"] == false {
+                    "siteTitle"
+                } else {
+                    "siteLink"
+                }),
+                "search" if inner.is_empty() && attrs.get("query").is_none() => {
+                    if attrs.as_object().is_some_and(|v| !v.is_empty()) {
+                        self.limit("Search uses the native site-scoped form; source labels, button layout and sticky/overlay behavior are not reproduced.");
+                    }
+                    slot("searchForm")
+                }
                 "site-logo" => {
                     if attrs.get("width").is_some() || attrs["linkTarget"] == "_blank" {
                         self.limit("Site logo uses native theme sizing and same-tab links.");
@@ -309,9 +335,9 @@ impl Analyzer {
                 "site-tagline" => slot("siteDescription"),
                 "navigation" | "page-list" => {
                     self.limit(
-                        "Navigation uses local published pages; source menu IDs are not imported.",
+                        "Navigation uses the active local primary menu or published pages; source menu IDs and overlay scripts are not imported.",
                     );
-                    slot("navigation")
+                    r#"<nav class="wp-block-navigation">{{navigation}}</nav>"#.into()
                 }
                 "query" | "post-template" => {
                     self.scan_inner(inner);
@@ -334,33 +360,12 @@ impl Analyzer {
                     );
                     String::new()
                 }
-                "template-part" => {
-                    if slug.starts_with("header") {
-                        self.limit("Header uses the native site link and page navigation.");
-                        slot("header")
-                    } else if slug.starts_with("footer") {
-                        self.limit("Footer uses the native site footer including search.");
-                        slot("footer")
-                    } else if slug == "search-bar" {
-                        self.limit(
-                            "Sticky search is replaced by the search form in the native footer.",
-                        );
-                        String::new()
-                    } else if !slug.is_empty()
-                        && self.src.files.contains_key(&format!("parts/{slug}.html"))
-                    {
-                        self.pattern(&format!("parts/{slug}.html"))?
-                    } else {
-                        self.report
-                            .unsupported_blocks
-                            .insert(format!("template-part:{slug}"));
-                        String::new()
-                    }
-                }
+                "template-part" => self.part_reference(slug, attrs),
                 "pattern" => {
                     let name = slug.rsplit('/').next().unwrap_or("");
                     let php = format!("patterns/{name}.php");
                     let html = format!("patterns/{name}.html");
+                    let legacy = format!("inc/patterns/{name}.php");
                     if name.contains("comments") && self.body {
                         self.limit(
                             "Comment patterns are consolidated into the native comment form.",
@@ -375,6 +380,8 @@ impl Analyzer {
                         self.pattern(&php)?
                     } else if self.src.files.contains_key(&html) {
                         self.pattern(&html)?
+                    } else if self.src.files.contains_key(&legacy) {
+                        self.pattern(&legacy)?
                     } else {
                         self.report
                             .unsupported_blocks
@@ -409,9 +416,21 @@ impl Analyzer {
             let raw = self.src.read(file)?;
             self.remaining = self
                 .remaining
-                .checked_sub(raw.len())
+                .checked_sub(raw.len().max(128))
                 .ok_or_else(|| Fault::bad("Theme pattern expansion budget exceeded."))?;
-            let text = self.php_literal(&raw, file);
+            let text = if file.starts_with("inc/patterns/") {
+                let Some(text) = self.legacy_pattern(&raw) else {
+                    self.report.dynamic_php.insert(file.to_owned());
+                    self.report
+                        .unsupported_blocks
+                        .insert(format!("pattern:{file}"));
+                    return Ok(String::new());
+                };
+                self.report.legacy_array_patterns.insert(file.to_owned());
+                text
+            } else {
+                self.php_literal(&raw, file)
+            };
             if text.contains("<?") {
                 return Err(Fault::bad("Unclosed PHP template section."));
             }
@@ -435,7 +454,10 @@ impl Analyzer {
             ("attachment", "attachment"),
         ] {
             let name = if block {
-                format!("templates/{source}.html")
+                let Some(path) = self.src.block_file(false, source) else {
+                    continue;
+                };
+                path
             } else {
                 format!("{source}.php")
             };
@@ -475,7 +497,8 @@ impl Analyzer {
             }
         }
         for file in self.src.files.keys() {
-            if (file.starts_with("templates/") && file.ends_with(".html")
+            if ((file.starts_with("templates/") || file.starts_with("block-templates/"))
+                && file.ends_with(".html")
                 || !block
                     && file.ends_with(".php")
                     && !file.contains('/')
@@ -721,10 +744,10 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
     }
     let mut inheritance = Report::default();
     let parent_css = src.parent_overlay(&css, opts.parent.as_deref(), &mut inheritance)?;
-    let block = src.files.contains_key("templates/index.html");
+    let block = src.block_file(false, "index").is_some();
     if !block && !src.files.contains_key("index.php") {
         return Err(Fault::bad(
-            "Expected templates/index.html or a classic index.php.",
+            "Expected templates/index.html, legacy block-templates/index.html, or a classic index.php.",
         ));
     }
     let textdomain = fallback(header(&css, "Text Domain"), &name);
@@ -773,6 +796,11 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
     }
     state.check_dependencies()?;
     let layouts = state.layouts(block);
+    let parts = if block {
+        state.shared_parts(&layouts)
+    } else {
+        BTreeMap::new()
+    };
     let mapped = state.style_tokens(opts)?;
     let inherited = if let Some(parent) = parent_css.as_deref() {
         state.css(parent, true)
@@ -795,6 +823,9 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
         "version":short(&fallback(header(&css,"Version"),"1.0.0"),20),
         "templates":layouts,"style":format!("/* WordPress-Rust conversion: {id} */\n{stylesheet}\n{mapped}"),"notice":notice
     });
+    if !parts.is_empty() {
+        spec["parts"] = json!(parts);
+    }
     if !state.assets.is_empty() {
         spec["assets"] = json!(state.assets)
     }

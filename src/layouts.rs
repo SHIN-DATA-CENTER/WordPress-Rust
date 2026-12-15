@@ -163,6 +163,9 @@ fn translate(nodes: &[Block], out: &mut String) -> Result<()> {
                 "navigation" | "page-list" if inner.is_empty() && attrs.get("ref").is_none() => {
                     out.push_str("<nav>{{navigation}}</nav>")
                 }
+                "search" if inner.is_empty() && attrs.get("query").is_none() => {
+                    out.push_str("{{searchForm}}")
+                }
                 "post-content" if inner.is_empty() => out.push_str("{{content}}"),
                 "query" if inner.is_empty() && attrs.get("query").is_none() => {
                     out.push_str("{{content}}")

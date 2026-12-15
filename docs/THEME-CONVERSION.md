@@ -13,7 +13,8 @@ wordpress-rust theme convert wp-content/themes/ipsum --dry-run
 - `templates` / `excluded_templates`: 採用されたビューと未移植テンプレート
 - `mapped_blocks` / `unsupported_blocks`: ネイティブ表示へ統合した機能と未対応ブロック。マッピングは属性・並び・クエリ条件を含む完全再現ではありません。
 - `php_hooks` / `dynamic_php` / `excluded_scripts`: 手作業で再実装する必要のある連携、動的コード、元スクリプト。静的検出なので網羅性は保証されません。
-- `resolved_template_parts` / `unresolved_template_parts`: 参照元 → 本文を確認した PHP 部品と、採用できなかった部品・理由
+- `resolved_template_parts` / `unresolved_template_parts`: 採用したクラシック部品の参照と、採用できなかったクラシック／ブロック部品。代替や理由は `limitations` に記録します。
+- `block_template_parts`: 共通部品として移行したヘッダーとフッターの元ファイル。`inline_template_parts` は各画面に直接展開した名前付き部品、`legacy_array_patterns` は旧形式の配列から読み取れた静的パターンです。
 - `recovered_style_rules`: 元 CSS を直接使用できない場合に抽出した、色・書体などの静的セレクター数。ゼロの場合は元 CSS や生成したテーマトークンの扱いも確認してください。
 - `converted_assets`: バンドルした画像・フォントの元ファイルと生成後の名前
 - `limitations` / `fatal`: 近似・省略箇所、および変換を完了できない理由
@@ -94,7 +95,10 @@ Rust のテストでは全件を一時 DB にインストール・有効化し�
 
 ## 対応範囲と制約
 
-- ブロックテーマ: `templates/index.html`、ローカルのパターン参照、構造ブロック、記事・一覧・ナビゲーション、限定的な `theme.json` の配色・幅・タイポグラフィをマッピング。ヘッダー、フッター、複雑なクエリ内のレイアウトは Rust 側の表現に置換します。
+- ブロックテーマ: `templates/index.html`、ローカルのパターン参照、構造ブロック、記事・一覧・ナビゲーション、限定的な `theme.json` の配色・幅・タイポグラフィをマッピング。複雑なクエリ内のレイアウトは Rust 側の表現に置換します。
+- [テンプレート部品](https://developer.wordpress.org/themes/templates/template-parts/): `parts/header.html` と `parts/footer.html` の構造・静的テキスト・対応するブロックを [v1 パッケージ](THEMES.md#shared-parts) の共通部品にします。サイトエディターで上書き・リセットできます。別名の部品は対応可能な場合だけ画面に直接展開します。再帰・空の結果・メイン本文を含む共通部品では標準部品に戻し、手動確認対象として記録します。
+- [旧フォルダーの選択](https://developer.wordpress.org/reference/functions/get_block_theme_folders/): 親・子で個別に、`block-templates` か `block-template-parts` のどちらかがあれば両方とも旧名を採用。子側の同じスラッグを優先します。旧 `inc/patterns` は静的な文字列を持つ一部の配列形式のみ対象です。認識できた WordPress クレジットはリンクを付けず文言として残すため、ライセンスや表現を確認してください。
+- `core/search`（独自クエリなし）と引数なしの `get_search_form()` は現在のサイト内を検索する `{{searchForm}}` に変換します。任意の送信先やスクリプト、検索フォームの独自書式、固定表示は移行しません。
 - `core/site-logo` と引数なしの `the_custom_logo()` は、変換したレイアウトで [サイトロゴ](OPERATIONS.md#site-logo-and-icon) のスロットになります。画像自体はメディアに登録し、一般設定で選択してください。テーマのサイズ指定や別タブ表示は完全には引き継ぎません。
 - クラシックテーマ: `index.php` と補助ビューを読み、`get_header` / `get_footer` を Rust 標準部品に、`the_content` / `the_excerpt` をネイティブ本文に変換します。コメントや文字列を呼び出しと混同しないように切り分けた後、[get_template_part](https://developer.wordpress.org/reference/functions/get_template_part/) の静的な部品参照を解決します。固定の名前なら `slug-name.php` を先に、次に `slug.php` を検索します。一部の動的バリエーション名では、汎用部品だけを確認し、近似である旨を記録します。変換可能な本文がない場合は `--allow-partial` でも作成できません。
 - 分割テンプレートや条件分岐のある画面では、本文の構造クラスを残し、空状態の代替表示や別ループは統合または省略します。PHP 処理系ではないため、関数呼び出し・分岐の実際の結果は保証しません。参照の循環や深すぎる入れ子、動的なファイル名、複雑なリテラルは手動確認が必要です。
