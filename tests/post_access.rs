@@ -196,7 +196,7 @@ fn upgrade_is_explicit_and_backs_up_the_previous_schema_before_writing() {
     };
     let current = db::open(&path, false).unwrap();
     let saved = Connection::open(&backup).unwrap();
-    assert_eq!((version(&saved), version(&current)), (1, 2));
+    assert_eq!((version(&saved), version(&current)), (1, 3));
     for conn in [&current, &saved] {
         assert_eq!(db::opt(conn, "blogname", "").unwrap(), "Original");
     }

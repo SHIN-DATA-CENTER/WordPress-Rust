@@ -12,7 +12,7 @@
 
 ## ローカル起動
 
-以前の Rust 版（DB スキーマ v1）を使っていた場合は、書き込みとサーバーを停止し、各サイトで [バックアップ付き更新](docs/OPERATIONS.md) を実施してください。新規環境では不要です。
+以前の Rust 版（DB スキーマ v1 / v2）を使っていた場合は、書き込みとサーバーを停止し、各サイトで [バックアップ付き更新](docs/OPERATIONS.md) を実施してください。新規環境では不要です。
 
 Rust stable、C コンパイラ、リンカが必要です（SQLite はビルドに同梱）。以下は PowerShell 7 の例です。新規検証用ディレクトリを使い、管理者パスワードや実サイトの秘密情報は Git に入れないでください。
 
@@ -87,6 +87,8 @@ Rust 版同士では [WXR と添付ファイルをまとめた移行](docs/MIGRA
 
 WordPress のエクスポート形式 WXR 1.2 を対象とした [ドライラン・移行・再出力手順](docs/MIGRATION.md) を用意しています。既存ユーザーの認証は引き継がず、外部画像は取りに行きません。添付ファイルはローカルコピーを明示してください。画像・一部音声動画・PDF の取り扱いは [メディア運用ガイド](docs/OPERATIONS.md#media-library) を参照。アップロードしたファイル自体は公開されるので、非公開情報は入れないでください。
 
+階層ページは、たとえば `/map/north/` と `/atlas/north/` のように親が異なる同名ページを維持します。親 ID の変更や子が先に現れる XML にも対応し、同じ親で重複した場合のみ該当名に連番を付けます。既存の Rust 版で既に変更された名前は、意図した変更か区別できないため DB 更新時に自動改名しません。
+
 ## 検証
 
 ```text
@@ -96,6 +98,9 @@ cargo test --locked
 node --check assets/admin.js
 node --test tests/admin-shortcuts.test.mjs tests/admin-locale.test.mjs
 node --check assets/editor.js
+node --test tests/migration-acceptance.mjs
 ```
+
+[実 CLI による移行受入試験](docs/MIGRATION-ACCEPTANCE.md) は Node 24.4 以上とデバッグビルドを使用します。
 
 `tests/live.rs` は本物の実行ファイルを一時ディレクトリと OS が選んだループバックポートで起動し、初期化・ログイン・公開・再起動・バックアップを検証します。WordPress 本家とのデータ互換性や、サーバー公開の安全性を証明するものではありません。

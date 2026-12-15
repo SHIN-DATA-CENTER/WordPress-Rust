@@ -451,6 +451,32 @@ impl Import<'_> {
         }
         Ok(())
     }
+    fn allocate_slug(
+        &mut self,
+        kind: &str,
+        parent: i64,
+        id: i64,
+        title: &str,
+        raw: &str,
+    ) -> Result<String> {
+        let candidate = normalized(raw);
+        let name = posts::unique_slug_registered(
+            self.db,
+            &self.registry,
+            kind,
+            parent,
+            if candidate.is_empty() {
+                title
+            } else {
+                &candidate
+            },
+            id,
+        )?;
+        if name != candidate {
+            self.report.slug_changes += 1;
+        }
+        Ok(name)
+    }
     fn item(&mut self, node: Element, external: i64) -> Result<()> {
         let key = external.to_string();
         if self.mapped("post", &key)?.is_some() {
@@ -490,20 +516,13 @@ impl Import<'_> {
         }
         let title = value(node, None, "title");
         let raw_slug = field(node, "post_name");
-        let candidate = normalized(&raw_slug);
-        let name = posts::unique_slug_registered(
-            self.db,
-            &self.registry,
-            if candidate.is_empty() {
-                &title
-            } else {
-                &candidate
-            },
-            0,
-        )?;
-        if name != candidate {
-            self.report.slug_changes += 1
-        }
+        // An item's parent may occur later or receive a different ID. A transaction-
+        // local name outside the slug alphabet prevents false root collisions.
+        let name = if kind == "page" {
+            format!("~pending-page-{external}~")
+        } else {
+            self.allocate_slug(&kind, 0, 0, &title, &raw_slug)?
+        };
         let author = self.author(&value(node, Some(DC), "creator"), "", "")?;
         let defaults = self.report.dates_defaulted;
         let created = stamp(
@@ -661,19 +680,44 @@ impl Import<'_> {
     fn reconcile(&mut self, node: Element) -> Result<()> {
         let key = integer(node, "post_id")?.to_string();
         let id = self.mapped("post", &key)?.ok_or_else(Fault::not_found)?;
-        let parent = integer(node, "post_parent")?;
-        if parent > 0 {
-            if let Some(local) = self.mapped("post", &parent.to_string())? {
-                if local == id {
-                    return Err(Fault::bad("Invalid post hierarchy."));
-                }
-                self.db.execute(
-                    "UPDATE wp_posts SET post_parent=? WHERE ID=?",
-                    params![local, id],
-                )?;
-            } else {
-                self.report.missing_parents += 1
+        let source_parent = integer(node, "post_parent")?;
+        let parent = if source_parent == 0 {
+            0
+        } else if let Some(local) = self.mapped("post", &source_parent.to_string())? {
+            if local == id {
+                return Err(Fault::bad("Invalid post hierarchy."));
             }
+            local
+        } else {
+            self.report.missing_parents += 1;
+            0
+        };
+        if field(node, "post_type") == "page" {
+            if parent != 0
+                && !self.db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM wp_posts WHERE ID=? AND post_type='page')",
+                    [parent],
+                    |row| row.get::<_, bool>(0),
+                )?
+            {
+                return Err(Fault::bad("A page parent must be another page."));
+            }
+            let slug = self.allocate_slug(
+                "page",
+                parent,
+                id,
+                &value(node, None, "title"),
+                &field(node, "post_name"),
+            )?;
+            self.db.execute(
+                "UPDATE wp_posts SET post_parent=?,post_name=? WHERE ID=?",
+                params![parent, slug, id],
+            )?;
+        } else if parent != 0 {
+            self.db.execute(
+                "UPDATE wp_posts SET post_parent=? WHERE ID=?",
+                params![parent, id],
+            )?;
         }
         let fields = meta(node, "postmeta");
         let thumb = metadata(&fields, "_thumbnail_id");

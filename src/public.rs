@@ -336,12 +336,13 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
             q.set("search", s);
             return archive(c, &q, &format!("Search: {s}"), "any", "/");
         }
-        if r.q.has("name") || r.q.has("pagename") {
-            let name = r.q.text("name", r.q.text("pagename", ""));
-            return single(
-                c,
-                posts::by_slug(c.db, name.rsplit('/').next().unwrap_or(""))?,
-            );
+        if r.q.has("pagename") {
+            let page = posts::page_by_path(c.db, r.q.text("pagename", ""))?
+                .ok_or_else(Fault::not_found)?;
+            return single(c, page);
+        }
+        if r.q.has("name") {
+            return single(c, posts::by_slug(c.db, r.q.text("name", ""))?);
         }
         if r.q.has("author") {
             let id = positive(r.q.text("author", ""))?;

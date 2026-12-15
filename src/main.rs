@@ -276,7 +276,7 @@ async fn execute() -> Result<()> {
             }
             db::upgrade(&path, Path::new(&backup))?;
             check(&path)?;
-            println!("Schema upgraded to version 2. Keep the verified prior database private.");
+            println!("Schema upgraded to version 3. Keep the verified prior database private.");
         }
         "check" => check(&path)?,
         "backup" => backup(

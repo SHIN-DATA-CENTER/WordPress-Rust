@@ -68,7 +68,7 @@ pub fn validate(s: &str) -> Result<()> {
     }
     Ok(())
 }
-fn chain(db: &Connection, p: &Post) -> Result<String> {
+fn chain(db: &Connection, p: &Post) -> Result<Option<String>> {
     let mut path = vec![p.slug.clone()];
     let mut id = p.parent;
     while id != 0 {
@@ -77,13 +77,13 @@ fn chain(db: &Connection, p: &Post) -> Result<String> {
         }
         let parent = posts::get(db, "page", id)?;
         if parent.status != "publish" {
-            break;
+            return Ok(None);
         }
         path.push(parent.slug);
         id = parent.parent;
     }
     path.reverse();
-    Ok(path.join("/"))
+    Ok(Some(path.join("/")))
 }
 fn category(db: &Connection, p: &Post) -> Result<String> {
     let mut id = terms::relationships(db, p.id, "category")?
@@ -127,9 +127,13 @@ pub fn relative(c: &Ctx, p: &Post) -> Result<String> {
         {
             return Ok("/".into());
         }
+        let Some(chain) = chain(c.db, p)? else {
+            // Never flatten an invisible ancestor into an unrelated visible path.
+            return Ok(format!("/?page_id={}", p.id));
+        };
         return Ok(format!(
             "/{}{}",
-            chain(c.db, p)?,
+            chain,
             if structure.ends_with('/') { "/" } else { "" }
         ));
     }
@@ -180,6 +184,27 @@ pub fn remember(db: &Connection, id: i64, old: &str) -> Result<()> {
     db.execute("INSERT INTO wp_postmeta(post_id,meta_key,meta_value) SELECT ?1,'_wpr_old_path',?2 WHERE NOT EXISTS(SELECT 1 FROM wp_postmeta WHERE post_id=?1 AND meta_key='_wpr_old_path' AND meta_value=?2)",params![id,old.trim_matches('/')])?;
     Ok(())
 }
+/// Capture old public URLs in the same transaction as a page move or removal.
+/// A canonical path always takes precedence if it is reused later.
+pub(crate) fn remember_descendants(c: &Ctx, p: &Post) -> Result<()> {
+    if c.opt("permalink_structure", "/%postname%/")?.is_empty() {
+        return Ok(());
+    }
+    let Some(prefix) = chain(c.db, p)? else {
+        return Ok(());
+    };
+    c.db.execute(
+        "WITH RECURSIVE children(id,path,depth) AS (
+             SELECT ?1,?2,0 UNION ALL SELECT p.ID,children.path||'/'||p.post_name,depth+1
+             FROM children JOIN wp_posts p ON p.post_parent=children.id
+             WHERE p.post_type='page' AND p.post_status='publish' AND depth<63)
+         INSERT INTO wp_postmeta(post_id,meta_key,meta_value)
+         SELECT id,'_wpr_old_path',path FROM children WHERE depth>0 AND NOT EXISTS(
+             SELECT 1 FROM wp_postmeta m WHERE m.post_id=children.id AND m.meta_key='_wpr_old_path' AND m.meta_value=children.path)",
+        params![p.id,prefix])?;
+    Ok(())
+}
+
 /// The caller sends a canonical redirect only to a freshly constructed local permalink.
 pub fn resolve(c: &Ctx, path: &str) -> Result<Option<(Post, bool)>> {
     let path = path.trim_matches('/');
@@ -196,6 +221,10 @@ pub fn resolve(c: &Ctx, path: &str) -> Result<Option<(Post, bool)>> {
         return old
             .map(|id| Ok((posts::get(c.db, kind, id)?, true)))
             .transpose();
+    }
+    if let Some(page) = posts::page_by_path(c.db, path)? {
+        let redirect = relative(c, &page)?.trim_matches('/') != path;
+        return Ok(Some((page, redirect)));
     }
     if let Ok(id) = positive(tail)
         && let Ok(p) = posts::get(c.db, "post", id)

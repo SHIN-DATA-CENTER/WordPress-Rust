@@ -26,7 +26,8 @@ pub fn site_path(root: &Path, key: &str) -> Result<PathBuf> {
     }
     Ok(root.join(format!("site-{key}.sqlite")))
 }
-pub(crate) const SCHEMA_VERSION: i64 = 2;
+pub(crate) const SCHEMA_VERSION: i64 = 3;
+const MIGRATION_3: &str = include_str!("migrations/003-page-paths.sql");
 const MIGRATION_2: &str = include_str!("migrations/002-post-access.sql");
 pub fn open(path: &Path, create: bool) -> Result<Connection> {
     let db = connect(path, create)?;
@@ -34,7 +35,7 @@ pub fn open(path: &Path, create: bool) -> Result<Connection> {
     if version == SCHEMA_VERSION || create && version == 0 {
         return Ok(db);
     }
-    if version == 1 {
+    if matches!(version, 1 | 2) {
         return Err(Fault::conflict(
             "Stop writers and use upgrade-db NEW_BACKUP_FILE before opening this site.",
         ));
@@ -68,32 +69,80 @@ fn connect(path: &Path, create: bool) -> Result<Connection> {
 /// Caller must stop all writers. Never silently upgrade during an HTTP read,
 /// an import dry run, or an ordinary consistency check.
 pub fn upgrade(path: &Path, backup: &Path) -> Result<()> {
-    let db = connect(path, false)?;
+    let original = crate::paths::ordinary(path)?;
+    let db = connect(&original, false)?;
     let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version != 1 {
+    if !matches!(version, 1 | 2) {
         return Err(Fault::conflict(
-            "Only version 1 sites require this upgrade.",
+            "Only version 1 and 2 sites require this upgrade.",
         ));
     }
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(backup)?;
-    drop(file);
-    db.backup(rusqlite::MAIN_DB, backup, None)?;
-    let saved = connect(backup, false)?;
+    // Refuse to discard schema customizations when rebuilding the constrained table.
+    let schema = include_str!("schema.sql");
+    let expected = &schema[schema.find("CREATE TABLE wp_posts (").expect("base table")
+        ..schema
+            .find("CREATE INDEX post_search ")
+            .expect("base indexes")];
+    let expected = expected.trim_end().trim_end_matches(';');
+    let actual: String = db.query_row(
+        "SELECT sql FROM sqlite_schema WHERE type='table' AND name='wp_posts'",
+        [],
+        |r| r.get(0),
+    )?;
+    if actual.split_whitespace().ne(expected.split_whitespace()) ||
+        db.prepare("SELECT 1 FROM sqlite_schema WHERE tbl_name='wp_posts' AND
+            (type='trigger' OR (type='index' AND sql IS NOT NULL AND name NOT IN ('post_search','post_parents','post_authors')))")?.exists([])? {
+        return Err(Fault::conflict("The posts schema is not a supported native version. Review customizations first."));
+    }
+    let generation: i64 = db.pragma_query_value(None, "data_version", |r| r.get(0))?;
+    let absolute = std::path::absolute(backup)?;
+    let parent = crate::paths::ordinary(
+        absolute
+            .parent()
+            .ok_or_else(|| Fault::bad("Missing backup parent."))?,
+    )?;
+    let filename = absolute
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| crate::paths::component(n))
+        .ok_or_else(|| Fault::bad("Choose a new private backup file."))?;
+    let backup = parent.join(filename);
+    crate::paths::write_new(&backup, &[])?;
+    db.backup(rusqlite::MAIN_DB, &backup, None)?;
+    let saved = connect(&backup, false)?;
     if saved.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0))? != "ok"
         || saved.prepare("PRAGMA foreign_key_check")?.exists([])?
+        || saved.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? != version
     {
         return Err(Fault::conflict("Pre-upgrade backup verification failed."));
     }
-    atomic(&db, || {
-        db.execute_batch(MIGRATION_2)?;
-        if db.prepare("PRAGMA foreign_key_check")?.exists([])? {
+    // SQLite's documented 12-step table rebuild procedure. Foreign key checks
+    // must be disabled *before* the transaction to avoid DELETE cascades on DROP.
+    // This dedicated connection is never returned to a request handler.
+    db.pragma_update(None, "foreign_keys", false)?;
+    let result = atomic(&db, || {
+        if db.pragma_query_value(None, "data_version", |r| r.get::<_, i64>(0))? != generation
+            || db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? != version
+        {
+            return Err(Fault::conflict(
+                "Database changed while backing up. Stop writers before upgrading.",
+            ));
+        }
+        if version == 1 {
+            db.execute_batch(MIGRATION_2)?;
+        }
+        db.execute_batch(MIGRATION_3)?;
+        if db.prepare("PRAGMA foreign_key_check")?.exists([])?
+            || db.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0))? != "ok"
+            || db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?
+                != SCHEMA_VERSION
+        {
             return Err(Fault::conflict("Post-upgrade check failed."));
         }
         Ok(())
-    })
+    });
+    db.pragma_update(None, "foreign_keys", true)?;
+    result
 }
 pub fn opt(db: &Connection, k: &str, default: &str) -> Result<String> {
     Ok(db
@@ -173,6 +222,7 @@ fn install_inner(
         }
         db.execute_batch(include_str!("schema.sql"))?;
         db.execute_batch(MIGRATION_2)?;
+        db.execute_batch(MIGRATION_3)?;
         for (name, value) in [
             ("blogname", title),
             ("blogdescription", ""),

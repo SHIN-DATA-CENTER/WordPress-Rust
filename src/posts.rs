@@ -1,4 +1,5 @@
 mod filters;
+mod hierarchy;
 use crate::{
     auth::{Actor, Role},
     data::{Data, Page, esc, iso, now, plain_html, positive, slug},
@@ -11,6 +12,8 @@ use crate::{
     web::{Ctx, Http, created, ok, paged},
 };
 use axum::response::Response;
+pub use hierarchy::{by_slug, unique_slug};
+pub(crate) use hierarchy::{page_by_path, unique_slug_registered};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 
@@ -321,56 +324,6 @@ pub fn by_id(db: &Connection, id: i64) -> Result<Post> {
     .optional()?
     .ok_or_else(Fault::not_found)
 }
-pub fn by_slug(db: &Connection, name: &str) -> Result<Post> {
-    db.query_row(&format!("SELECT {COLUMNS} FROM wp_posts WHERE post_name=? AND post_type IN ('post','page') AND post_status='publish'"),[name],Post::row).optional()?.ok_or_else(Fault::not_found)
-}
-pub fn unique_slug(db: &Connection, desired: &str, id: i64) -> Result<String> {
-    unique_slug_registered(db, &crate::extensions::Registry::load(db)?, desired, id)
-}
-pub(crate) fn unique_slug_registered(
-    db: &Connection,
-    registry: &crate::extensions::Registry,
-    desired: &str,
-    id: i64,
-) -> Result<String> {
-    let mut root = slug(desired);
-    if root.is_empty() {
-        root = "untitled".into()
-    }
-    let reserved = [
-        "wp-json",
-        "wp-admin",
-        "sites",
-        "assets",
-        "feed",
-        "category",
-        "tag",
-        "comments",
-        "author",
-        "page",
-        "search",
-        "healthz",
-        "wp-content",
-    ];
-    for i in 1..=10000 {
-        let s = if i == 1 {
-            root.clone()
-        } else {
-            format!("{root}-{i}")
-        };
-        if reserved.contains(&s.as_str()) || registry.reserved(&s) {
-            continue;
-        }
-        if !db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM wp_posts WHERE post_name=? AND ID<>?)",
-            params![s, id],
-            |row| row.get::<_, bool>(0),
-        )? {
-            return Ok(s);
-        }
-    }
-    Err(Fault::conflict("Could not allocate a unique slug."))
-}
 pub fn listing(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec<Post>)> {
     listing_select(c, kind, q, COLUMNS, true)
 }
@@ -582,17 +535,6 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
     if p.kind == "wp_navigation" && p.status != "publish" {
         clear_navigation(c.db, &p)?;
     }
-    let requested = d.text("slug", &p.slug);
-    p.slug = unique_slug_registered(
-        c.db,
-        &c.registry,
-        if requested.is_empty() {
-            &p.title
-        } else {
-            requested
-        },
-        p.id,
-    )?;
     if let Some(stamp) = c.clock.zone.requested(d)? {
         p.date = stamp;
     } else if p.status == "publish"
@@ -654,6 +596,19 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
             return Err(Fault::bad("Hierarchy too deep."));
         }
     }
+    let requested = d.text("slug", &p.slug);
+    p.slug = unique_slug_registered(
+        c.db,
+        &c.registry,
+        kind,
+        p.parent,
+        if requested.is_empty() {
+            &p.title
+        } else {
+            requested
+        },
+        p.id,
+    )?;
     p.featured = d.number("featured_media", p.featured)?;
     if p.featured != 0 && {
         let featured = get(c.db, "attachment", p.featured)?;
@@ -667,13 +622,19 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
         .map(|old| crate::permalink::relative(c, old))
         .transpose()?;
     if let Some(old) = prior {
+        if kind == "page"
+            && old.status == "publish"
+            && (old.slug != p.slug || old.parent != p.parent)
+        {
+            crate::permalink::remember_descendants(c, &old)?;
+        }
         if old.title != p.title || old.content != p.content || old.excerpt != p.excerpt {
             revision(c.db, &old, actor.id, false)?;
         }
     } else {
         c.db.execute(
-            "INSERT INTO wp_posts(post_type,post_author,post_name) VALUES(?,?,?)",
-            params![kind, p.author, p.slug],
+            "INSERT INTO wp_posts(post_type,post_author,post_name,post_parent) VALUES(?,?,?,?)",
+            params![kind, p.author, p.slug, p.parent],
         )?;
         p.id = c.db.last_insert_rowid();
         p.guid = format!(
@@ -727,15 +688,15 @@ pub fn remove(c: &Ctx, kind: &str, id: i64, force: bool) -> Result<Value> {
     let previous = p.json(c, true, false)?;
     clear_navigation(c.db, &p)?;
     if force {
-        c.db.execute(
-            "UPDATE wp_posts SET post_parent=? WHERE post_parent=?",
-            params![p.parent, id],
-        )?;
+        if p.kind == "page" && p.status == "publish" {
+            crate::permalink::remember_descendants(c, &p)?;
+        }
         c.db.execute(
             "UPDATE wp_posts SET featured_media=0 WHERE featured_media=?",
             [id],
         )?;
         c.db.execute("DELETE FROM wp_posts WHERE ID=?", [id])?;
+        hierarchy::promote(c, &p)?;
         return Ok(json!({"deleted":true,"previous":previous}));
     }
     if p.status == "trash" {

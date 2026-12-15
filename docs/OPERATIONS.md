@@ -2,7 +2,9 @@
 
 ## Native DB upgrades
 
-New installs start on schema 2. A v1 database from an earlier **Rust** build is not silently modified by HTTP, check or import. Stop **all** writers and the server before upgrading. Run `wordpress-rust upgrade-db /private/path/before-v2.sqlite` with the correct `WP_DATA_DIR` and `WP_SITE` for each existing site, using a separate new filename for each. This is **not** for a MySQL dump or a PHP WordPress database. The command creates and checks a private SQLite snapshot before applying the migration in a transaction; existing destinations and unknown versions are refused. Run `wordpress-rust check` and inspect a local preview before resuming writes. For rollback, keep the upgraded DB and its sidecars intact, restore a copy of the verified snapshot into a fresh private data directory and run the matching old binary. Keep backups protected like credentials.
+New installs start on schema 3. A v1 or v2 database from an earlier **Rust** build is not silently modified by HTTP, check or import. Stop **all** writers and the server before upgrading. Run `wordpress-rust upgrade-db /private/path/before-v3.sqlite` with the correct `WP_DATA_DIR` and `WP_SITE` for each existing site, using a separate new filename for each. This is **not** for a MySQL dump or a PHP WordPress database. The command creates and checks a private SQLite snapshot before applying the migration in a transaction; existing destinations and unknown versions are refused. Run `wordpress-rust check` and inspect a local preview before resuming writes. For rollback, keep the upgraded DB and its sidecars intact, restore a copy of the verified snapshot into a fresh private data directory and run the matching old binary. Keep backups protected like credentials.
+
+Schema 3 scopes page names to their parent. The [SQLite table rebuild](https://www.sqlite.org/lang_altertable.html#making_other_kinds_of_table_schema_changes) retains IDs, the deleted-ID high watermark, relationships, passwords, grants and revisions. Custom post table definitions, extra indexes or triggers are not supported. Existing slugs are deliberately **not renamed**: the upgrade cannot distinguish an intentionally suffixed name from an older import's collision. Review old URLs before choosing to rename affected pages. A fresh trial import into a new site can compare both paths without modifying your old site.
 
 ## Protected posts and pages
 
@@ -70,6 +72,8 @@ Choose the permalink format in **Settings** (the REST field is `permalink_struct
 | `/archives/%post_id%` | `/archives/12` |
 
 Additional whole-segment tags: `%author%`, `%category%`, `%hour%`, `%minute%`, `%second%`. The final segment must be the post name or ID; the configured trailing slash is retained. Generated links are shared across JSON responses, HTML, feeds and sitemap. Nested pages, numeric date archives, author, tag, category, search and basic query-string forms are supported. When a published slug changes, the historical path redirects to a new local URL while the item stays public. Global setting changes do not generate a redirect catalogue. URLs inside imported HTML and arbitrary plugin data are not rewritten wholesale. This is not an unrestricted WordPress rewrite engine.
+
+A page path is resolved one public parent at a time. `/map/north/` and `/atlas/north/` can coexist with `/north/`. A second sibling receives a suffix such as `north-2`. `/?pagename=atlas/north` uses the full path; a bare ambiguous child name never picks a random record. Root pages and posts still share the native unprefixed namespace. Moving or renaming a published parent records redirects for its published descendants. Permanently deleting a parent moves children up and resolves sibling collisions. When an ancestor is not public, a still-published child's canonical URL uses its numeric ID instead of exposing the ancestor or shadowing a root URL.
 
 ## Feeds and sitemap discovery
 
