@@ -237,6 +237,7 @@ const JAPANESE: &[(&str, &str, &str)] = &[
     ("nav", "Plugins", "プラグイン"),
     ("nav", "Users", "ユーザー"),
     ("nav", "Tools", "ツール"),
+    ("nav", "Site Health", "サイトヘルス"),
     ("tools", "Tools", "ツール"),
     ("tools", "Import", "インポート"),
     ("tools", "Export", "エクスポート"),

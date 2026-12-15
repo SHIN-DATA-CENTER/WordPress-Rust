@@ -7,6 +7,7 @@ use crate::{
 use axum::response::Response;
 
 pub(crate) mod access;
+mod health;
 mod locale;
 mod tools;
 use locale::Locale;
@@ -52,6 +53,12 @@ const DESTINATIONS: &[(&str, &str, &str, Role)] = &[
     ("plugins", "plugins.php", "Plugins", Role::Administrator),
     ("users", "users.php", "Users", Role::Administrator),
     ("tools", "tools.php", "Tools", Role::Administrator),
+    (
+        "health",
+        "site-health.php",
+        "Site Health",
+        Role::Administrator,
+    ),
     (
         "settings",
         "options-general.php",
@@ -142,6 +149,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         "/wp-admin/edit-comments.php" => "comments",
         "/wp-admin/users.php" => "users",
         "/wp-admin/tools.php" | "/wp-admin/export.php" | "/wp-admin/import.php" => "tools",
+        "/wp-admin/site-health.php" => "health",
         "/wp-admin/profile.php" => "profile",
         "/wp-admin/options-general.php" => "settings",
         "/wp-admin/themes.php" => "themes",
@@ -245,14 +253,26 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     let role = a.role.as_str();
     let zone = esc(&c.clock.zone.name());
     let icons = crate::media::branding::head(c)?;
+    // Site Health is server-rendered: no script, upload or second request
+    // is needed to inspect a restored site's status and aggregate information.
+    let (script, panel) = if section == "health" {
+        (String::new(), health::panel(c, r, locale)?)
+    } else {
+        (
+            format!(r#"<script src="{root}/assets/admin.js" defer></script>"#),
+            format!(
+                r#"<section id="panel" lang="{panel_lang}" aria-busy="true"><p lang="{lang}">{loading}</p></section><noscript>{noscript}</noscript>"#
+            ),
+        )
+    };
     let mut response = html(format!(
         r##"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · {admin_title}</title>{icons}
-<link rel="stylesheet" href="{root}/assets/style.css"><script src="{root}/assets/admin.js" defer></script></head>
+<link rel="stylesheet" href="{root}/assets/style.css">{script}</head>
 <body class="admin" data-page="{section}" data-root="{root}" data-role="{role}" data-timezone="{zone}" data-nonce="{nonce}"{section_catalog}>
 <a class="skip" href="#workspace">{skip}</a><aside><a class="brand" href="{root}/wp-admin/"><span class="mark">W</span><strong>{title}</strong></a><nav aria-label="{admin_menu}">{nav}</nav>
 <form method="post" action="{root}/wp-login.php?action=logout"><input type="hidden" name="_wpnonce" value="{nonce}"><button class="quiet">{logout}</button></form></aside>
 <div class="workspace"><header><a href="{root}/">{view_site} ↗</a><span>{name}</span></header>
-<main id="workspace"><div id="notice" role="status" aria-live="polite" lang="en"></div><section id="panel" lang="{panel_lang}" aria-busy="true"><p lang="{lang}">{loading}</p></section><noscript>{noscript}</noscript></main></div></body></html>"##
+<main id="workspace"><div id="notice" role="status" aria-live="polite" lang="en"></div>{panel}</main></div></body></html>"##
     ));
     if section == "editor" {
         // Gutenberg positions selection controls and applies React styles at runtime.

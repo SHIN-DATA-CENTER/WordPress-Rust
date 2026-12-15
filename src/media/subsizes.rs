@@ -18,6 +18,24 @@ const SIZES: &[(&str, u32)] = &[
     ("medium_large", 768),
     ("large", 1024),
 ];
+/// Count affected images, not missing files. Share exactly the eligibility
+/// thresholds used by the upload and repair paths without reading any blob.
+pub(crate) fn missing_count(db: &rusqlite::Connection) -> Result<i64> {
+    use rusqlite::{params_from_iter, types::Value};
+    let rows = vec!["(?,?)"; SIZES.len()].join(",");
+    let bindings = SIZES
+        .iter()
+        .flat_map(|&(name, px)| [Value::Text(name.into()), Value::Integer(i64::from(px))]);
+    let sql=format!("WITH expected(label,limit_px) AS (VALUES {rows})
+        SELECT COUNT(*) FROM wp_posts p JOIN media m ON p.ID=m.attachment
+        WHERE p.post_type='attachment' AND p.post_status='inherit' AND p.post_mime_type LIKE 'image/%'
+        AND length(m.bytes)>0 AND EXISTS (
+            SELECT 1 FROM expected e WHERE max(m.width,m.height)>e.limit_px
+            AND NOT EXISTS(SELECT 1 FROM media_sizes s WHERE s.attachment=m.attachment AND s.size=e.label)
+        )");
+    Ok(db.query_row(&sql, params_from_iter(bindings), |row| row.get(0))?)
+}
+
 pub(super) fn expected(w: u32, h: u32) -> impl Iterator<Item = (&'static str, u32)> {
     SIZES.iter().copied().filter(move |&(_, px)| w.max(h) > px)
 }

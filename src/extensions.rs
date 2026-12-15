@@ -197,6 +197,15 @@ fn installed(db: &Connection) -> Result<Vec<Installed>> {
     let raw = db::opt(db, OPTION, "[]")?;
     serde_json::from_str(&raw).map_err(|_| Fault::conflict("Invalid native extension registry."))
 }
+pub(crate) fn health_counts(db: &Connection) -> Result<(usize, usize)> {
+    let entries = installed(db)?;
+    Registry::parse(&entries)?;
+    Ok((
+        entries.iter().filter(|entry| entry.active).count(),
+        entries.len(),
+    ))
+}
+
 impl Registry {
     pub fn load(db: &Connection) -> Result<Self> {
         Self::parse(&installed(db)?)

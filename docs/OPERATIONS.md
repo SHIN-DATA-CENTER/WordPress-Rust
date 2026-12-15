@@ -1,5 +1,24 @@
 # Native site operations
 
+## Site Health
+
+After a rehearsal import, restore or configuration change, sign in as a site administrator and open **Site Health** (`/wp-admin/site-health.php`). The **Status** and **Info** tabs are rendered in Rust, work without JavaScript and use the administrator's language (English or Japanese). They mirror the purposes of the [WordPress Site Health screen](https://wordpress.org/documentation/article/site-health-screen/), not the complete set of PHP, hosting, update, REST or connectivity tests.
+
+Run `wordpress-rust site-health` with the same `WP_DATA_DIR`, `WP_ORIGIN` and optional `WP_SITE` as the server. Standard output is one JSON object with the highest `status`, a `tests` array of `{test,status,affected}` records and aggregate `info`. No paths, URLs, post content, account identifiers or plugin names are included. `site-health --strict` also exits nonzero on `critical`, but still prints the report. Operational failures (missing site, archived site, unreadable registry, unsupported schema) fail without a partial report. A successful non-strict exit indicates that the inspection ran, **not** that the site passed. No results are cached.
+
+| Test | Severity when affected | What is counted |
+|---|---|---|
+| `site_url` | Critical | Saved home/site URL options that do not match the configured origin and site path, ignoring trailing slashes. |
+| `front_pages` | Critical | Invalid static front page or posts page assignments. The posts page is optional; when chosen it must be published and distinct. |
+| `scheduled_events` | Critical | Scheduled records more than five minutes overdue in UTC. Compare [7.2's event checks](../wp-admin/includes/class-wp-site-health.php). This looks at native scheduled posts only, not PHP jobs. |
+| `theme_fallback` | Recommended | Selected theme unresolved, with the built-in fallback in use. |
+| `public_originals` | Critical | Public attachments without a nonempty original in local storage. |
+| `pending_imports` | Recommended | Private, marked imports still missing originals. Use [reviewed recovery](MIGRATION.md#recover-missing-originals). |
+| `image_sizes` | Recommended | Public, stored images missing one or more standard size rows, counted once per image. Use [Rebuild missing sizes](REST.md#attachments-and-missing-sizes). |
+| `featured_images` | Recommended | Published entries whose featured media no longer resolves to a public local image. |
+
+Each report reads one SQLite snapshot. It never runs cron, changes a setting, contacts an external service, decodes an image or repairs a file. It is not an integrity check, malware scan, backup verification or proof of production readiness. Use `check` separately for SQLite consistency and test restoring an independent backup. The CLI only inspects the selected active site, never the whole network.
+
 ## Native DB upgrades
 
 New installs start on schema 3. A v1 or v2 database from an earlier **Rust** build is not silently modified by HTTP, check or import. Stop **all** writers and the server before upgrading. Run `wordpress-rust upgrade-db /private/path/before-v3.sqlite` with the correct `WP_DATA_DIR` and `WP_SITE` for each existing site, using a separate new filename for each. This is **not** for a MySQL dump or a PHP WordPress database. The command creates and checks a private SQLite snapshot before applying the migration in a transaction; existing destinations and unknown versions are refused. Run `wordpress-rust check` and inspect a local preview before resuming writes. For rollback, keep the upgraded DB and its sidecars intact, restore a copy of the verified snapshot into a fresh private data directory and run the matching old binary. Keep backups protected like credentials.
