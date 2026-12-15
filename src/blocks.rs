@@ -4,6 +4,7 @@ mod author;
 pub(crate) mod controls;
 mod menus;
 mod query_loop;
+mod term_lists;
 use crate::{
     auth::Role,
     data::{Data, esc, plain_html},
@@ -426,14 +427,12 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 s = crate::comments::approved_count(c.db, p.id)?.to_string();
             }
             "read-more" => s = link(&p.link(c)?, a["content"].as_str().unwrap_or("Read more")),
-            "latest-posts" | "page-list" => {
-                let page = k == "page-list";
-                let mut q = a.clone();
-                if page {
-                    q["perPage"] = json!(20);
-                }
-                write!(s, "<ul class=\"wp-block-{k}\">").unwrap();
-                for row in query_loop::latest(c, if page { "page" } else { "post" }, &q, 5)? {
+            "page-list" => {
+                s = menus::pages::render(c, a, p.id, &mut self.operations)?;
+            }
+            "latest-posts" => {
+                s.push_str(r#"<ul class="wp-block-latest-posts">"#);
+                for row in query_loop::latest(c, "post", a, 5)? {
                     s.push_str("<li>");
                     if yes(&a["displayFeaturedImage"]) {
                         s.push_str(&media::featured(c, row.featured)?)
@@ -450,25 +449,11 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 s.push_str("</ul>");
             }
             "tag-cloud" | "categories" => {
-                let tax = if a["taxonomy"] == "post_tag"
-                    || (k == "tag-cloud" && a["taxonomy"].is_null())
-                {
-                    "post_tag"
-                } else {
-                    "category"
-                };
-                let mut q = Data::default();
-                q.set("per_page", number(&a["numberOfTags"], 45).clamp(1, 100));
-                q.set("hide_empty", !yes(&a["showEmpty"]));
-                write!(s, "<ul class=\"wp-block-{k}\">").unwrap();
-                for t in terms::listing(c, tax, &q)?.1 {
-                    write!(s, "<li>{}", link(&t.archive_link(c), &t.name)).unwrap();
-                    if yes(&a["showPostCounts"]) || yes(&a["showTagCounts"]) {
-                        write!(s, " ({})", t.count).unwrap();
-                    }
-                    s.push_str("</li>");
+                let dropdown = k == "categories" && yes(&a["displayAsDropdown"]);
+                s = term_lists::render(c, k == "tag-cloud", a, dropdown, &mut self.operations)?;
+                if dropdown && !s.is_empty() {
+                    s = self.native_form(s)?;
                 }
-                s.push_str("</ul>");
             }
             "calendar" => s = crate::calendar::render(c, a)?,
             "archives" => {
@@ -694,6 +679,23 @@ pub(crate) fn remap(
         let keys: &[(&str, &str)] = match kind {
             "block" | "navigation" => &[("ref", "post")],
             "avatar" => &[("userId", "user")],
+            "page-list" => {
+                if let Some(field) = attrs.get_mut("parentPageID")
+                    && number(field, 0) > 0
+                {
+                    rewrite("post", field)?;
+                    if number(field, 0) == 0 {
+                        // Zero explicitly selects the whole site. A missing
+                        // parent mapping must not broaden the original list.
+                        *field = if field.is_string() {
+                            json!("-1")
+                        } else {
+                            json!(-1)
+                        };
+                    }
+                }
+                &[]
+            }
             "image" | "audio" | "video" | "file" | "cover" => &[("id", "post")],
             "media-text" => &[("mediaId", "post")],
             "gallery" => &[("ids", "post")],

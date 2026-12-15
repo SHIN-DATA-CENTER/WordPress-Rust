@@ -24,6 +24,21 @@ Migrated posts and pages can use classic `<!--nextpage-->`, `<!--more Read the r
 
 Reference: [content boundaries](https://developer.wordpress.org/reference/functions/get_the_content/) and [page navigation](https://developer.wordpress.org/reference/functions/wp_link_pages/). Exercise these paths with `cargo test --test post_sections`.
 
+## Page lists, categories and tag clouds
+
+```html
+<!-- wp:page-list {"parentPageID":12} /-->
+<!-- wp:categories {"showHierarchy":true,"showPostCounts":true} /-->
+<!-- wp:categories {"taxonomy":"genre","displayAsDropdown":true,"label":"Find books"} /-->
+<!-- wp:tag-cloud {"numberOfTags":20,"showTagCounts":true} /-->
+```
+
+- **Page list** follows the pinned 7.2 `wp-includes/blocks/page-list.php` hierarchy and sibling sort (`menu_order`, title, then ID for ties). A positive `parentPageID` lists descendants only. With no parent, start at the top. Links honor the selected permalink format. Standalone content highlights the current page; navigation uses the existing expandable submenu controls. Only published, unprotected chains are eligible. A missing parent mapping during WXR import is disabled with `-1`, not expanded to the whole site. Work is bounded to 100 pages and 12 levels, not an unrestricted site map.
+- **[Categories](https://developer.wordpress.org/reference/functions/wp_list_categories/)** lists the first 100 eligible terms by name. `showHierarchy` keeps empty ancestors of populated children. Counts are direct, not descendant totals. `showOnlyTopLevel` selects roots and `showEmpty` includes unused terms. Hierarchy is limited to 12 levels; terms without a visible parent in this selection are not moved to the root.
+- **Selectors** use local GET forms, no JavaScript, an optional literal `label` and an accessible name even when `showLabel:false`. The fields are `category_name`, `tag`, or `taxonomy` plus `term` for a [registered taxonomy](EXTENSIONS.md). Use `?taxonomy=genre&term=epic` or add `&feed=rss2`; inactive or unknown taxonomies do not silently render categories. The selector does not infer or preselect a term from the surrounding archive.
+- **[Tag cloud](https://developer.wordpress.org/reference/functions/wp_tag_cloud/)** takes 1–100 terms with the most directly assigned published posts and displays them alphabetically (default 45, taxonomy `post_tag`). `showTagCounts` adds direct counts. Sizes use a logarithmic scale with predeclared CSS classes, not arbitrary inline styles. Positive `pt` or `px` endpoints are rounded to the 8–32pt scale; other units fall back to 8pt and 22pt. This is not pixel-identical to PHP themes.
+- `cargo test --test public_lists` exercises saved blocks, admin previews, public routes, registrations, visibility changes, import ID collisions and feeds. The runtime does not call PHP.
+
 ## Archives
 
 ```html

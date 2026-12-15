@@ -85,22 +85,8 @@ impl Scope {
             } else if r.q.has("p") || r.q.has("page_id") {
                 let id = positive(r.q.text("p", r.q.text("page_id", "")))?;
                 scope.replies(c, posts::by_id(c.db, id)?)?;
-            } else if r.q.has("cat") {
-                scope.term(
-                    c,
-                    terms::get(c.db, "category", positive(r.q.text("cat", ""))?)?,
-                );
-            } else if r.q.has("category_name") || r.q.has("tag") {
-                let tax = if r.q.has("tag") {
-                    "post_tag"
-                } else {
-                    "category"
-                };
-                let slug = r.q.text("tag", r.q.text("category_name", ""));
-                scope.term(
-                    c,
-                    terms::by_archive_slug(c, tax, slug)?.ok_or_else(Fault::not_found)?,
-                );
+            } else if let Some(term) = super::selected_term(c, &r.q)? {
+                scope.term(c, term);
             } else if r.q.has("author") {
                 scope.author(c, positive(r.q.text("author", ""))?)?;
             } else if r.q.has("post_type") {
@@ -370,6 +356,8 @@ fn self_link(c: &Ctx, r: &Http) -> Result<String> {
         "wpr_week",
         "cat",
         "category_name",
+        "taxonomy",
+        "term",
         "tag",
         "p",
         "page_id",

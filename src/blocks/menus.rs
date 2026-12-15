@@ -1,7 +1,8 @@
 //! Public navigation is generated from a narrow set of *data*, never from
 //! a stored HTML fragment. This also protects selected theme/header slots,
 //! which are not passed through the article sanitizer after composition.
-use super::{Block, number, query_loop, tree, yes};
+pub(super) mod pages;
+use super::{Block, number, tree, yes};
 use crate::{
     data::{esc, link},
     error::{Fault, Result},
@@ -11,7 +12,7 @@ use crate::{
 };
 use axum::http::StatusCode;
 use rusqlite::OptionalExtension;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::fmt::Write as _;
 
 const MAX_BYTES: usize = 128 * 1024;
@@ -157,7 +158,12 @@ impl Destination {
             new_tab: yes(&a["opensInNewTab"]),
         }))
     }
-    fn anchor(&self, out: &mut String) {
+    fn anchor(&self, out: &mut String, current: bool) {
+        let active = if current {
+            r#" aria-current="page""#
+        } else {
+            ""
+        };
         if let Some(href) = &self.href {
             let target = if self.new_tab {
                 r#" target="_blank" rel="noopener noreferrer""#
@@ -166,7 +172,7 @@ impl Destination {
             };
             write!(
                 out,
-                r#"<a href="{}" class="wp-block-navigation-item__content"{target}>{}</a>"#,
+                r#"<a href="{}" class="wp-block-navigation-item__content"{target}{active}>{}</a>"#,
                 literal(href),
                 self.label
             )
@@ -203,23 +209,7 @@ impl Menu<'_, '_> {
             };
             self.spend(1)?;
             if kind == "page-list" {
-                let pages = query_loop::latest(self.c, "page", &json!({"perPage":20}), 20)?;
-                self.spend(pages.len().saturating_sub(1))?;
-                for page in pages {
-                    if page.title.trim().is_empty() {
-                        continue;
-                    }
-                    self.out.push_str(
-                        r#"<li class="wp-block-navigation-item wp-block-page-list-item">"#,
-                    );
-                    Destination {
-                        href: Some(page.link(self.c)?),
-                        label: literal(&page.title),
-                        new_tab: false,
-                    }
-                    .anchor(&mut self.out);
-                    self.out.push_str("</li>");
-                }
+                self.pages(attrs, 0)?;
                 continue;
             }
             let Some(dest) = Destination::resolve(self.c, kind, attrs, self.ja)? else {
@@ -231,12 +221,23 @@ impl Menu<'_, '_> {
         self.spend(0)
     }
     fn item(&mut self, dest: &Destination, inner: &[Block]) -> Result<()> {
+        self.render_item(dest, !inner.is_empty(), None, |menu| menu.items(inner))
+    }
+    fn render_item(
+        &mut self,
+        dest: &Destination,
+        nested: bool,
+        page: Option<bool>,
+        children: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
         let pos = self.out.len();
-        if !inner.is_empty() {
-            self.out.push_str(
-                r#"<li class="wp-block-navigation-item has-child wp-block-navigation-submenu">"#,
-            );
-            dest.anchor(&mut self.out);
+        if nested {
+            self.out.push_str(if page.is_some() {
+                r#"<li class="wp-block-navigation-item wp-block-page-list-item has-child wp-block-navigation-submenu">"#
+            } else {
+                r#"<li class="wp-block-navigation-item has-child wp-block-navigation-submenu">"#
+            });
+            dest.anchor(&mut self.out, page == Some(true));
             if self.always {
                 if dest.href.is_none() {
                     write!(self.out, "<span>{}</span>", dest.label).unwrap();
@@ -254,7 +255,7 @@ impl Menu<'_, '_> {
             self.out
                 .push_str(r#"<ul class="wp-block-navigation__submenu-container">"#);
             let contents = self.out.len();
-            self.items(inner)?;
+            children(self)?;
             if self.out.len() > contents {
                 self.out.push_str(if self.always {
                     "</ul></li>"
@@ -266,9 +267,12 @@ impl Menu<'_, '_> {
             self.out.truncate(pos);
         }
         if dest.href.is_some() {
-            self.out
-                .push_str(r#"<li class="wp-block-navigation-item wp-block-navigation-link">"#);
-            dest.anchor(&mut self.out);
+            self.out.push_str(if page.is_some() {
+                r#"<li class="wp-block-navigation-item wp-block-page-list-item">"#
+            } else {
+                r#"<li class="wp-block-navigation-item wp-block-navigation-link">"#
+            });
+            dest.anchor(&mut self.out, page == Some(true));
             self.out.push_str("</li>");
         }
         Ok(())
@@ -363,7 +367,7 @@ pub(super) fn block(
     let mut left = MAX_ITEMS - 1;
     if inner.is_empty() {
         let mut out = String::new();
-        dest.anchor(&mut out);
+        dest.anchor(&mut out, false);
         return Ok(out);
     }
     if !allowed(inner, 2, &mut left) {

@@ -60,9 +60,40 @@ legend {font-weight:600;font-size:.9rem}
 .site .wp-block-search {max-width:100%;padding-block:.6rem}
 .site .wp-block-search label,.site .wp-block-search input {max-width:100%;min-width:0}
 .site .wp-block-search input {margin-inline-start:.5rem}
-.site .wp-block-archives-dropdown {display:flex;align-items:end;flex-wrap:wrap;gap:.65rem;max-width:100%;padding-block:.6rem}
-.site .wp-block-archives-dropdown label {display:grid;gap:.4rem;max-width:100%;min-width:0}
-.site .wp-block-archives-dropdown select {width:100%;min-width:0;max-width:100%;padding:.55rem;font:inherit}
+.site :is(.wp-block-archives-dropdown,.wp-block-categories-dropdown) {display:flex;align-items:end;flex-wrap:wrap;gap:.65rem;max-width:100%;padding-block:.6rem}
+.site :is(.wp-block-archives-dropdown,.wp-block-categories-dropdown) label {display:grid;gap:.4rem;max-width:100%;min-width:0}
+.site :is(.wp-block-archives-dropdown,.wp-block-categories-dropdown) select {width:100%;min-width:0;max-width:100%;padding:.55rem;font:inherit}
+.wp-block-page-list .wp-block-navigation-item.has-child {display:list-item}
+.wp-block-page-list .wp-block-navigation-submenu ul.wp-block-navigation__submenu-container {display:block;flex-basis:100%;border:0;background:transparent;padding:.3rem 0 .3rem 1.25rem;list-style:circle}
+.wp-block-page-list [aria-current="page"] {font-weight:700;text-decoration:underline}
+.wp-block-tag-cloud {display:flex;align-items:baseline;flex-wrap:wrap;gap:.3em .7em}
+.wp-block-tag-cloud .tag-cloud-link {overflow-wrap:anywhere}
+.wp-block-tag-cloud .tag-link-count {font-size:.85em}
+.wp-block-tag-cloud .wpr-tag-8 {font-size:8pt}
+.wp-block-tag-cloud .wpr-tag-9 {font-size:9pt}
+.wp-block-tag-cloud .wpr-tag-10 {font-size:10pt}
+.wp-block-tag-cloud .wpr-tag-11 {font-size:11pt}
+.wp-block-tag-cloud .wpr-tag-12 {font-size:12pt}
+.wp-block-tag-cloud .wpr-tag-13 {font-size:13pt}
+.wp-block-tag-cloud .wpr-tag-14 {font-size:14pt}
+.wp-block-tag-cloud .wpr-tag-15 {font-size:15pt}
+.wp-block-tag-cloud .wpr-tag-16 {font-size:16pt}
+.wp-block-tag-cloud .wpr-tag-17 {font-size:17pt}
+.wp-block-tag-cloud .wpr-tag-18 {font-size:18pt}
+.wp-block-tag-cloud .wpr-tag-19 {font-size:19pt}
+.wp-block-tag-cloud .wpr-tag-20 {font-size:20pt}
+.wp-block-tag-cloud .wpr-tag-21 {font-size:21pt}
+.wp-block-tag-cloud .wpr-tag-22 {font-size:22pt}
+.wp-block-tag-cloud .wpr-tag-23 {font-size:23pt}
+.wp-block-tag-cloud .wpr-tag-24 {font-size:24pt}
+.wp-block-tag-cloud .wpr-tag-25 {font-size:25pt}
+.wp-block-tag-cloud .wpr-tag-26 {font-size:26pt}
+.wp-block-tag-cloud .wpr-tag-27 {font-size:27pt}
+.wp-block-tag-cloud .wpr-tag-28 {font-size:28pt}
+.wp-block-tag-cloud .wpr-tag-29 {font-size:29pt}
+.wp-block-tag-cloud .wpr-tag-30 {font-size:30pt}
+.wp-block-tag-cloud .wpr-tag-31 {font-size:31pt}
+.wp-block-tag-cloud .wpr-tag-32 {font-size:32pt}
 .page-links {display:flex;gap:.5rem;flex-wrap:wrap;margin-block:2rem;align-items:center}
 .page-links .post-page-numbers {display:inline-grid;place-items:center;min-width:2.5rem;min-height:2.5rem;border:1px solid currentColor;border-radius:.35rem;text-decoration:none;font-variant-numeric:tabular-nums}
 .page-links .current {font-weight:700;border-width:2px}

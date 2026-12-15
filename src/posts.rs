@@ -104,7 +104,7 @@ pub fn render(value: &str) -> String {
         .add_tag_attributes("summary", ["aria-label"])
         .add_tag_attribute_values("a", "target", ["_blank"])
         .add_tag_attributes("span", ["aria-current", "aria-hidden"])
-        .add_tag_attributes("a", ["aria-label"])
+        .add_tag_attributes("a", ["aria-label", "aria-current"])
         .add_tag_attributes("td", ["aria-current"])
         .add_tag_attributes("th", ["scope"])
         .add_tag_attributes("time", ["datetime"])

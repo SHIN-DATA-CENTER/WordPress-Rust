@@ -75,12 +75,16 @@ fn chain(db: &Connection, p: &Post) -> Result<Option<String>> {
         if path.len() >= 64 {
             return Err(Fault::conflict("Page hierarchy too deep."));
         }
-        let parent = posts::get(db, "page", id)?;
-        if parent.status != "publish" {
+        // Project links without reading entire ancestor article bodies.
+        let parent:Option<(String,i64)>=db.query_row(
+            "SELECT post_name,post_parent FROM wp_posts WHERE ID=? AND post_type='page' AND post_status='publish'",
+            [id],|row|Ok((row.get(0)?,row.get(1)?))
+        ).optional()?;
+        let Some((slug, parent_id)) = parent else {
             return Ok(None);
-        }
-        path.push(parent.slug);
-        id = parent.parent;
+        };
+        path.push(slug);
+        id = parent_id;
     }
     path.reverse();
     Ok(Some(path.join("/")))

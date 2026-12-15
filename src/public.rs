@@ -358,6 +358,36 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         other => other,
     }
 }
+/// Plain archive aliases and script-free taxonomy selectors. Only built-in
+/// or explicitly registered taxonomy slugs can select a result set.
+fn selected_term(c: &Ctx, input: &Data) -> Result<Option<terms::Term>> {
+    let selectors = ["cat", "category_name", "tag", "term"];
+    let mut selected = selectors.iter().copied().filter(|k| input.has(k));
+    let key = selected.next();
+    if selected.next().is_some() || input.has("taxonomy") != (key == Some("term")) {
+        return Err(Fault::not_found());
+    }
+    let Some(key) = key else { return Ok(None) };
+    if key == "cat" {
+        return Ok(Some(terms::get(
+            c.db,
+            "category",
+            positive(input.text(key, ""))?,
+        )?));
+    }
+    let tax = match key {
+        "category_name" => "category",
+        "tag" => "post_tag",
+        _ => input.text("taxonomy", ""),
+    };
+    if !matches!(tax, "category" | "post_tag") && !c.registry.taxonomies.contains_key(tax) {
+        return Err(Fault::not_found());
+    }
+    terms::by_archive_slug(c, tax, input.text(key, ""))?
+        .map(Some)
+        .ok_or_else(Fault::not_found)
+}
+
 fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
     let mut q = Data::default();
     q.set("per_page", c.opt("posts_per_page", "10")?);
@@ -429,18 +459,7 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
             }
             return archive(c, &q, &a.name, "post", "/", "author");
         }
-        if r.q.has("cat") || r.q.has("category_name") || r.q.has("tag") {
-            let tax = if r.q.has("tag") {
-                "post_tag"
-            } else {
-                "category"
-            };
-            let term = if r.q.has("cat") {
-                terms::get(c.db, tax, positive(r.q.text("cat", ""))?)?
-            } else {
-                terms::by_archive_slug(c, tax, r.q.text("category_name", r.q.text("tag", "")))?
-                    .ok_or_else(Fault::not_found)?
-            };
+        if let Some(term) = selected_term(c, &r.q)? {
             let kind = term.archive_filter(c, &mut q);
             return archive(
                 c,

@@ -67,6 +67,8 @@ pub(super) fn from_query(c: &Ctx, input: &Data, q: &mut Data) -> Result<Option<S
         "cat",
         "category_name",
         "tag",
+        "taxonomy",
+        "term",
         "author",
         "post_format",
     ]
