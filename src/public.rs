@@ -28,7 +28,13 @@ fn public_page(c: &Ctx, view: &str, title: &str, main: &str) -> Result<Response>
     q.set("per_page", 8);
     q.set("parent", 0);
     for p in posts::listing(c, "page", &q)?.1 {
-        write!(nav, "<a href=\"{}\">{}</a>", esc(&p.link(c)), esc(&p.title)).unwrap();
+        write!(
+            nav,
+            "<a href=\"{}\">{}</a>",
+            esc(&p.link(c)?),
+            esc(&p.title)
+        )
+        .unwrap();
     }
     let title = if title.is_empty() {
         site.clone()
@@ -160,7 +166,7 @@ fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str) -> Result<Res
         markup.push_str("<p>Nothing to display yet.</p>")
     }
     for p in list {
-        let href = esc(&p.link(c));
+        let href = esc(&p.link(c)?);
         write!(markup,r#"<article class="story">{}<div><div class="tags">{}</div><h2><a href="{href}">{}</a></h2>{}<div class="summary">{}</div><a class="more" href="{href}">Continue reading <span aria-hidden="true">↗</span></a></div></article>"#,media::featured(c,p.featured)?,tags(c,&p)?,esc(&p.title),byline(c,&p)?,p.summary()).unwrap();
     }
     markup.push_str("</div><nav class=\"pagination\" aria-label=\"Pagination\">");
@@ -214,7 +220,7 @@ fn feeds(c: &Ctx, atom: bool) -> Result<Response> {
     }
     for p in posts {
         let title = esc(&p.title);
-        let url = esc(&p.link(c));
+        let url = esc(&p.link(c)?);
         let guid = esc(&p.guid);
         let body = esc(&posts::render(&p.content));
         if atom {
@@ -242,14 +248,13 @@ fn sitemap(c: &Ctx) -> Result<Response> {
         r#"<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>{}/</loc></url>"#,
         esc(&c.base)
     );
-    let mut statement=c.db.prepare("SELECT post_name,post_modified FROM wp_posts WHERE post_status='publish' AND post_type IN ('post','page') ORDER BY ID LIMIT 49999")?;
+    let mut statement=c.db.prepare("SELECT ID,post_modified FROM wp_posts WHERE post_status='publish' AND post_type IN ('post','page') ORDER BY ID LIMIT 49999")?;
     let mut rows = statement.query([])?;
     while let Some(r) = rows.next()? {
         write!(
             text,
-            "<url><loc>{}/{}/</loc><lastmod>{}Z</lastmod></url>",
-            esc(&c.base),
-            esc(&r.get::<_, String>(0)?),
+            "<url><loc>{}</loc><lastmod>{}Z</lastmod></url>",
+            esc(&posts::by_id(c.db, r.get(0)?)?.link(c)?),
             iso(&r.get::<_, String>(1)?)
         )
         .unwrap()
@@ -270,6 +275,39 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
             let s = r.q.text("s", "");
             q.set("search", s);
             return archive(c, &q, &format!("Search: {s}"), "any", "/");
+        }
+        if r.q.has("name") || r.q.has("pagename") {
+            let name = r.q.text("name", r.q.text("pagename", ""));
+            return single(
+                c,
+                posts::by_slug(c.db, name.rsplit('/').next().unwrap_or(""))?,
+            );
+        }
+        if r.q.has("author") {
+            let id = positive(r.q.text("author", ""))?;
+            let a = users::get(c.db, id)?;
+            q.set("author", id);
+            let (count, _) = posts::listing(c, "post", &q)?;
+            if count == 0 {
+                return Err(Fault::not_found());
+            }
+            return archive(c, &q, &a.name, "post", "/");
+        }
+        if r.q.has("cat") || r.q.has("category_name") || r.q.has("tag") {
+            let tax = if r.q.has("tag") {
+                "post_tag"
+            } else {
+                "category"
+            };
+            let id = if r.q.has("cat") {
+                positive(r.q.text("cat", ""))?
+            } else {
+                terms::by_slug(c.db, tax, r.q.text("category_name", r.q.text("tag", "")))?
+                    .ok_or_else(Fault::not_found)?
+            };
+            let term = terms::get(c.db, tax, id)?;
+            q.set(terms::route_name(tax), id);
+            return archive(c, &q, &term.name, "post", "/");
         }
         if r.q.has("p") || r.q.has("page_id") {
             return single(
@@ -340,8 +378,15 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
             q.set("author", id);
             archive(c, &q, &name, "post", &r.path)
         }
-        [name] => {
-            let p = posts::by_slug(c.db, name)?;
+        _ => {
+            let Some((p, redirect)) = crate::permalink::resolve(c, path)? else {
+                return date_archive(c, &mut q, &parts, &r.path);
+            };
+            if redirect {
+                let mut resp = crate::web::redirect(&p.link(c)?)?;
+                *resp.status_mut() = axum::http::StatusCode::MOVED_PERMANENTLY;
+                return Ok(resp);
+            }
             if p.kind == "page"
                 && c.opt("show_on_front", "posts")? == "page"
                 && c.opt("page_for_posts", "0")? == p.id.to_string()
@@ -350,6 +395,43 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
             }
             single(c, p)
         }
-        _ => Err(Fault::not_found()),
     }
+}
+fn date_archive(c: &Ctx, q: &mut Data, parts: &[&str], path: &str) -> Result<Response> {
+    use chrono::{Months, NaiveDate};
+    if !(1..=3).contains(&parts.len())
+        || parts[0].len() != 4
+        || parts
+            .iter()
+            .any(|s| s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(Fault::not_found());
+    }
+    let year = parts[0].parse::<i32>().map_err(|_| Fault::not_found())?;
+    let month = parts
+        .get(1)
+        .unwrap_or(&"1")
+        .parse::<u32>()
+        .map_err(|_| Fault::not_found())?;
+    let day = parts
+        .get(2)
+        .unwrap_or(&"1")
+        .parse::<u32>()
+        .map_err(|_| Fault::not_found())?;
+    let start = NaiveDate::from_ymd_opt(year, month, day).ok_or_else(Fault::not_found)?;
+    let end = match parts.len() {
+        1 => start.checked_add_months(Months::new(12)),
+        2 => start.checked_add_months(Months::new(1)),
+        _ => start.succ_opt(),
+    }
+    .ok_or_else(Fault::not_found)?;
+    q.set(
+        "after",
+        format!(
+            "{}T23:59:59",
+            start.pred_opt().ok_or_else(Fault::not_found)?
+        ),
+    );
+    q.set("before", format!("{end}T00:00:00"));
+    archive(c, q, &parts.join("/"), "post", path)
 }

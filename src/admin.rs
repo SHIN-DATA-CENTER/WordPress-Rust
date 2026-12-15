@@ -21,13 +21,18 @@ pub fn login(c: &Ctx) -> Result<Response> {
     }
     let root = &c.prefix;
     let title = esc(&c.opt("blogname", "")?);
+    let signup = if c.opt("users_can_register", "0")? == "1" {
+        format!("<a href=\"{root}/wp-login.php?action=register\">Create account</a> · ")
+    } else {
+        String::new()
+    };
     Ok(html(format!(
         r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Log in · {title}</title><link rel="stylesheet" href="{root}/assets/style.css"></head>
 <body class="access"><main><span class="mark">W</span><p class="eyebrow">{title}</p><h1>Welcome back</h1>
 <form method="post" action="{root}/wp-login.php"><label>Username or email<input name="log" autocomplete="username" required></label>
 <label>Password<input name="pwd" type="password" autocomplete="current-password" required></label>
 <label class="check"><input type="checkbox" name="rememberme" value="forever">Remember me</label><button>Log in</button></form>
-<a href="{root}/">← Back to {title}</a></main></body></html>"##
+<p>{signup}<a href="{root}/wp-login.php?action=lostpassword">Lost your password?</a></p><p><a href="{root}/">← Back to {title}</a></p></main></body></html>"##
     )))
 }
 pub fn route(c: &Ctx, r: &Http) -> Result<Response> {

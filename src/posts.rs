@@ -114,19 +114,8 @@ impl Post {
             mime: r.get(20)?,
         })
     }
-    pub fn link(&self, c: &Ctx) -> String {
-        if self.kind == "attachment" {
-            return format!("{}/?attachment_id={}", c.base, self.id);
-        }
-        if self.status == "publish" && !self.slug.is_empty() {
-            return format!("{}/{}/", c.base, self.slug);
-        }
-        format!(
-            "{}/?{}={}",
-            c.base,
-            if self.kind == "page" { "page_id" } else { "p" },
-            self.id
-        )
+    pub fn link(&self, c: &Ctx) -> Result<String> {
+        crate::permalink::link(c, self)
     }
     pub fn editable(&self, user: &Actor) -> bool {
         user.role >= editable_kind(&self.kind) && user.can_edit(self.author, &self.status)
@@ -163,7 +152,7 @@ impl Post {
         let item = format!("{collection}/{}", self.id);
         let mut v = json!({
             "id":self.id,"date":iso(&self.date),"date_gmt":iso(&self.date),"modified":iso(&self.modified),"modified_gmt":iso(&self.modified),
-            "guid":{"rendered":esc(&self.guid)},"slug":self.slug,"status":self.status,"type":self.kind,"link":self.link(c),
+            "guid":{"rendered":esc(&self.guid)},"slug":self.slug,"status":self.status,"type":self.kind,"link":self.link(c)?,
             "title":{"rendered":esc(&self.title)},"content":{"rendered":render(&self.content),"protected":false},
             "excerpt":{"rendered":self.summary(),"protected":false},"author":self.author,"featured_media":self.featured,
             "comment_status":self.comments,"ping_status":self.pings,"template":self.template,"meta":{},
@@ -433,7 +422,7 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
     if p.author != actor.id {
         actor.require(Role::Editor)?;
         let user = crate::users::get(c.db, p.author)?;
-        if user.role < editable_kind(kind) {
+        if user.role < editable_kind(kind) && prior.as_ref().is_none_or(|p| p.author != user.id) {
             return Err(Fault::bad(
                 "The selected author cannot edit this post type.",
             ));
@@ -542,6 +531,11 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
     if p.featured != 0 && !get(c.db, "attachment", p.featured)?.visible(c) {
         return Err(Fault::bad("Invalid featured media."));
     }
+    let before = prior
+        .as_ref()
+        .filter(|old| old.status == "publish" && matches!(kind, "post" | "page"))
+        .map(|old| crate::permalink::relative(c, old))
+        .transpose()?;
     if let Some(old) = prior {
         if old.title != p.title || old.content != p.content || old.excerpt != p.excerpt {
             revision(c.db, &old, actor.id, false)?;
@@ -581,7 +575,13 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
             params![d.text("alt_text", ""), p.id],
         )?;
     }
-    get(c.db, kind, p.id)
+    let current = get(c.db, kind, p.id)?;
+    if let Some(old) = before
+        && crate::permalink::relative(c, &current)? != old
+    {
+        crate::permalink::remember(c.db, p.id, &old)?;
+    }
+    Ok(current)
 }
 pub fn remove(c: &Ctx, kind: &str, id: i64, force: bool) -> Result<Value> {
     let p = get(c.db, kind, id)?;

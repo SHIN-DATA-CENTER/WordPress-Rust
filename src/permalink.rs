@@ -1,0 +1,201 @@
+//! Native permalink templates based on wp-includes/link-template.php.
+//! All paths are server-generated; no configuration value may supply a scheme or host.
+use crate::{
+    data::positive,
+    db,
+    error::{Fault, Result},
+    posts::{self, Post},
+    terms, users,
+    web::Ctx,
+};
+use chrono::NaiveDateTime;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use rusqlite::{Connection, OptionalExtension, params};
+
+const PATH: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'/')
+    .remove(b'.')
+    .remove(b'~');
+pub const TOKENS: &[&str] = &[
+    "%year%",
+    "%monthnum%",
+    "%day%",
+    "%hour%",
+    "%minute%",
+    "%second%",
+    "%post_id%",
+    "%postname%",
+    "%category%",
+    "%author%",
+];
+pub fn validate(s: &str) -> Result<()> {
+    if s.is_empty() {
+        return Ok(());
+    }
+    if !s.starts_with('/') || s.contains("//") || s.len() > 200 {
+        return Err(Fault::bad("Invalid permalink path."));
+    }
+    let segments = s.trim_matches('/').split('/').collect::<Vec<_>>();
+    if !matches!(segments.last(), Some(&"%postname%" | &"%post_id%")) {
+        return Err(Fault::bad(
+            "End the permalink with %postname% or %post_id%.",
+        ));
+    }
+    if matches!(
+        segments[0],
+        "wp-json"
+            | "sites"
+            | "wp-admin"
+            | "assets"
+            | "wp-content"
+            | "feed"
+            | "category"
+            | "tag"
+            | "page"
+            | "author"
+    ) {
+        return Err(Fault::bad("Reserved permalink prefix."));
+    }
+    for part in segments {
+        if !TOKENS.contains(&part)
+            && !part
+                .chars()
+                .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_'))
+        {
+            return Err(Fault::bad("Use supported whole-segment permalink tags."));
+        }
+    }
+    Ok(())
+}
+fn chain(db: &Connection, p: &Post) -> Result<String> {
+    let mut path = vec![p.slug.clone()];
+    let mut id = p.parent;
+    while id != 0 {
+        if path.len() >= 64 {
+            return Err(Fault::conflict("Page hierarchy too deep."));
+        }
+        let parent = posts::get(db, "page", id)?;
+        if parent.status != "publish" {
+            break;
+        }
+        path.push(parent.slug);
+        id = parent.parent;
+    }
+    path.reverse();
+    Ok(path.join("/"))
+}
+fn category(db: &Connection, p: &Post) -> Result<String> {
+    let mut id = terms::relationships(db, p.id, "category")?
+        .into_iter()
+        .min()
+        .unwrap_or(positive(&db::opt(db, "default_category", "1")?)?);
+    let mut path = vec![];
+    while id != 0 {
+        if path.len() >= 64 {
+            return Err(Fault::conflict("Category hierarchy too deep."));
+        }
+        let term = terms::get(db, "category", id)?;
+        path.push(term.slug);
+        id = term.parent;
+    }
+    path.reverse();
+    Ok(path.join("/"))
+}
+pub fn relative(c: &Ctx, p: &Post) -> Result<String> {
+    if p.kind == "attachment" {
+        return Ok(format!("/?attachment_id={}", p.id));
+    }
+    let structure = c.opt("permalink_structure", "/%postname%/")?;
+    if p.status != "publish"
+        || p.slug.is_empty()
+        || structure.is_empty()
+        || !matches!(p.kind.as_str(), "post" | "page")
+    {
+        return Ok(format!(
+            "/?{}={}",
+            if p.kind == "page" { "page_id" } else { "p" },
+            p.id
+        ));
+    }
+    if p.kind == "page" {
+        if c.opt("show_on_front", "posts")? == "page"
+            && c.opt("page_on_front", "0")? == p.id.to_string()
+        {
+            return Ok("/".into());
+        }
+        return Ok(format!(
+            "/{}{}",
+            chain(c.db, p)?,
+            if structure.ends_with('/') { "/" } else { "" }
+        ));
+    }
+    validate(&structure)?;
+    let dt =
+        NaiveDateTime::parse_from_str(&p.date, "%Y-%m-%d %H:%M:%S").map_err(Fault::internal)?;
+    let mut v = structure
+        .replace("%postname%", &p.slug)
+        .replace("%post_id%", &p.id.to_string());
+    for (key, spec) in [
+        ("%year%", "%Y"),
+        ("%monthnum%", "%m"),
+        ("%day%", "%d"),
+        ("%hour%", "%H"),
+        ("%minute%", "%M"),
+        ("%second%", "%S"),
+    ] {
+        if v.contains(key) {
+            v = v.replace(key, &dt.format(spec).to_string())
+        }
+    }
+    if v.contains("%category%") {
+        v = v.replace("%category%", &category(c.db, p)?)
+    }
+    if v.contains("%author%") {
+        v = v.replace("%author%", &users::get(c.db, p.author)?.slug)
+    }
+    Ok(v)
+}
+pub fn link(c: &Ctx, p: &Post) -> Result<String> {
+    let path = relative(c, p)?;
+    if path.starts_with("/?") {
+        return Ok(format!("{}{path}", c.base));
+    }
+    Ok(format!("{}{}", c.base, utf8_percent_encode(&path, PATH)))
+}
+pub fn remember(db: &Connection, id: i64, old: &str) -> Result<()> {
+    if old.starts_with("/?") || old == "/" {
+        return Ok(());
+    }
+    db.execute("INSERT INTO wp_postmeta(post_id,meta_key,meta_value) SELECT ?1,'_wpr_old_path',?2 WHERE NOT EXISTS(SELECT 1 FROM wp_postmeta WHERE post_id=?1 AND meta_key='_wpr_old_path' AND meta_value=?2)",params![id,old.trim_matches('/')])?;
+    Ok(())
+}
+/// The caller sends a canonical redirect only to a freshly constructed local permalink.
+pub fn resolve(c: &Ctx, path: &str) -> Result<Option<(Post, bool)>> {
+    let path = path.trim_matches('/');
+    let tail = path.rsplit('/').next().unwrap_or("");
+    let mut candidates = vec![];
+    if let Ok(id) = positive(tail)
+        && let Ok(p) = posts::get(c.db, "post", id)
+        && p.status == "publish"
+    {
+        candidates.push(p)
+    }
+    if let Ok(p) = posts::by_slug(c.db, tail) {
+        candidates.push(p)
+    }
+    for p in &candidates {
+        if relative(c, p)?.trim_matches('/') == path {
+            return Ok(Some((p.clone(), false)));
+        }
+    }
+    if !path.contains('/')
+        && let Some(p) = candidates.into_iter().find(|p| p.slug == path)
+    {
+        return Ok(Some((p, true)));
+    }
+    let old=c.db.query_row("SELECT p.ID FROM wp_postmeta m JOIN wp_posts p ON p.ID=m.post_id WHERE m.meta_key='_wpr_old_path' AND m.meta_value=? AND p.post_status='publish' AND p.post_type IN ('post','page') ORDER BY m.meta_id DESC LIMIT 1",[path],|r|r.get::<_,i64>(0)).optional()?;
+    old.map(|id| Ok((posts::by_id(c.db, id)?, true)))
+        .transpose()
+}

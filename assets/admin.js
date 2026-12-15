@@ -229,7 +229,8 @@
     const [me,keys]=await Promise.all([get('users/me?context=edit'),get('users/me/application-passwords')]);
     panel.innerHTML = intro('My profile')+`<form id="profile" class="card narrow">${input('name','Display name',me.name,'text','required')}
       ${input('email','Email',me.email,'email','required') }${input('url','Website',me.url,'url')}
-      ${textarea('description','Biography',me.description)}${input('password','New password (optional)','','password','minlength="12" autocomplete="new-password"')}
+      ${textarea('description','Biography',me.description)} ${input('current_password','Current password (required for email or password changes)','','password','autocomplete="current-password"')}
+      ${input('password','New password (optional)','','password','minlength="12" autocomplete="new-password"')}
       <button>Save changes</button></form>
       <h2>Application passwords</h2><p>Each password grants your current REST permissions. Use a different password per client.</p>
       <form class="inline card" id="new-key">${input('name','Application name','','text','required')}<button>Generate</button></form>
@@ -249,12 +250,14 @@
     const s=await get('settings');
     panel.innerHTML=intro('Settings')+`<form id="settings" class="card narrow">
       ${input('title','Site title',s.title,'text','required')}${input('description','Tagline',s.description)}${input('email','Administration email',s.email,'email','required')}
+      ${input('permalink_structure','Permalink format (blank for plain links)',s.permalink_structure)}
       ${input('posts_per_page','Posts per page',s.posts_per_page,'number','min="1" max="100" required')}
       ${select('show_on_front','Homepage',[['posts','Latest posts'],['page','A static page']],s.show_on_front)}
       ${input('page_on_front','Homepage ID (0 = none)',s.page_on_front,'number','min="0"')}
       ${input('page_for_posts','Posts page ID (0 = none)',s.page_for_posts,'number','min="0"')}
       ${select('default_comment_status','Comments on new posts',[['open','Open'],['closed','Closed']],s.default_comment_status)}
       ${select('comment_moderation','Comment moderation',[[true,'Require approval'],[false,'Publish immediately']],s.comment_moderation)}
+      ${select('users_can_register','Subscriber registration',[[false,'Closed'],[true,'Open (no email verification)']],s.users_can_register)}
       ${select('blog_public','Search engines',[[true,'Allow indexing'],[false,'Discourage indexing']],s.blog_public)}
       <button>Save changes</button></form>`;
     submit('#settings',async d=>{await call('settings',d);show('Settings saved.');});

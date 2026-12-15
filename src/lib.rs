@@ -1,3 +1,4 @@
+pub mod accounts;
 pub mod admin;
 pub mod auth;
 pub mod comments;
@@ -5,6 +6,7 @@ pub mod data;
 pub mod db;
 pub mod error;
 pub mod media;
+pub mod permalink;
 pub mod posts;
 pub mod public;
 pub mod query;

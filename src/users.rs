@@ -123,6 +123,17 @@ fn update(c: &Ctx, u: &User, d: &Data) -> Result<()> {
     if actor.application && (d.has("password") || mail != u.email) {
         return Err(Fault::denied());
     }
+    if actor.id == u.id && (d.has("password") || mail != u.email) {
+        let hash: String =
+            c.db.query_row("SELECT user_pass FROM wp_users WHERE ID=?", [u.id], |row| {
+                row.get(0)
+            })?;
+        if !auth::verify(d.text("current_password", ""), &hash) {
+            return Err(Fault::bad(
+                "Confirm your current password to change these settings.",
+            ));
+        }
+    }
     c.db.execute("UPDATE wp_users SET user_email=?,display_name=?,user_nicename=?,user_url=?,description=?,role=? WHERE ID=?",
         params![mail,name,nick,link(d.text("url",&u.url))?,d.text("description",&u.description),role.as_str(),u.id])?;
     if d.has("password") {
@@ -133,8 +144,7 @@ fn update(c: &Ctx, u: &User, d: &Data) -> Result<()> {
         )?;
     }
     if d.has("password") || role != u.role {
-        c.db.execute("DELETE FROM sessions WHERE user_id=?", [u.id])?;
-        c.db.execute("DELETE FROM app_passwords WHERE user_id=?", [u.id])?;
+        crate::accounts::revoke(c.db, u.id)?;
     }
     Ok(())
 }

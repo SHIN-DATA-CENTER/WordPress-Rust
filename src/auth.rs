@@ -205,8 +205,8 @@ pub fn signin(c: &Ctx, d: &Data) -> Result<Response> {
     if limited {
         return Err(Fault::busy());
     }
-    let id = match user {
-        Some((id, hash)) if verify(pwd, &hash) => id,
+    let (id, verified) = match user {
+        Some((id, hash)) if verify(pwd, &hash) => (id, hash),
         _ => {
             c.db.execute("INSERT INTO failed_logins VALUES(?1,1,unixepoch()+300) ON CONFLICT(account) DO UPDATE SET attempts=CASE WHEN until<=unixepoch() THEN 1 ELSE attempts+1 END,until=CASE WHEN until<=unixepoch() THEN unixepoch()+300 ELSE until END",[&key])?;
             return Err(Fault::login());
@@ -220,6 +220,13 @@ pub fn signin(c: &Ctx, d: &Data) -> Result<Response> {
     let token = random();
     let nonce = random();
     db::atomic(c.db, || {
+        if !c.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM wp_users WHERE ID=? AND user_pass=?)",
+            params![id, verified],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Err(Fault::login());
+        }
         c.db.execute("DELETE FROM failed_logins WHERE account=?", [key])?;
         c.db.execute(
             "INSERT INTO sessions(token_hash,user_id,nonce,expires) VALUES(?,?,?,unixepoch()+?)",

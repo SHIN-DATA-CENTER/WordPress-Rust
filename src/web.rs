@@ -273,11 +273,7 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
         return rest::route(&c, &r);
     }
     match r.path.as_str() {
-        "/wp-login.php" if r.method == Method::POST && r.q.text("action", "") == "logout" => {
-            auth::signout(&c, &r)
-        }
-        "/wp-login.php" if r.method == Method::POST => auth::signin(&c, &r.body),
-        "/wp-login.php" if r.read() => admin::login(&c),
+        "/wp-login.php" => crate::accounts::login(&c, &r),
         p if p.starts_with("/assets/themes/") && r.read() => {
             crate::themes::asset(&c, &p["/assets/themes/".len()..])
         }
@@ -341,7 +337,9 @@ async fn handle(
         HeaderValue::from_static("nosniff"),
     );
     headers.insert("x-frame-options", HeaderValue::from_static("DENY"));
-    headers.insert("referrer-policy", HeaderValue::from_static("same-origin"));
+    headers
+        .entry("referrer-policy")
+        .or_insert(HeaderValue::from_static("same-origin"));
     headers.insert("content-security-policy",HeaderValue::from_static("default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' https:; media-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"));
     if is_head {
         *response.body_mut() = axum::body::Body::empty()

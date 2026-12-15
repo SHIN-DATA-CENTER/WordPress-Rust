@@ -75,6 +75,7 @@ pub fn settings(c: &Ctx) -> Result<Value> {
     let mut result = json!({"url":c.base,"timezone":"UTC","language":c.opt("WPLANG","en_US")?,"theme":crate::themes::active(c.db)?.slug});
     for (name, option) in [
         ("title", "blogname"),
+        ("permalink_structure", "permalink_structure"),
         ("description", "blogdescription"),
         ("email", "admin_email"),
         ("date_format", "date_format"),
@@ -94,7 +95,7 @@ pub fn settings(c: &Ctx) -> Result<Value> {
     ] {
         result[name] = json!(c.opt(name, "0")?.parse::<i64>().map_err(Fault::internal)?)
     }
-    for name in ["comment_moderation", "blog_public"] {
+    for name in ["comment_moderation", "blog_public", "users_can_register"] {
         result[name] = json!(c.opt(name, "0")? == "1")
     }
     Ok(result)
@@ -132,12 +133,16 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                     }
                     db::set(c.db, key, &id.to_string())?
                 }
-                "comment_moderation" | "blog_public" => {
+                "comment_moderation" | "blog_public" | "users_can_register" => {
                     db::set(c.db, key, if d.flag(key, false)? { "1" } else { "0" })?
                 }
                 "language" if matches!(text, "en_US" | "ja") => db::set(c.db, "WPLANG", text)?,
                 "date_format" | "time_format" if text.len() <= 40 => db::set(c.db, key, text)?,
                 "theme" => crate::themes::activate(c.db, text)?,
+                "permalink_structure" => {
+                    crate::permalink::validate(text)?;
+                    db::set(c.db, key, text)?;
+                }
                 "timezone" if text == "UTC" => {}
                 "_wpnonce" => {}
                 _ => {
@@ -205,8 +210,8 @@ fn search(c: &Ctx, r: &Http) -> Result<Response> {
     let mut q = r.q.clone();
     q.set("status", "publish");
     let (total, list) = posts::listing(c, &kind, &q)?;
-    let data=list.into_iter().map(|p|json!({"id":p.id,"title":p.title,"url":p.link(c),"type":"post","subtype":p.kind,
-        "_links":{"self":[{"href":format!("{}/wp-json/wp/v2/{}/{}",c.base,posts::endpoint(&p.kind),p.id),"embeddable":true}]}})).collect();
+    let data=list.into_iter().map(|p|Ok(json!({"id":p.id,"title":p.title,"url":p.link(c)?,"type":"post","subtype":p.kind,
+        "_links":{"self":[{"href":format!("{}/wp-json/wp/v2/{}/{}",c.base,posts::endpoint(&p.kind),p.id),"embeddable":true}]}}))).collect::<Result<Vec<_>>>()?;
     paged(&r.q, Page::new(&q)?, total, data)
 }
 fn themes(c: &Ctx, key: Option<&str>) -> Result<Response> {

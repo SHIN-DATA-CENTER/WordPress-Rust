@@ -45,6 +45,8 @@ wordpress-rust backup PATH        新規ファイルに DB をバックアップ
 
 バックアップには認証情報・セッション・非公開記事・画像も含まれます。Git や公開サーバーへ置かず、厳格にアクセスを制限してください。
 
+アカウント管理、15分のワンタイム再設定リンク、REST 認証、パーマリンク設定、サブサイトは [運用ガイド](docs/OPERATIONS.md) を参照してください。
+
 ## TypeScript / JavaScript テーマ
 
 [テーマの作り方・導入・切り戻し](docs/THEMES.md) を参照。`themes/dist/` にビルド済みの TypeScript 版 Fieldnotes と JavaScript 版 After Hours があります。HTML は Rust が生成し、JS はブラウザでのみ動作します。テーマのインストールは信頼済みファイルをローカル CLI で行い、管理画面の Appearance または CLI で切り替えます。
