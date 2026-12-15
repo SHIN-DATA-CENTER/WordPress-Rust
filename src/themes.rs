@@ -92,7 +92,7 @@ pub(crate) fn valid_slug(s: &str) -> bool {
 fn builtin(s: &str) -> bool {
     BUILTINS.iter().any(|(id, _)| s == *id)
 }
-fn expand(input: &str, mut replace: impl FnMut(&str) -> String) -> Result<String> {
+fn expand(input: &str, part: bool, mut replace: impl FnMut(&str) -> String) -> Result<String> {
     let mut out = String::new();
     let mut remainder = input;
     let mut content_count = 0;
@@ -110,10 +110,17 @@ fn expand(input: &str, mut replace: impl FnMut(&str) -> String) -> Result<String
             return Err(Fault::bad("Too many template slots."));
         }
         out.push_str(left);
-        out.push_str(&replace(key));
+        let value = replace(key);
+        if out.len().saturating_add(value.len()) > 24 * 1024 * 1024 {
+            return Err(Fault::bad("Expanded layout too large."));
+        }
+        out.push_str(&value);
         remainder = right;
     }
-    if content_count != 1 || remainder.contains("}}") {
+    if part && content_count != 0 {
+        return Err(Fault::bad("Template parts must not contain {{content}}."));
+    }
+    if !part && content_count != 1 || remainder.contains("}}") {
         return Err(Fault::bad(
             "A template must include exactly one {{content}} slot.",
         ));
@@ -122,10 +129,13 @@ fn expand(input: &str, mut replace: impl FnMut(&str) -> String) -> Result<String
     Ok(out)
 }
 pub(crate) fn clean_layout(input: &str) -> Result<String> {
+    clean_template(input, false)
+}
+pub(crate) fn clean_template(input: &str, part: bool) -> Result<String> {
     if input.len() > 64 * 1024 || input.contains('\0') {
         return Err(Fault::bad("Invalid template length."));
     }
-    expand(input, |_| String::new())?;
+    expand(input, part, |_| String::new())?;
     let lower = input.to_ascii_lowercase();
     for banned in [
         "<script", "<style", "<link", "<iframe", "<html", "<body", "<form", "<base", "<object",
@@ -145,7 +155,7 @@ pub(crate) fn clean_layout(input: &str) -> Result<String> {
         .generic_attributes(HashSet::from(["class", "role", "id", "aria-label"]))
         .clean(input)
         .to_string();
-    expand(&clean, |_| String::new())?;
+    expand(&clean, part, |_| String::new())?;
     Ok(clean)
 }
 pub(crate) fn asset_mime(name: &str, bytes: &[u8]) -> Result<&'static str> {
@@ -337,27 +347,23 @@ pub fn catalog(db: &Connection) -> Result<Vec<Value>> {
     Ok(all)
 }
 impl Active {
+    pub(crate) fn exact(&self, view: &str) -> Option<&str> {
+        match view {
+            "header" => Some("{{header}}"),
+            "footer" => Some("{{footer}}"),
+            _ => self
+                .source
+                .as_ref()
+                .and_then(|src| src.templates.get(view).map(String::as_str))
+                .or_else(|| {
+                    (view == "index")
+                        .then_some(r#"{{header}}<main id="content">{{content}}</main>{{footer}}"#)
+                }),
+        }
+    }
     pub fn render(&self, c: &Ctx, view: &str, f: Fragments<'_>) -> Result<Render> {
-        let Some(p) = &self.source else {
-            return Ok(Render {
-                head: String::new(),
-                body_attributes: String::new(),
-                layout: format!(
-                    "{}<main id=\"content\">{}</main>{}",
-                    f.header, f.content, f.footer
-                ),
-            });
-        };
-        let template = p
-            .templates
-            .get(view)
-            .or_else(|| match view {
-                "front" | "search" => p.templates.get("archive"),
-                "page" | "attachment" => p.templates.get("single"),
-                _ => None,
-            })
-            .unwrap_or(&p.templates["index"]);
-        let layout = expand(template, |key| match key {
+        let template = crate::layouts::resolve(c.db, self, view)?;
+        let fill = |key: &str| match key {
             "header" => f.header.into(),
             "navigation" => f.navigation.into(),
             "content" => f.content.into(),
@@ -368,7 +374,21 @@ impl Active {
             "pageTitle" => f.title.into(),
             "year" => Utc::now().year().to_string(),
             _ => String::new(),
+        };
+        let header = expand(&crate::layouts::resolve(c.db, self, "header")?, true, fill)?;
+        let footer = expand(&crate::layouts::resolve(c.db, self, "footer")?, true, fill)?;
+        let layout = expand(&template, false, |key| match key {
+            "header" => header.clone(),
+            "footer" => footer.clone(),
+            _ => fill(key),
         })?;
+        if self.source.is_none() {
+            return Ok(Render {
+                head: String::new(),
+                body_attributes: String::new(),
+                layout,
+            });
+        }
         let base = format!("{}/assets/themes/{}/{}", c.prefix, self.slug, self.revision);
         let head = format!(
             r#"<link rel="stylesheet" href="{base}/style.css"><script type="module" src="{}/assets/theme-runtime.js"></script>"#,

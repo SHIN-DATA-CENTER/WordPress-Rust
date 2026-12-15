@@ -180,6 +180,17 @@ td button,.photos button {padding:.35rem .55rem;font-size:.85rem}
 .registered-fields {display:grid;grid-template-columns:minmax(7rem,auto) 1fr;gap:.5rem 1.2rem;padding-block:1rem;border-block:1px solid var(--rule)}
 .registered-fields dt {font-weight:650}
 .registered-fields dd {margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.design-grid {display:grid;grid-template-columns:minmax(12rem,1fr) minmax(0,3fr);gap:1.25rem;align-items:start}
+.design-menu {display:flex;flex-direction:column;gap:.35rem}
+.design-menu h2 {font-size:1rem;margin:.6rem .45rem .15rem}
+.design-menu a {display:block;padding:.35rem .6rem;text-decoration:none;border-radius:.3rem}
+.design-menu a.current,.design-menu a:hover {background:var(--tint);font-weight:600}
+.design-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:1rem}
+#design .actions {flex-wrap:wrap}
+#candidate pre {padding:1rem;background:var(--surface);max-height:26rem;overflow:auto}
+#design textarea,#design pre,#candidate pre {font: .94rem/1.6 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;white-space:pre-wrap}
+#design summary {cursor:pointer;color:var(--accent)}
+@media(max-width:830px){.design-grid{grid-template-columns:1fr}.design-menu{display:flex;flex-flow:row wrap}.design-menu h2{width:100%}}
 /* Editing history and navigation */
 .insert-tools {align-items:end; flex-wrap:wrap}
 .insert-tools label {margin:0;max-width:16rem}

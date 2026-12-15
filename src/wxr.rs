@@ -37,6 +37,7 @@ pub struct Report {
     pub pending_attachments: usize,
     pub protected_made_private: usize,
     pub unsupported_types_private: usize,
+    pub design_records_private: usize,
     pub unknown_status_private: usize,
     pub missing_parents: usize,
     pub slug_changes: usize,
@@ -133,7 +134,7 @@ fn local_image(root: &Path, relative: &str) -> Result<Option<Vec<u8>>> {
 fn meta(n: Element, tag: &'static str) -> Vec<(String, String)> {
     children(n, Some(WP), tag)
         .map(|m| (field(m, "meta_key"), field(m, "meta_value")))
-        .filter(|(k, _)| !k.is_empty() && k != "_edit_lock")
+        .filter(|(k, _)| !k.is_empty() && k != "_edit_lock" && !k.starts_with("_wpr_"))
         .collect()
 }
 fn metadata(m: &[(String, String)], k: &str) -> String {
@@ -467,6 +468,21 @@ impl Import<'_> {
         let created = stamp(node, "post_date_gmt", "post_date", &mut self.report);
         let modified = stamp(node, "post_modified_gmt", "post_modified", &mut self.report);
         let mut fields = meta(node, "postmeta");
+        if matches!(
+            kind.as_str(),
+            "wp_template" | "wp_template_part" | "wp_global_styles"
+        ) {
+            self.report.design_records_private += 1;
+            fields.push(("_wpr_design_slug".into(), raw_slug.clone()));
+            fields.push((
+                "_wpr_design_state".into(),
+                if !protected && raw_status == "publish" {
+                    "published".into()
+                } else {
+                    "pending-review".into()
+                },
+            ));
+        }
         let attached = metadata(&fields, "_wp_attached_file");
         let old_url = field(node, "attachment_url");
         let mut image = None;

@@ -1,0 +1,49 @@
+# Site editor and stored WordPress designs
+
+**Site editor** (`/wp-admin/site-editor.php`) is an administrator-only, source-oriented editor. It is not the upstream full visual editor. It edits per-site, per-theme customizations in SQLite. Neither the installed TypeScript/JavaScript package nor the upstream WordPress files change. Switching themes selects a different set of customizations; switching back restores them. Back up before editing and review the public result on a test site.
+
+## Templates and parts
+
+1. Choose **Front page**, **Single post**, **Header**, **Footer**, or another template.
+2. Edit the source. **Check layout** validates and shows the normalized structural markup without saving or running code. This is not a pixel preview.
+3. **Save changes** takes effect immediately. Use **View site** to review public content. **Reset to theme** removes only the selected customization. A revision can restore a previous value. Up to 12 previous edits per item are retained; optimistic version checks prevent stale saves.
+
+Each full layout must contain exactly one `{{content}}`. A part must contain none. Supported [native theme slots](THEMES.md) in a template include `{{header}}`, `{{footer}}`, `{{navigation}}`, `{{siteTitle}}`, `{{siteDescription}}`, `{{siteLink}}`, `{{pageTitle}}` and `{{year}}`. Header or footer slots **inside a part** resolve to the built-in fragments, never to recursive user edits. A package that does not reference a header or footer will not automatically use that part. Structural HTML is sanitized. Scripts, style tags, arbitrary forms, PHP, arbitrary CSS and slots inside tag attributes are not part of the language. 64 KiB per layout.
+
+```html
+{{header}}<main id="content"><p>Newsroom</p>{{content}}</main>{{footer}}
+```
+
+A limited block source is also accepted, **instead of** native slots:
+
+```html
+<!-- wp:template-part {"slug":"header"} /-->
+<!-- wp:group --><main id="content">
+<!-- wp:heading --><h2>Newsroom</h2><!-- /wp:heading -->
+<!-- wp:query /--></main><!-- /wp:group -->
+<!-- wp:template-part {"slug":"footer"} /-->
+```
+
+Block mode supports structural groups/columns and basic saved text, lists, separators, quotes, spacers and details; site title, tagline, query title, default navigation, header/footer references, a single self-closing query or post-content placeholder. The placeholder means the complete Rust-rendered list/article, not a second WP_Query or a naked PHP content filter. Unknown dynamic blocks and complex queries require manual review or the [offline theme converter](THEME-CONVERSION.md). Block-specific styling and saved inline attributes are not fully preserved.
+
+For a given view an explicit site override has priority over the same packaged view. Fallback is **front-page/search → archive → index**, **page/attachment → single → index**, and **404 → index**. A themed missing page keeps HTTP 404; REST errors remain JSON.
+
+## Global styles
+
+The form writes a constrained subset of theme.json-style values. Use six-digit hex colors for background, text and link text, and pixel sizes for type (12–32), content (320–1800) and wide containers (480–2400). Content width must not exceed wide width. Blank fields revert to theme defaults. Rust generates the styles at `/assets/site-style.css` under the site's path. Theme selectors can still affect appearance. There is no remote asset fetch, arbitrary CSS parser or inline JavaScript. Global style revisions and resets are independent of template revisions.
+
+## Importing saved edits
+
+A theme directory and a site's saved overrides are two different sources. Convert and install the trusted theme package first if needed. The [WXR](MIGRATION.md) and [offline SQL](MYSQL-IMPORT.md) importers store `wp_template`, `wp_template_part` and `wp_global_styles` records privately; `design_records_private` is a subset of `unsupported_types_private`. The native registry is never activated from a dump.
+
+Go to **Site editor → Imported designs**. Review the source theme, target and normalized output. Compatible entries require a separate explicit action for each target. Only an originally published, unprotected record can be applied. Other records, unsupported template identifiers, unsupported blocks and styles outside the typed subset stay private. This includes older imports lacking the new source markers; for those, re-run the import on a fresh test site or manually prepare the source. Applying one override does not publish or modify the source record. Review before applying, especially if the destination theme differs. A private SQLite backup includes overrides and history; WXR is not a complete native design backup.
+
+## API and tests
+
+The names follow the WordPress [templates](https://developer.wordpress.org/rest-api/reference/wp_templates/), [template parts](https://developer.wordpress.org/rest-api/reference/wp_template_parts/) and [global styles](https://developer.wordpress.org/rest-api/reference/wp_global_styles/) resources. This is a subset, not a schema-identical implementation.
+
+- `GET /wp-json/wp/v2/templates` or `template-parts`. Item IDs are `{active-theme}//{slug}`. Update the item with `POST` containing `content` and its current `version`, or use `/preview` to check only. Reset via `DELETE ?force=true&version=N`. Only the fixed built-in views and header/footer parts are supported.
+- `GET /wp-json/wp/v2/global-styles/themes/{active-theme}` returns a native numeric ID. Send an object of `styles` or `settings` plus `version` to `global-styles/{id}`. Use JSON null for an individual property or `reset:true` for the whole override.
+- Append `/revisions` to list prior versions, or `/revisions/{revision}/restore` to restore one with a POST containing the current version.
+- `GET /wp-json/wp/v2/site-design-imports` is a native review queue. GET one ID to see a normalized preview. POST that item's `target_theme`, `target`, `source_digest` and `version` only after review. These tokens bind the update to the reviewed source and destination.
+- `cargo test --test site_editor` exercises permission checks, template validation, theme isolation, revision conflicts, stylesheet generation, reboot persistence, public HTTP rendering and a synthetic offline SQL migration.

@@ -71,10 +71,11 @@ fn public_page(c: &Ctx, view: &str, title: &str, main: &str) -> Result<Response>
             title: &title,
         },
     )?;
+    let style_link = crate::styles::link(c, &theme.slug)?;
     let page = format!(
         r##"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title><meta name="description" content="{desc}">{robots}
-<link href="{root}/assets/style.css" rel="stylesheet"><link rel="alternate" type="application/rss+xml" href="{root}/feed/"><link rel="https://api.w.org/" href="{root}/wp-json/">{}
+<link href="{root}/assets/style.css" rel="stylesheet"><link rel="alternate" type="application/rss+xml" href="{root}/feed/"><link rel="https://api.w.org/" href="{root}/wp-json/">{}{style_link}
 </head><body class="site {}"{}><a class="skip" href="#content">Skip to content</a>
 {}
 </body></html>"##,
@@ -299,6 +300,24 @@ fn sitemap(c: &Ctx) -> Result<Response> {
     Ok(content("application/xml; charset=utf-8", text))
 }
 pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
+    match page_route(c, r) {
+        Err(Fault(axum::http::StatusCode::NOT_FOUND, _, _)) => {
+            let mut response = public_page(
+                c,
+                "notFound",
+                "Not found",
+                &format!(
+                    r#"<article class="single"><h1>Page not found</h1><p>We couldn’t find that page.</p><a href="{}/">Return home</a></article>"#,
+                    c.prefix
+                ),
+            )?;
+            *response.status_mut() = axum::http::StatusCode::NOT_FOUND;
+            Ok(response)
+        }
+        other => other,
+    }
+}
+fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
     let mut q = Data::default();
     q.set("per_page", c.opt("posts_per_page", "10")?);
     q.set("page", r.q.number("paged", 1)?);

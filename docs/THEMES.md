@@ -6,6 +6,8 @@ WordPress itself has [classic and block themes](https://developer.wordpress.org/
 
 [Migrate existing WordPress themes offline](THEME-CONVERSION.md), or create a new native theme as follows.
 
+The [site editor](SITE-EDITOR.md) stores per-site templates, parts, typed global styles and their revision histories separately from the immutable package. Review any stored overrides when updating a theme in place. For existing WordPress themes, see [the local conversion CLI](THEME-CONVERSION.md).
+
 ## Try a verified example
 
 The samples are committed prebuilt, so **Node, npm and PHP are not runtime requirements**. Run in the repository root after installing a test site. `wordpress-rust` below means the compiled executable, or `cargo run --locked --` followed by its arguments.

@@ -6,6 +6,8 @@ For an existing SQL data export instead, see the [offline MySQL/MariaDB reader](
 
 A protected post exported by the Rust version becomes **private** in WXR; the password is neither stored in plaintext nor exported as a hash. The file still contains the article body, so keep it private. Similarly, imports containing a source post password are quarantined as private. Review the imported article and choose a new password before republishing it. For an exact native copy, use a private SQLite snapshot.
 
+Included `wp_template`, `wp_template_part`, and `wp_global_styles` posts remain private pending [administrator review in the site editor](SITE-EDITOR.md#importing-saved-edits). The `design_records_private` count is included in (not added to) `unsupported_types_private`. Not every export includes these records. Active layout overrides and their native revision histories require a SQLite backup.
+
 For an existing custom post type, review and activate its [native registration](EXTENSIONS.md) **before** import if the original publication states should be carried over. Verify any keys marked public against the source metadata. Neither WXR nor a SQL dump installs plugins. Without an active registration a custom type is kept private, including after later activation.
 
 Use a new empty test site first (`WP_EMPTY=1` during installation). To protect a previously populated destination, stop writers, make a database backup and verify it separately. Do not store exports in source control or public directories: even WXR can contain private posts, email addresses and arbitrary metadata.

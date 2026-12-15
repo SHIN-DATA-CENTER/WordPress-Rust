@@ -285,6 +285,7 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
             crate::post_access::unlock(&c, &r)
         }
         "/wp-login.php" => crate::accounts::login(&c, &r),
+        "/assets/site-style.css" if r.read() => crate::styles::stylesheet(&c),
         p if p.starts_with("/assets/themes/") && r.read() => {
             crate::themes::asset(&c, &p["/assets/themes/".len()..])
         }

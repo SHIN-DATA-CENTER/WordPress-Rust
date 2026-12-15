@@ -150,7 +150,6 @@ fn to_wxr(dump: &Dump, source: &str, opts: &OptionsMap, report: &mut Report) -> 
                 "customize_changeset"
                     | "oembed_cache"
                     | "user_request"
-                    | "wp_global_styles"
                     | "wp_font_face"
                     | "wp_font_family"
             )

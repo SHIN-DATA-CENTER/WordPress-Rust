@@ -99,6 +99,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         "/wp-admin/edit-tags.php" if c.registry.taxonomies.contains_key(tax) => "custom_terms",
         "/wp-admin/edit-tags.php" => "categories",
         "/wp-admin/plugins.php" => "plugins",
+        "/wp-admin/site-editor.php" => "site_editor",
         "/wp-admin/edit-comments.php" => "comments",
         "/wp-admin/users.php" => "users",
         "/wp-admin/profile.php" => "profile",
@@ -117,7 +118,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     } else if section == "editor" {
         c.require(Role::Contributor)?;
     }
-    if section == "plugins" {
+    if matches!(section, "plugins" | "site_editor") {
         c.require(Role::Administrator)?;
     }
     if matches!(section, "custom_posts" | "custom_terms") || section == "editor" && custom {
@@ -152,6 +153,12 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         ),
         ("comments", "edit-comments.php", "Comments", Role::Editor),
         ("themes", "themes.php", "Appearance", Role::Administrator),
+        (
+            "site_editor",
+            "site-editor.php",
+            "Site editor",
+            Role::Administrator,
+        ),
         ("plugins", "plugins.php", "Plugins", Role::Administrator),
         ("users", "users.php", "Users", Role::Administrator),
         (

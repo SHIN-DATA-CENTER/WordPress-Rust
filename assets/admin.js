@@ -473,6 +473,120 @@
        ${t.status==='active'?pill('Active'):button('activate:'+t.stylesheet,'Activate')}</article>`).join('')}</div>`;
     handle(async (_,id)=>{await call('settings',{theme:id});await themes();show('Appearance updated.');});
   }
+  async function designImports(){
+    const {data,count,pages}=await call(url('site-design-imports',{per_page:20,page:params.get('paged')||1}));
+    const tool=link(admin+'site-editor.php','Back to site editor');
+    panel.innerHTML=intro('Imported designs ('+count+')',tool)+
+      '<p>Imported templates and styles stay private until reviewed. Applying one replaces only the named target on the active theme.</p>'+
+      table(['Source','Theme','Destination','Review'],data.map(item=>row([
+        e(item.title || item.slug || item.type)+'<br><small>'+e(item.type)+'</small>',
+        e(item.source_theme || 'Unknown'),
+        e(item.target_theme)+' / '+e(item.target || '—'),
+        item.compatible ? button('inspect:'+item.id,'Review') : e(item.reason)
+      ])))+nav(pages)+'<section id="candidate" tabindex="-1" hidden></section>';
+    let selected;
+    handle(async(op,id)=>{
+      const area=panel.querySelector('#candidate');
+      if(op==='inspect'){
+        selected=await get('site-design-imports/'+id);
+        if(!selected.compatible) throw new Error(selected.reason);
+        area.innerHTML=`<h2>${e(selected.target_theme)} / ${e(selected.target)}</h2>
+          <p>${selected.has_override?'This replaces an existing customization.':'No prior override.'} Review the normalized design:</p>
+          <pre>${e(selected.preview)}</pre>
+          <div class="actions">${button('apply:'+selected.id,'Apply to this theme') + button('cancel','Cancel')}</div>`;
+        area.hidden=false;area.focus();
+      }else if(op==='apply' && selected && selected.id===Number(id)){
+        if(!confirm('Apply this design to '+selected.target_theme+' / '+selected.target+' now?'))return;
+        const {target_theme,target,version,source_digest}=selected;
+        await call('site-design-imports/'+id,{target_theme,target,version,source_digest});
+        await designImports();show('Design applied. The imported record is still private.');
+      }else{
+        selected=undefined;area.hidden=true;
+      }
+    });
+  }
+  let stopDesign;
+  async function siteEditor(){
+    stopDesign?.();
+    if(params.get('layout')==='imports')return designImports();
+    const [templates,parts]=await Promise.all([get('templates?per_page=100'),get('template-parts?per_page=100')]);
+    const all=templates.concat(parts);
+    const selected=all.find(item=>item.slug===params.get('layout')) || all[0];
+    const theme=selected.theme;
+    const styles=params.get('layout')==='styles';
+    const part=selected.type==='wp_template_part';
+    const item=styles ? await get('global-styles/themes/'+encodeURIComponent(theme)) : selected;
+    const endpoint=(styles?'global-styles/':part?'template-parts/':'templates/')+item.id;
+    const history=await get(endpoint+'/revisions?per_page=12');
+    const group=(label,items)=>`<h2>${label}</h2>${items.map(t=>link(url(admin+'site-editor.php',{layout:t.slug}),t.title.raw+(t.source==='custom'?' ·':''),
+      !styles && t.id===selected.id?'current':'')).join('')}`;
+    const navigation=`<nav class="design-menu card" aria-label="Edit layout">
+      ${link(url(admin+'site-editor.php',{layout:'styles'}),'Global styles',styles?'current':'')}
+      ${group('Templates',templates)}${group('Template parts',parts)}
+      <h2>Migration</h2>${link(url(admin+'site-editor.php',{layout:'imports'}),'Imported designs')}</nav>`;
+    const color=(id,label,value)=>input(id,label,value||'','text','pattern="#[a-fA-F0-9]{6}" placeholder="#123456"');
+    const size=(id,label,value,min,max)=>input(id,label,(value||'').replace(/px$/,''),'number','min="'+min+'" max="'+max+'" placeholder="Theme default"');
+    const fields=styles ? `<p>Leave a field blank to use the theme default.</p><div class="design-fields">
+      ${color('background','Background',item.styles.color?.background)}
+      ${color('text','Text',item.styles.color?.text)}
+      ${color('link','Link',item.styles.elements?.link?.color?.text)}
+      ${size('font','Body type (px)',item.styles.typography?.fontSize,12,32)}
+      ${size('content','Content width (px)',item.settings.layout?.contentSize,320,1800)}
+      ${size('wide','Wide width (px)',item.settings.layout?.wideSize,480,2400)}</div>` :
+      `<p>${part?'Parts cannot contain {{content}}.':'Use exactly one {{content}} slot.'} Choose structural HTML with slots, or supported WordPress blocks. Check the normalized layout before saving.</p>
+      <div class="actions">${['siteLink','siteTitle','siteDescription','navigation','year',...(part?[]:['header','content','footer'])].map(k=>button('slot:'+k,'+ '+k)).join('')}</div>
+      ${textarea('content','Template source',item.content.raw,13)}
+      <details id="compiled"><summary>Normalized layout</summary><pre>${e(item.content.rendered)}</pre></details>`;
+    const versions=history.length?'<h2>Revisions</h2>'+table(['Version','Saved','Source',''],history.map(v=>row([
+      e(v.id),e(shortDate(v.date||v.modified)),pill(v.source),button('revision:'+v.id,'Restore')
+    ]))):'';
+    panel.innerHTML=intro('Site editor · '+theme,link(root+'/','View site ↗'))+
+      `<div class="design-grid">${navigation}<div><form id="design" class="card">
+      <div class="topline"><h2>${styles?'Global styles':e(item.title.raw)}</h2>${pill(item.source)}</div>
+      ${fields}<div class="actions"><button>Save changes</button>
+      ${styles?'':button('preview','Check layout')}
+      ${item.source==='custom'?button('reset','Reset to theme','danger'):''}</div>
+      <small>Changes apply to this site's active theme immediately. The installed package is not modified.</small>
+      </form>${versions}</div></div>`;
+    const form=panel.querySelector('#design');
+    let dirty=false;
+    const ask=event=>{if(dirty){event.preventDefault();event.returnValue=true;}};
+    form.addEventListener('input',()=>{dirty=true;});
+    window.addEventListener('beforeunload',ask);
+    stopDesign=()=>window.removeEventListener('beforeunload',ask);
+    const refresh=async message=>{dirty=false;await siteEditor();show(message);};
+    const version=item.version;
+    submit('#design',async d=>{
+      const px=s=>s?s+'px':null;
+      const data=styles?{
+        styles:{color:{background:d.background||null,text:d.text||null},elements:{link:{color:{text:d.link||null}}},typography:{fontSize:px(d.font)}},
+        settings:{layout:{contentSize:px(d.content),wideSize:px(d.wide)}}
+      }:{content:d.content};
+      await call(endpoint,{version,...data});
+      await refresh('Design saved.');
+    });
+    handle(async(op,id)=>{
+      if(form.dataset.busy) return;
+      if(op==='slot'){
+        const area=form.elements.namedItem('content');
+        area.setRangeText('{{'+id+'}}',area.selectionStart,area.selectionEnd,'end');
+        area.focus();dirty=true;
+      }else if(op==='preview'){
+        const result=await call(endpoint+'/preview',{content:form.elements.namedItem('content').value});
+        const details=panel.querySelector('#compiled');
+        details.querySelector('pre').textContent=result.data.rendered;
+        details.open=true;
+        show('Layout checked. No changes saved.');
+      }else if(op==='reset' && confirm('Reset only this design to the theme default?')){
+        if(styles)await call(endpoint,{version,reset:true});
+        else await call(endpoint+'?force=true&version='+version,undefined,'DELETE');
+        await refresh('Theme default restored.');
+      }else if(op==='revision' && confirm('Replace this design with the selected revision?')){
+        await call(endpoint+'/revisions/'+id+'/restore',{version});
+        await refresh('Design revision restored.');
+      }
+    });
+  }
   async function plugins(){
     const entries=await get('plugins');
     panel.innerHTML=intro('Native plugins')+
@@ -522,9 +636,9 @@
     }
     if(Object.keys(changes).length) d.meta=changes;
   }
-  const views={plugins,custom_posts:posts,custom_terms:taxonomy,dashboard,posts,pages:posts,blocks:posts,navigation:posts,editor,media,categories:taxonomy,tags:taxonomy,comments,users,profile,settings,themes};
+  const views={site_editor:siteEditor,plugins,custom_posts:posts,custom_terms:taxonomy,dashboard,posts,pages:posts,blocks:posts,navigation:posts,editor,media,categories:taxonomy,tags:taxonomy,comments,users,profile,settings,themes};
   const view=views[page];
-  if(!canWrite && ['posts','editor'].includes(page)||!canEdit&&['custom_posts','custom_terms','pages','blocks','navigation','categories','tags','comments'].includes(page)||!isAdmin&&['plugins','themes','users','settings'].includes(page)){
+  if(!canWrite && ['posts','editor'].includes(page)||!canEdit&&['custom_posts','custom_terms','pages','blocks','navigation','categories','tags','comments'].includes(page)||!isAdmin&&['site_editor','plugins','themes','users','settings'].includes(page)){
     panel.textContent='This page is not available to your account.';
   }else{
     view().catch(err=>{panel.textContent='';show(err.message,true);}).finally(()=>panel.setAttribute('aria-busy','false'));

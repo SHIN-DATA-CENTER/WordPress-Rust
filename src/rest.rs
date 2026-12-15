@@ -12,6 +12,10 @@ use serde_json::{Value, json};
 
 pub(crate) const ENDPOINTS: &[&str] = &[
     "plugins",
+    "templates",
+    "template-parts",
+    "global-styles",
+    "site-design-imports",
     "posts",
     "pages",
     "media",
@@ -31,7 +35,7 @@ pub(crate) const ENDPOINTS: &[&str] = &[
     "search",
 ];
 fn methods(route: &str) -> Vec<&'static str> {
-    if route == "block-renderer" {
+    if matches!(route, "block-renderer" | "site-design-imports") {
         return vec!["GET", "POST"];
     }
     let mut result = vec!["GET"];
@@ -52,6 +56,8 @@ fn methods(route: &str) -> Vec<&'static str> {
             | "comments"
             | "categories"
             | "tags"
+            | "templates"
+            | "template-parts"
     ) {
         result.push("DELETE")
     }
@@ -73,6 +79,27 @@ fn index(c: &Ctx, namespace: bool) -> Result<Value> {
         } else {
             ep
         };
+        if ep == "site-design-imports" && !c.at_least(Role::Administrator) {
+            continue;
+        }
+        if ep == "global-styles" {
+            if c.at_least(Role::Administrator) {
+                routes["/wp/v2/global-styles/themes/(?P<stylesheet>[a-z0-9-]+)"] =
+                    json!({"namespace":"wp/v2","methods":["GET"]});
+                routes["/wp/v2/global-styles/(?P<id>[0-9]+)"] =
+                    json!({"namespace":"wp/v2","methods":methods(ep)});
+            }
+            continue;
+        }
+        if matches!(ep, "templates" | "template-parts") {
+            if c.at_least(Role::Administrator) {
+                routes[format!("/wp/v2/{ep}")] =
+                    json!({"namespace":"wp/v2","methods":["GET","POST"]});
+                routes[format!("/wp/v2/{ep}/(?P<id>[\\w/-]+)")] =
+                    json!({"namespace":"wp/v2","methods":methods(ep)});
+            }
+            continue;
+        }
         if ep == "plugins" {
             if c.at_least(Role::Administrator) {
                 routes["/wp/v2/plugins"] = json!({"namespace":"wp/v2","methods":["GET"]});
@@ -326,6 +353,15 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     }
     if !r.read() && !methods(group).contains(&r.method.as_str()) {
         return Err(Fault::denied());
+    }
+    if ep == "site-design-imports" {
+        return crate::design_import::route(c, r, rest);
+    }
+    if ep == "global-styles" {
+        return crate::styles::route(c, r, rest);
+    }
+    if matches!(ep, "templates" | "template-parts") {
+        return crate::layouts::route(c, r, ep == "template-parts", rest);
     }
     if ep == "plugins" {
         return crate::extensions::route(c, r, rest);
