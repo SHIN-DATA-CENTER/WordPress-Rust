@@ -164,7 +164,17 @@ fn args(c: &Ctx, kind: &str, a: &Value, limit: i64, post: i64) -> Data {
 }
 
 pub(super) fn latest(c: &Ctx, kind: &str, a: &Value, limit: i64) -> Result<Vec<Post>> {
-    posts::listing_preview(c, kind, &args(c, kind, a, limit, 0)).map(|(_, rows)| rows)
+    let mut q = args(c, kind, a, limit, 0);
+    if number(&a["selectedAuthor"], 0) < 0
+        || (a["categories"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+            && !q.has("categories"))
+    {
+        return Ok(Vec::new());
+    }
+    q.set("per_page", number(&a["postsToShow"], limit).clamp(1, 100));
+    posts::listing_preview(c, kind, &q).map(|(_, rows)| rows)
 }
 
 pub(super) struct Loop {

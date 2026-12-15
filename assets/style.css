@@ -327,3 +327,31 @@ td button,.photos button {padding:.35rem .55rem;font-size:.85rem}
 .has-text-align-center {text-align:center}
 .has-text-align-left {text-align:left}
 .has-text-align-right {text-align:right}
+
+/* Native recent lists. Keep constrained layouts readable on mobile
+   without requiring author-supplied inline styles or remote avatars. */
+.wp-block-latest-posts__list,.wp-block-latest-comments:not(.no-comments) {padding-inline-start:0;list-style:none}
+.wp-block-latest-posts__list>li,.wp-block-latest-comments__comment {display:flow-root;min-width:0;overflow-wrap:anywhere;margin-block-end:1.2em}
+.wp-block-latest-posts__list.is-grid {display:grid;gap:1.25em;grid-template-columns:repeat(var(--recent-columns,3),minmax(0,1fr))}
+.wp-block-latest-posts__list.is-grid.columns-1 {--recent-columns:1}
+.wp-block-latest-posts__list.is-grid.columns-2 {--recent-columns:2}
+.wp-block-latest-posts__list.is-grid.columns-4 {--recent-columns:4}
+.wp-block-latest-posts__list.is-grid.columns-5 {--recent-columns:5}
+.wp-block-latest-posts__list.is-grid.columns-6 {--recent-columns:6}
+.wp-block-latest-posts__post-title {font-weight:650}
+.wp-block-latest-posts__post-author,.wp-block-latest-posts__post-date,.wp-block-latest-comments__comment-date {font-size:.875em;display:block}
+.wp-block-latest-posts__post-excerpt,.wp-block-latest-posts__post-full-content {margin-block-start:.5em}
+.wp-block-latest-posts__featured-image {margin-block-end:.6em}
+.wp-block-latest-posts__featured-image img {display:inline-block;max-width:100%;height:auto}
+.wp-block-latest-posts__featured-image.aligncenter {text-align:center}
+.wp-block-latest-posts__featured-image.alignleft {float:left;margin-inline-end:1em;max-width:45%}
+.wp-block-latest-posts__featured-image.alignright {float:right;margin-inline-start:1em;max-width:45%}
+.wp-block-latest-comments__comment-avatar {float:inline-start;margin-inline-end:.85em}
+.wp-block-latest-comments__comment>article {overflow:auto}
+.wp-block-latest-comments__comment-excerpt p {margin-block:.4em}
+@media (max-width:760px) {
+ .wp-block-latest-posts__list.is-grid:not(.columns-1) {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:500px) {
+ .wp-block-latest-posts__list.is-grid:not(.columns-1) {grid-template-columns:1fr}
+}

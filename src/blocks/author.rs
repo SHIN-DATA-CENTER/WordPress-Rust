@@ -17,7 +17,7 @@ fn align(a: &Value) -> &'static str {
         _ => "",
     }
 }
-fn public_byline(c: &Ctx, id: i64) -> Result<bool> {
+pub(super) fn public_byline(c: &Ctx, id: i64) -> Result<bool> {
     let mut stmt = c.db.prepare_cached(
         "SELECT DISTINCT post_type FROM wp_posts p
         WHERE p.post_author=? AND p.post_status='publish'
@@ -31,7 +31,7 @@ fn public_byline(c: &Ctx, id: i64) -> Result<bool> {
     }
     Ok(false)
 }
-fn initials(name: &str) -> String {
+pub(super) fn initials(name: &str) -> String {
     let mut words = name
         .split_whitespace()
         .filter_map(|word| word.chars().find(|c| c.is_alphanumeric()));

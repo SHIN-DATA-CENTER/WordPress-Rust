@@ -97,6 +97,20 @@ Save a draft once to start server-backed working copies. The editor checks for c
 
 The [revisions and autosaves endpoints](https://developer.wordpress.org/rest-api/reference/post-revisions/) scope working copies to the current user. Each user has at most one per item. This API adds optional optimistic checks: pass the current post `version` and your `autosave_id` (zero for no copy) on autosave and article writes. A conflict returns 409; save a separate local copy of your text before reloading. On a successful post save with those checks, the matching working copy is deleted in the same transaction. Other people's drafts are untouched. Legacy clients omitting `autosave_id` do not delete the copy on save.
 
+## Recent article and discussion blocks
+
+[Latest Posts](https://wordpress.org/documentation/article/latest-posts-block/) uses the site's public post list, category IDs, `selectedAuthor`, order and `postsToShow` (1–100). Choose `displayAuthor`, `displayPostDate`, `displayFeaturedImage` and `displayPostContent` individually. In source mode:
+
+```html
+<!-- wp:latest-posts {"postsToShow":4,"displayAuthor":true,"displayPostDate":true,"displayPostContent":true,"excerptLength":25,"displayFeaturedImage":true,"featuredImageSizeSlug":"medium","addLinkToFeaturedImage":true,"layout":{"type":"grid","columnCount":2}} /-->
+<!-- wp:latest-comments {"commentsToShow":3,"displayContent":"excerpt","displayDate":true,"displayAvatar":false} /-->
+```
+
+- The list supports `layout.type`/`columnCount` and older `postLayout`/`columns` grids (1–6). Responsive breakpoints are fixed by the built-in CSS, not arbitrary inline styles. The image uses an existing public thumbnail, medium, medium_large, large or full variant. If unavailable, it falls back to the original. Width/height are upper bounds retaining the rendition's aspect ratio. Use `featuredImageAlign` of `left`, `center` or `right`.
+- `displayPostContentRadio` defaults to `excerpt`. Explicit excerpts take priority. Automatic plain-text excerpts use the first section before a More/page break, 1–500 words (characters for Japanese). List projections are bounded to 4,096 content characters and 2,048 excerpt characters. `full_post` renders the actual article through the native block renderer, not the short preview. It does not re-expand the current article or another full article within a row. Work, nesting and total output budgets continue to apply.
+- [Latest Comments](https://wordpress.org/documentation/article/latest-comments-block/) supports `displayContent` of `none`, `excerpt` (default; 20 words or Japanese characters), or `full` (sanitized markup; shortcodes remain literal). Historic `displayExcerpt` takes priority when present. Up to 100 approved discussion items appear with localized dates, article permalinks and optional public author links. Avatars use local initials, never remote lookups. Unapproved comments, plugin-specific notes, nonpublic and password-protected content stay out of both lists. No address hashes or email fields are rendered.
+- The editor's native preview endpoint, public pages and stored source all follow these policies. WXR import maps selected categories/authors and never turns an unmapped selection into an unrestricted list. Run `cargo test --test latest_blocks --test post_access` using isolated data.
+
 ## Patterns and navigation
 
 Editors and administrators can use **Patterns** to publish a synchronized block (`wp_block`). On a post or page choose it in **Synced pattern** and press **Insert**. The source will reference the pattern ID; updates to its published content appear wherever it is referenced. Unsupported dynamic references remain in source mode.

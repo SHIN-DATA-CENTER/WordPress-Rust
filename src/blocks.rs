@@ -3,12 +3,13 @@ mod archives;
 mod author;
 mod bindings;
 pub(crate) mod controls;
+mod latest;
 mod menus;
 mod query_loop;
 mod term_lists;
 use crate::{
     auth::Role,
-    data::{Data, esc, plain_html},
+    data::{Data, esc},
     error::{Fault, Result},
     media,
     posts::{self, Post},
@@ -18,7 +19,7 @@ use crate::{
 use axum::response::Response;
 use regex::Regex;
 use serde_json::{Value, json};
-use std::{fmt::Write as _, sync::LazyLock};
+use std::sync::LazyLock;
 static BLOCK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?s)<!--\s*(/?)wp:([A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)?)\s*(.*?)-->").unwrap()
 });
@@ -455,24 +456,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
             "page-list" => {
                 s = menus::pages::render(c, a, p.id, &mut self.operations)?;
             }
-            "latest-posts" => {
-                s.push_str(r#"<ul class="wp-block-latest-posts">"#);
-                for row in query_loop::latest(c, "post", a, 5)? {
-                    s.push_str("<li>");
-                    if yes(&a["displayFeaturedImage"]) {
-                        s.push_str(&media::featured(c, row.featured)?)
-                    }
-                    s.push_str(&link(&row.link(c)?, &row.title));
-                    if yes(&a["displayPostDate"]) {
-                        write!(s, " <time>{}</time>", esc(&c.clock.date(&row.date)?)).unwrap();
-                    }
-                    if yes(&a["displayPostContent"]) {
-                        s.push_str(&row.summary());
-                    }
-                    s.push_str("</li>");
-                }
-                s.push_str("</ul>");
-            }
+            "latest-posts" => return self.latest_posts(a, depth),
             "tag-cloud" | "categories" => {
                 let dropdown = k == "categories" && yes(&a["displayAsDropdown"]);
                 s = term_lists::render(c, k == "tag-cloud", a, dropdown, &mut self.operations)?;
@@ -488,34 +472,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
                     s = self.native_form(s)?;
                 }
             }
-            "latest-comments" => {
-                let mut st = c.db.prepare(&format!(
-                    "SELECT comment_ID,comment_post_ID,comment_author,substr(comment_content,1,480)
-                     FROM {} JOIN wp_posts ON wp_posts.ID=comment_post_ID
-                     WHERE comment_approved='approved' AND post_status='publish' AND post_type IN ('post','page')
-                     AND NOT EXISTS(SELECT 1 FROM post_passwords WHERE post_id=wp_posts.ID)
-                     ORDER BY comment_date DESC,comment_ID DESC LIMIT ?",
-                    crate::comments::DISCUSSION
-                ))?;
-                let mut cursor = st.query([number(&a["commentsToShow"], 5).clamp(1, 20)])?;
-                s.push_str(r#"<ol class="wp-block-latest-comments">"#);
-                while let Some(r) = cursor.next()? {
-                    let row = posts::by_id(c.db, r.get(1)?)?;
-                    let target = format!("{}#comment-{}", row.link(c)?, r.get::<_, i64>(0)?);
-                    write!(
-                        s,
-                        "<li>{} on {}",
-                        esc(&r.get::<_, String>(2)?),
-                        link(&target, &row.title)
-                    )
-                    .unwrap();
-                    if a["displayExcerpt"] != false {
-                        write!(s, "<p>{}</p>", esc(&plain_html(&r.get::<_, String>(3)?))).unwrap();
-                    }
-                    s.push_str("</li>");
-                }
-                s.push_str("</ol>");
-            }
+            "latest-comments" => return self.latest_comments(a),
             "query" => {
                 if rows.is_some() {
                     return Ok(());
@@ -734,7 +691,18 @@ pub(crate) fn remap(
             {
                 &[("id", "term")]
             }
-            "latest-posts" => &[("categories", "term"), ("selectedAuthor", "user")],
+            "latest-posts" => {
+                if let Some(field) = attrs.get_mut("selectedAuthor")
+                    && number(field, 0) > 0
+                {
+                    rewrite("user", field)?;
+                    if number(field, 0) == 0 {
+                        // Unassigned means everyone; don't broaden a missing import.
+                        *field = json!(-1);
+                    }
+                }
+                &[("categories", "term")]
+            }
             "query" => {
                 if let Some(q) = attrs.get_mut("query").and_then(Value::as_object_mut) {
                     for (key, table) in [
