@@ -46,7 +46,7 @@
     }
     const response = await fetch(endpoints + route, request);
     const json = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(json.message || `Request failed (${response.status}).`);
+    if (!response.ok) throw Object.assign(new Error(json.message || `Request failed (${response.status}).`), {status:response.status});
     return { data: json, count: Number(response.headers.get('X-WP-Total')), pages: Number(response.headers.get('X-WP-TotalPages')) };
   }
   const get = async route => (await call(route)).data;
@@ -92,20 +92,22 @@
   function decode(s) {
     return String(s).replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => ({ amp:'&',lt:'<',gt:'>',quot:'"','#39':"'" })[name]);
   }
+  const contentKinds = { post:['posts','post','Posts'], page:['pages','page','Pages'], wp_block:['blocks','pattern','Patterns'], wp_navigation:['navigation','menu','Navigation'] };
   async function posts() {
-    const type = page === 'pages' ? 'page' : 'post';
+    const [type, [, , heading]]=Object.entries(contentKinds).find(([,details])=>details[0]===page);
+    const canView=['post','page'].includes(type);
     const status = params.get('post_status') || 'any';
     const search = params.get('s') || '';
     const { data, count, pages } = await call(url(page, { context: 'edit', per_page: 20, page: params.get('paged') || 1, status, search, _fields: 'id,title,status,modified,link' }));
     const statuses = [['any','All'],['publish','Published'],['draft','Draft'],['pending','Pending review'],['future','Scheduled'],['private','Private'],['trash','Trash']];
-    panel.innerHTML = intro((type === 'page' ? 'Pages' : 'Posts') + ' (' + count + ')',link(editUrl(type),'+ Add new','button')) +
+    panel.innerHTML = intro(heading + ' (' + count + ')',link(editUrl(type),'+ Add new','button')) +
       `<form class="filter" method="get"><input type="hidden" name="post_type" value="${type}">
       ${select('post_status','Status',statuses,status)}${input('s','Search',search,'search')}<button class="outline">Filter</button></form>` +
       table(['Title','Status','Last change',''],data.map(p => row([
         p.status === 'trash' ? e(p.title.raw) : link(editUrl(type,p.id),p.title.raw || '(untitled)'),
         pill(p.status),e(shortDate(p.modified)),
         p.status === 'trash' ? button('restore:'+p.id,'Restore')+' '+button('purge:'+p.id,'Delete permanently','danger') :
-          link(p.link,'View')+' '+button('trash:'+p.id,'Trash','danger')
+          (canView ? link(p.link,'View')+' ': '')+button('trash:'+p.id,'Trash','danger')
       ]))) + nav(pages);
     handle(async (op,id) => {
       if (op === 'restore') await call(page + '/' + id,{ status:'draft' });
@@ -151,43 +153,138 @@
       button.setAttribute('aria-pressed','true');button.textContent='Edit source';
     }finally{button.disabled=false;}
   }
+  let stopEditor;
+  function workingCopies(form, endpoint, p, initialCopy) {
+    const fields = ['title','content','excerpt'];
+    const route = endpoint+'/'+p.id;
+    const snapshot = () => Object.fromEntries(fields.map(key=>[key,form.elements.namedItem(key).value]));
+    const fromRecord = value => Object.fromEntries(fields.map(key=>[key,value[key].raw]));
+    const stamp = form.querySelector('[data-copy-status]');
+    const recovery = form.querySelector('[data-recovery]');
+    let copy=initialCopy, unresolved=!!copy, pending, closed=false, conflict=false, dirty=false;
+    let previous=JSON.stringify(snapshot());
+    const ask = event => {if(dirty){event.preventDefault();event.returnValue=true;}};
+    const changed = () => {dirty=true;};
+    form.addEventListener('input',changed);
+    form.addEventListener('change',changed);
+    window.addEventListener('beforeunload',ask);
+    const safeToReplace = () => {
+      if(unresolved) throw new Error('Recover or discard the previous working copy first.');
+      if(conflict) throw new Error('Another editor changed this draft. Copy your edits before reloading.');
+    };
+    async function autosave(manual) {
+      if(!p.id || closed || form.dataset.busy) return;
+      if(pending) return pending;
+      if(!manual && (unresolved || conflict)) return;
+      safeToReplace();
+      const body=snapshot();
+      if(!manual && previous===JSON.stringify(body)) return;
+      stamp.textContent='Saving a working copy…';
+      pending=call(route+'/autosaves',{...body,version:p.version,autosave_id:copy?.id||0})
+        .then(({data})=>{
+          copy=data;
+          previous=JSON.stringify(body);
+          stamp.textContent='Working copy saved · '+shortDate(copy.date_gmt)+' UTC';
+        }).catch(error=>{
+          if(error.status===409) conflict=true;
+          stamp.textContent='Working copy not saved.';
+          throw error;
+        }).finally(()=>{pending=undefined;});
+      return pending;
+    }
+    const timer=p.id && setInterval(()=>autosave(false).catch(err=>show(err.message,true)),30000);
+    function stop(){
+      closed=true;
+      if(timer) clearInterval(timer);
+      window.removeEventListener('beforeunload',ask);
+    }
+    stopEditor=stop;
+    return {
+      stop,
+      autosave,
+      async prepare(d){
+        if(pending) await pending;
+        safeToReplace();
+        if(p.id){ d.version=p.version;d.autosave_id=copy?.id||0; }
+      },
+      async discard(){
+        if(!copy || !confirm('Discard your previous working copy? The saved post will not change.')) return;
+        await call(route+'/autosaves/'+copy.id,undefined,'DELETE');
+        copy=undefined;unresolved=false;recovery.hidden=true;
+        stamp.textContent='Previous working copy discarded.';
+      },
+      recover(){
+        if(!copy || (dirty && !confirm('Replace the title, content and excerpt in the editor with the working copy?'))) return;
+        sourceMode();
+        const fields=fromRecord(copy);
+        for(const [key,value] of Object.entries(fields)) form.elements.namedItem(key).value=value;
+        previous=JSON.stringify(fields);
+        unresolved=false;dirty=true;recovery.hidden=true;
+        stamp.textContent='Working copy recovered into the editor. Save to apply.';
+      },
+      async compare(id){
+        const old=fromRecord(await get(route+'/revisions/'+id));
+        const now=snapshot();
+        const details=panel.querySelector('#comparison');
+        const cell=value=>`<pre>${e(value)}</pre>`;
+        details.innerHTML='<h2>Compare with current editor</h2>'+table(['Field','Revision','Current'],fields.map(key=>
+          row([e(key),old[key]===now[key]?'Unchanged':cell(old[key]),old[key]===now[key]?'':cell(now[key])])
+        ))+button('close-compare','Close');
+        details.hidden=false;details.focus();
+      }
+    };
+  }
   async function editor() {
-    sourceMode();
-    const type = params.get('post_type') === 'page' ? 'page' : 'post';
-    const endpoint = type + 's';
+    stopEditor?.();sourceMode();
+    const type = Object.keys(contentKinds).find(k=>k===params.get('post_type')) || 'post';
+    const [endpoint, label] = contentKinds[type];
+    const story = type==='post' || type==='page';
+    const menu = type==='wp_navigation';
     const id = Number(params.get('post')) || 0;
-    const [p,categories,allTags,revisions,photos] = await Promise.all([
+    const [p,categories,allTags,revisions,photos,copies,patterns,targets] = await Promise.all([
       id ? get(endpoint+'/'+id+'?context=edit') : {},
       type === 'post' ? get('categories?per_page=100') : [],
       type === 'post' ? get('tags?per_page=100') : [],
       id ? get(endpoint+'/'+id+'/revisions?per_page=20&_fields=id,date,title') : [],
-      canPublish ? get('media?per_page=100&media_type=image&_fields=id,title,source_url,alt_text') : []
+      canPublish && !menu ? get('media?per_page=100&media_type=image&_fields=id,title,source_url,alt_text') : [],
+      id ? get(endpoint+'/'+id+'/autosaves') : [],
+      canEdit && story ? get('blocks?per_page=100&status=publish&_fields=id,title') : [],
+      menu ? get('pages?status=publish&per_page=100&_fields=id,title') : []
     ]);
     const status = [['draft','Draft'],['pending','Pending review']];
     if (canPublish) status.push(['publish','Published'],['future','Scheduled'],['private','Private']);
     const checks = (key,label,list,chosen) => list.length ? `<fieldset><legend>${label}</legend>${list.map(t =>
       `<label class="check"><input type="checkbox" name="${key}" value="${t.id}" ${chosen.includes(t.id)?'checked':''}>${e(t.name)}</label>`).join('')}</fieldset>` : '';
-    panel.innerHTML = `<form id="editor">${intro((id ? 'Edit ' : 'New ') + type, (id ? link(p.link,'Preview ↗') : '') + '<button>Save</button>')}
+    const insert = (list,label,action) => list.length ? `<label>${label}<select id="insert-source">${list.map(t=>option(t.id,decode(t.title.rendered)||'#'+t.id,'')).join('')}</select></label>${button(action,'Insert')}` : '';
+    const controls = menu
+      ? `${button('insert-home','+ Home')}${insert(targets,'Published page','insert-page')}<small>Add links here, publish, then select the menu under Settings.</small>`
+      : `${button('visual','Visual editor')}${insert(patterns,'Synced pattern','insert-pattern')}<small>Gutenberg · WordPress 7.2</small>`;
+    panel.innerHTML = `<form id="editor">${intro((id ? 'Edit ' : 'New ') + label, (id && story ? link(p.link,'Preview ↗') : '') + '<button>Save</button>')}
+      ${copies.length?`<div class="card recovery" data-recovery><strong>Previous working copy · ${e(shortDate(copies[0].date))} UTC</strong><p>${e(copies[0].title.raw)}</p><div class="actions">${button('recover','Recover in editor')}${button('discard','Discard','danger')}</div></div>`:''}
       <div class="editor-grid"><div class="card">
       ${input('title','Title',p.title?.raw,'text','maxlength="4096"')}
-      <div class="actions">${button('visual','Visual editor')}<span>Gutenberg · WordPress 7.2</span></div>
+      <div class="actions insert-tools">${controls}</div>
       <div class="wpr-editor" hidden></div>
-      ${textarea('content','Content · blocks, HTML or plain text',p.content?.raw,17)}
-      ${textarea('excerpt','Excerpt',p.excerpt?.raw,3)}</div>
+      ${textarea('content',menu?'Menu · navigation block markup':'Content · blocks, HTML or plain text',p.content?.raw,17)}
+      ${story ? textarea('excerpt','Excerpt',p.excerpt?.raw,3) : textarea('excerpt','Description',p.excerpt?.raw,2)}</div>
       <div class="card">${select('status','Visibility',status,p.status || 'draft')}
       ${input('slug','Permalink slug',p.slug)}
-      ${input('password',p.content?.protected?'Change post password':'Post password (optional)','','password','minlength="12" maxlength="1024" autocomplete="new-password"')}
+      ${story ? `${input('password',p.content?.protected?'Change post password':'Post password (optional)','','password','minlength="12" maxlength="1024" autocomplete="new-password"')}
       ${p.content?.protected?'<label class="check"><input type="checkbox" name="remove_password">Remove password protection</label>':''}
-      <small>A password hides the text, not linked media files.</small>
+      <small>A password hides the text, not linked media files.</small>`:''}
       ${input('date_gmt','Publish date (UTC)',p.date_gmt || '','datetime-local','step="1"')}
-      ${select('comment_status','Comments',[['open','Open'],['closed','Closed']],p.comment_status || (type === 'page'?'closed':'open'))}
+      ${story ? select('comment_status','Comments',[['open','Open'],['closed','Closed']],p.comment_status || (type === 'page'?'closed':'open')):''}
       ${type === 'page' ? input('parent','Parent page ID',p.parent || 0,'number','min="0"') + input('menu_order','Menu order',p.menu_order || 0,'number'):''}
-      ${canPublish ? select('featured_media','Featured image',[[0,'None'],...photos.map(a=>[a.id,decode(a.title.rendered)])],p.featured_media || 0) : ''}
+      ${canPublish && story ? select('featured_media','Featured image',[[0,'None'],...photos.map(a=>[a.id,decode(a.title.rendered)])],p.featured_media || 0) : ''}
       ${checks('categories','Categories',categories,p.categories || [])}${checks('tags','Tags',allTags,p.tags || [])}
-      ${id ? button('autosave','Save working copy') : ''}</div></div></form>
-      ${revisions.length ? '<h2>Revisions</h2>'+table(['Title','Saved',''],revisions.map(v=>row([e(v.title.raw),e(shortDate(v.date)),button('restore:'+v.id,'Restore')]))) : ''}`;
+      ${id ? button('autosave','Save working copy') : ''}<small role="status" data-copy-status>${id ? 'Title, content and excerpt autosave every 30 seconds after changes.' : 'Save a draft once to start autosaving.'}</small>
+      </div></div></form>
+      ${revisions.length ? '<h2>Revisions</h2>'+table(['Title','Saved',''],revisions.map(v=>row([e(v.title.raw),e(shortDate(v.date)),button('compare:'+v.id,'Compare')+' '+button('restore:'+v.id,'Restore')]))) : ''}
+      <section id="comparison" tabindex="-1" hidden></section>`;
+    const form=panel.querySelector('#editor');
+    const copiesApi=workingCopies(form,endpoint,p,copies[0]);
     submit('#editor',async (d,form) => {
-      if (id) d.version=p.version;
+      await copiesApi.prepare(d);
       if(d.remove_password) {
         if(d.password)throw new Error('Change or remove the password, not both.');
         d.password='';
@@ -199,19 +296,34 @@
       if (!d.date_gmt) delete d.date_gmt;
       else if (d.date_gmt.length === 16) d.date_gmt += ':00';
       const saved=(await call(endpoint+(id?'/'+id:''),d)).data;
+      copiesApi.stop();
       params.set('post',saved.id);
       history.replaceState({},'',editUrl(type,saved.id));
       await editor();
       show('Saved as '+saved.status+'.');
     });
     handle(async (op,rid) => {
-      if(op==='visual') {await visualMode(photos);return;}
-      if(op==='restore'&&confirm('Restore this revision? Any unsaved edits will be discarded.')) {
-        await call(endpoint+'/'+id+'/revisions/'+rid+'/restore',{});await editor();show('Revision restored.');
-      } else if(op==='autosave'){
-        const copy=new FormData(panel.querySelector('#editor'));
-        const fields=Object.fromEntries(['title','content','excerpt'].map(k=>[k,copy.get(k)]));
-        await call(endpoint+'/'+id+'/autosaves',fields);show('Working copy saved.');
+      if(form.dataset.busy) return;
+      if(op==='visual') return visualMode(photos);
+      if(op==='compare') return copiesApi.compare(rid);
+      if(op==='close-compare') {panel.querySelector('#comparison').hidden=true; return;}
+      if(op==='recover') return copiesApi.recover();
+      if(op==='discard') return copiesApi.discard();
+      if(op==='autosave') return copiesApi.autosave(true);
+      if(op==='restore'&&confirm('Restore this revision immediately? Unsaved edits will be discarded.')) {
+        await call(endpoint+'/'+id+'/revisions/'+rid+'/restore',{version:p.version});await editor();show('Revision restored.');
+      }
+      if(op.startsWith('insert-')){
+        sourceMode();
+        const id=Number(form.querySelector('#insert-source')?.value);
+        const snippet=op==='insert-home'?'<!-- wp:home-link /-->':op==='insert-page'
+          ? '<!-- wp:navigation-link '+JSON.stringify({kind:'post-type',type:'page',id})+' /-->'
+          : '<!-- wp:block '+JSON.stringify({ref:id})+' /-->';
+        const area=form.elements.namedItem('content');
+        area.value+= (area.value.trim() ? '\n\n' : '')+snippet;
+        area.dispatchEvent(new Event('input',{bubbles:true}));
+        area.focus();area.setSelectionRange(area.value.length,area.value.length);
+        if(op==='insert-pattern') show('Synced pattern added. This block uses source editing.');
       }
     });
   }
@@ -316,11 +428,12 @@
     handle(async (_,uuid)=>{if(confirm('Revoke this application password?')){await call('users/me/application-passwords/'+uuid,undefined,'DELETE');await profile();}});
   }
   async function settings(){
-    const s=await get('settings');
+    const [s,menus]=await Promise.all([get('settings'),get('navigation?status=publish&per_page=100&_fields=id,title')]);
     panel.innerHTML=intro('Settings')+`<form id="settings" class="card narrow">
       ${input('title','Site title',s.title,'text','required')}${input('description','Tagline',s.description)}${input('email','Administration email',s.email,'email','required')}
       ${input('permalink_structure','Permalink format (blank for plain links)',s.permalink_structure)}
       ${input('posts_per_page','Posts per page',s.posts_per_page,'number','min="1" max="100" required')}
+      ${select('primary_navigation','Header menu',[[0,'Automatic page list'],...menus.map(menu=>[menu.id,decode(menu.title.rendered)])],s.primary_navigation)}
       ${select('show_on_front','Homepage',[['posts','Latest posts'],['page','A static page']],s.show_on_front)}
       ${input('page_on_front','Homepage ID (0 = none)',s.page_on_front,'number','min="0"')}
       ${input('page_for_posts','Posts page ID (0 = none)',s.page_for_posts,'number','min="0"')}
@@ -337,9 +450,9 @@
        ${t.status==='active'?pill('Active'):button('activate:'+t.stylesheet,'Activate')}</article>`).join('')}</div>`;
     handle(async (_,id)=>{await call('settings',{theme:id});await themes();show('Appearance updated.');});
   }
-  const views={dashboard,posts,pages:posts,editor,media,categories:taxonomy,tags:taxonomy,comments,users,profile,settings,themes};
+  const views={dashboard,posts,pages:posts,blocks:posts,navigation:posts,editor,media,categories:taxonomy,tags:taxonomy,comments,users,profile,settings,themes};
   const view=views[page];
-  if(!canWrite && ['posts','editor'].includes(page)||!canEdit&&['pages','categories','tags','comments'].includes(page)||!isAdmin&&['themes','users','settings'].includes(page)){
+  if(!canWrite && ['posts','editor'].includes(page)||!canEdit&&['pages','blocks','navigation','categories','tags','comments'].includes(page)||!isAdmin&&['themes','users','settings'].includes(page)){
     panel.textContent='This page is not available to your account.';
   }else{
     view().catch(err=>{panel.textContent='';show(err.message,true);}).finally(()=>panel.setAttribute('aria-busy','false'));

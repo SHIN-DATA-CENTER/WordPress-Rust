@@ -177,3 +177,10 @@ td button,.photos button {padding:.35rem .55rem;font-size:.85rem}
   .card {padding:1rem}
   .actions {gap:.6rem}
 }
+/* Editing history and navigation */
+.insert-tools {align-items:end; flex-wrap:wrap}
+.insert-tools label {margin:0;max-width:16rem}
+.insert-tools select {text-overflow:ellipsis}
+.recovery {margin-bottom:1.2rem;border-left:.35rem solid var(--accent)}
+#comparison pre {white-space:pre-wrap;overflow-wrap:anywhere;min-width:14rem;max-height:24rem;overflow:auto}
+.mast nav ul {padding:0;margin:0;display:flex;flex-wrap:wrap;gap:1rem;list-style:none}

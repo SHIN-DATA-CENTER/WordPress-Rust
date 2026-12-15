@@ -533,6 +533,53 @@ impl<'a, 'b> Renderer<'a, 'b> {
         self.add(&s)
     }
 }
+/// Only navigation blocks can be selected for the global header. Ignore
+/// unsupported layouts rather than injecting unrelated article content.
+pub fn navigation(c: &Ctx, id: i64) -> Result<Option<String>> {
+    if id <= 0 {
+        return Ok(None);
+    }
+    let menu = match posts::get(c.db, "wp_navigation", id) {
+        Ok(p) if p.status == "publish" && p.content.len() <= 128 * 1024 => p,
+        Ok(_) | Err(Fault(axum::http::StatusCode::NOT_FOUND, _, _)) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    fn supported(items: &[Block], budget: &mut usize) -> bool {
+        items.iter().all(|node| {
+            if *budget == 0 {
+                return false;
+            }
+            *budget -= 1;
+            match node {
+                Block::Text(text) => text.trim().is_empty(),
+                Block::Part { kind, inner, .. } => {
+                    matches!(
+                        kind.as_str(),
+                        "navigation-link" | "navigation-submenu" | "home-link" | "page-list"
+                    ) && supported(inner, budget)
+                }
+            }
+        })
+    }
+    let Ok(nodes) = tree(&menu.content) else {
+        return Ok(None);
+    };
+    if !supported(&nodes, &mut 256) {
+        return Ok(None);
+    }
+    let mut render = Renderer::new(c);
+    if let Err(e) = render.render(&nodes, &menu, None, 0) {
+        if e.0 == axum::http::StatusCode::BAD_REQUEST {
+            return Ok(None);
+        }
+        return Err(e);
+    }
+    let safe = ammonia::Builder::new()
+        .tags(std::collections::HashSet::from(["a", "ul", "li"]))
+        .clean(&render.out)
+        .to_string();
+    Ok(safe.contains("<a href=").then_some(safe))
+}
 /// Keep raw editor content intact. Malformed source falls back to sanitized static HTML.
 pub fn content(c: &Ctx, p: &Post) -> Result<String> {
     if !p.content.contains("wp:") {

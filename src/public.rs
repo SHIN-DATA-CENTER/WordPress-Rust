@@ -21,20 +21,23 @@ fn public_page(c: &Ctx, view: &str, title: &str, main: &str) -> Result<Response>
         "en"
     };
     let root = &c.prefix;
-    let mut nav = String::new();
-    let mut q = Data::default();
-    q.set("orderby", "menu_order");
-    q.set("order", "asc");
-    q.set("per_page", 8);
-    q.set("parent", 0);
-    for p in posts::listing(c, "page", &q)?.1 {
-        write!(
-            nav,
-            "<a href=\"{}\">{}</a>",
-            esc(&p.link(c)?),
-            esc(&p.title)
-        )
-        .unwrap();
+    let menu = c.opt("primary_navigation", "0")?.parse().unwrap_or(0);
+    let mut nav = crate::blocks::navigation(c, menu)?.unwrap_or_default();
+    if nav.is_empty() {
+        let mut q = Data::default();
+        q.set("orderby", "menu_order");
+        q.set("order", "asc");
+        q.set("per_page", 8);
+        q.set("parent", 0);
+        for p in posts::listing(c, "page", &q)?.1 {
+            write!(
+                nav,
+                "<a href=\"{}\">{}</a>",
+                esc(&p.link(c)?),
+                esc(&p.title)
+            )
+            .unwrap();
+        }
     }
     let title = if title.is_empty() {
         site.clone()

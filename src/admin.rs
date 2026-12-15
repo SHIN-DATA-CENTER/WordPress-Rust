@@ -72,6 +72,8 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     let section = match r.path.as_str() {
         "/wp-admin/" | "/wp-admin" | "/wp-admin/index.php" => "dashboard",
         "/wp-admin/edit.php" if r.q.text("post_type", "") == "page" => "pages",
+        "/wp-admin/edit.php" if r.q.text("post_type", "") == "wp_block" => "blocks",
+        "/wp-admin/edit.php" if r.q.text("post_type", "") == "wp_navigation" => "navigation",
         "/wp-admin/edit.php" => "posts",
         "/wp-admin/post.php" | "/wp-admin/post-new.php" => "editor",
         "/wp-admin/upload.php" => "media",
@@ -84,7 +86,15 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         "/wp-admin/themes.php" => "themes",
         _ => return Err(Fault::not_found()),
     };
-    if section == "editor" {
+    if matches!(section, "blocks" | "navigation" | "pages")
+        || section == "editor"
+            && matches!(
+                r.q.text("post_type", ""),
+                "wp_navigation" | "wp_block" | "page"
+            )
+    {
+        c.require(Role::Editor)?;
+    } else if section == "editor" {
         c.require(Role::Contributor)?;
     }
     let root = &c.prefix;
@@ -94,6 +104,18 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         ("dashboard", "", "Overview", Role::Subscriber),
         ("posts", "edit.php", "Posts", Role::Contributor),
         ("pages", "edit.php?post_type=page", "Pages", Role::Editor),
+        (
+            "blocks",
+            "edit.php?post_type=wp_block",
+            "Patterns",
+            Role::Editor,
+        ),
+        (
+            "navigation",
+            "edit.php?post_type=wp_navigation",
+            "Navigation",
+            Role::Editor,
+        ),
         ("media", "upload.php", "Media", Role::Author),
         ("categories", "edit-tags.php", "Categories", Role::Editor),
         (

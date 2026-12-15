@@ -442,6 +442,35 @@ fn listing_select(
         Post::row,
     )
 }
+fn check_size(p: &Post) -> Result<()> {
+    if p.title.len() > 4096 || p.content.len() > 4 * 1024 * 1024 || p.excerpt.len() > 100_000 {
+        return Err(Fault::bad("Post is too large."));
+    }
+    Ok(())
+}
+// A cooperating client can supply a compare-and-swap token for its own
+// working copy. Zero means the editor did not see one when it opened.
+fn check_autosave(db: &Connection, post: i64, actor: i64, d: &Data) -> Result<()> {
+    if d.has("autosave_id") {
+        let copy: i64 = db.query_row(
+            "SELECT COALESCE(MAX(id),0) FROM revisions WHERE post_id=? AND author=? AND autosave=1",
+            params![post, actor],
+            |r| r.get(0),
+        )?;
+        if copy != d.number("autosave_id", -1)? {
+            return Err(Fault::conflict(
+                "Another tab changed your working copy. Reload before saving.",
+            ));
+        }
+    }
+    Ok(())
+}
+fn clear_navigation(db: &Connection, p: &Post) -> Result<()> {
+    if p.kind == "wp_navigation" && db::opt(db, "primary_navigation", "0")? == p.id.to_string() {
+        db::set(db, "primary_navigation", "0")?;
+    }
+    Ok(())
+}
 pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
     let actor = c.require(editable_kind(kind))?;
     if d.has("meta") && d.0["meta"].as_object().is_none_or(|m| !m.is_empty()) {
@@ -456,6 +485,13 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
             return Err(Fault::conflict(
                 "This post has changed. Reload before saving.",
             ));
+        }
+        check_autosave(c.db, old.id, actor.id, d)?;
+        if d.has("autosave_id") {
+            c.db.execute(
+                "DELETE FROM revisions WHERE post_id=? AND author=? AND autosave=1",
+                params![old.id, actor.id],
+            )?;
         }
         if old.status == "trash" && d.text("status", "trash") == "trash" {
             return Err(Fault::bad("Restore this post before editing."));
@@ -509,8 +545,9 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
     if p.title.is_empty() && p.content.is_empty() && p.excerpt.is_empty() {
         return Err(Fault::bad("Title, content and excerpt are empty."));
     }
-    if p.title.len() > 4096 || p.content.len() > 4 * 1024 * 1024 || p.excerpt.len() > 100_000 {
-        return Err(Fault::bad("Post is too large."));
+    check_size(&p)?;
+    if p.kind == "wp_navigation" && p.status != "publish" {
+        clear_navigation(c.db, &p)?;
     }
     let requested = d.text("slug", &p.slug);
     p.slug = unique_slug(
@@ -660,6 +697,7 @@ pub fn remove(c: &Ctx, kind: &str, id: i64, force: bool) -> Result<Value> {
         return Err(Fault::denied());
     }
     let previous = p.json(c, true, false)?;
+    clear_navigation(c.db, &p)?;
     if force {
         c.db.execute(
             "UPDATE wp_posts SET post_parent=? WHERE post_parent=?",
@@ -713,6 +751,11 @@ fn revisions(c: &Ctx, r: &Http, p: Post, parts: &[&str]) -> Result<Response> {
         return Err(Fault::denied());
     }
     let auto = parts[0] == "autosaves";
+    if !r.read() && r.body.number("version", p.version)? != p.version {
+        return Err(Fault::conflict(
+            "The post changed. Reload before updating its history.",
+        ));
+    }
     if parts.len() > 2 && !matches!(parts, [_, _, "restore"]) {
         return Err(Fault::not_found());
     }
@@ -754,6 +797,8 @@ fn revisions(c: &Ctx, r: &Http, p: Post, parts: &[&str]) -> Result<Response> {
         snapshot.title = r.body.text("title", &snapshot.title).into();
         snapshot.content = r.body.text("content", &snapshot.content).into();
         snapshot.excerpt = r.body.text("excerpt", &snapshot.excerpt).into();
+        check_size(&snapshot)?;
+        check_autosave(c.db, p.id, actor.id, &r.body)?;
         let new = revision(c.db, &snapshot, actor.id, true)?;
         return Ok(created(load(new)?));
     }

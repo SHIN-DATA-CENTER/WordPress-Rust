@@ -97,6 +97,7 @@ pub fn settings(c: &Ctx) -> Result<Value> {
         "default_category",
         "page_on_front",
         "page_for_posts",
+        "primary_navigation",
     ] {
         result[name] = json!(c.opt(name, "0")?.parse::<i64>().map_err(Fault::internal)?)
     }
@@ -129,6 +130,15 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                 "default_category" => {
                     let term = terms::get(c.db, "category", d.number(key, 0)?)?;
                     db::set(c.db, key, &term.id.to_string())?;
+                }
+                "primary_navigation" => {
+                    let id = d.number(key, 0)?;
+                    if id != 0 && crate::blocks::navigation(c, id)?.is_none() {
+                        return Err(Fault::bad(
+                            "Choose a published navigation menu with supported links.",
+                        ));
+                    }
+                    db::set(c.db, key, &id.to_string())?;
                 }
                 "show_on_front" if matches!(text, "posts" | "page") => db::set(c.db, key, text)?,
                 "page_on_front" | "page_for_posts" => {

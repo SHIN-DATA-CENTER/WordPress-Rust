@@ -556,3 +556,265 @@ async fn real_image_variants_and_attachments() {
         0
     );
 }
+
+#[tokio::test]
+async fn only_own_working_copy_can_be_recovered_and_committed_once() {
+    let site = Site::new(true);
+    let admin = site.admin().await;
+    let editor = account(&site, &admin, "second", "editor").await;
+    site.api(
+        &admin,
+        "POST",
+        "posts",
+        json!({"title":"Public","status":"publish","content":"Old"}),
+    )
+    .await
+    .expect(201);
+    let autosaves = "posts/1/autosaves";
+    let first = site
+        .api(
+            &admin,
+            "POST",
+            autosaves,
+            json!({"content":"Admin draft","version":1,"autosave_id":0}),
+        )
+        .await
+        .expect(201)
+        .json();
+    let id = first["id"].as_i64().unwrap();
+    let copy = format!("{autosaves}/{id}");
+    assert_eq!(
+        site.api(&editor, "GET", autosaves, Value::Null)
+            .await
+            .expect(200)
+            .json(),
+        json!([])
+    );
+    site.api(&editor, "GET", &copy, Value::Null)
+        .await
+        .expect(404);
+    site.api(&editor, "DELETE", &copy, Value::Null)
+        .await
+        .expect(404);
+    site.api(
+        &editor,
+        "POST",
+        autosaves,
+        json!({"content":"Editor's own draft","version":1,"autosave_id":0}),
+    )
+    .await
+    .expect(201);
+    for route in ["posts/1", autosaves] {
+        site.api(
+            &admin,
+            "POST",
+            route,
+            json!({"content":"Stale write","version":1,"autosave_id":0}),
+        )
+        .await
+        .expect(409);
+    }
+    site.api(
+        &admin,
+        "POST",
+        "posts/1",
+        json!({"content":"Invalid","autosave_id":id,"categories":[919]}),
+    )
+    .await
+    .expect(400);
+    assert_eq!(
+        site.api(&admin, "GET", &copy, Value::Null)
+            .await
+            .expect(200)
+            .json()["content"]["raw"],
+        "Admin draft"
+    );
+    assert!(
+        site.visit("/public/")
+            .await
+            .expect(200)
+            .text()
+            .contains("Old")
+    );
+    site.api(
+        &admin,
+        "POST",
+        "posts/1",
+        json!({"content":"Admin draft","version":1,"autosave_id":id}),
+    )
+    .await
+    .expect(200);
+    assert_eq!(
+        site.api(&admin, "GET", autosaves, Value::Null)
+            .await
+            .expect(200)
+            .json(),
+        json!([])
+    );
+    let other = site
+        .api(&editor, "GET", autosaves, Value::Null)
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(other[0]["content"]["raw"], "Editor's own draft");
+    site.api(
+        &editor,
+        "POST",
+        autosaves,
+        json!({"content":"Stale","version":1}),
+    )
+    .await
+    .expect(409);
+    let past = site
+        .api(&admin, "GET", "posts/1/revisions", Value::Null)
+        .await
+        .expect(200)
+        .json();
+    site.api(
+        &admin,
+        "POST",
+        &format!("posts/1/revisions/{}/restore", past[0]["id"]),
+        json!({"version":1}),
+    )
+    .await
+    .expect(409);
+    assert!(
+        site.visit("/public/")
+            .await
+            .expect(200)
+            .text()
+            .contains("Admin draft")
+    );
+}
+
+#[tokio::test]
+async fn menus_patterns_and_primary_navigation_follow_publication() {
+    let mut site = Site::new(true);
+    let admin = site.admin().await;
+    let author = account(&site, &admin, "person", "author").await;
+    let editor = account(&site, &admin, "editor", "editor").await;
+    for kind in ["wp_navigation", "wp_block"] {
+        for endpoint in ["edit.php", "post-new.php"] {
+            let url = format!("/wp-admin/{endpoint}?post_type={kind}");
+            site.request(&author, "GET", &url, &[], vec![])
+                .await
+                .expect(403);
+            let pane = site
+                .request(&editor, "GET", &url, &[], vec![])
+                .await
+                .expect(200)
+                .text();
+            assert!(pane.contains(">Patterns</a>") && pane.contains(">Navigation</a>"));
+        }
+    }
+    site.api(
+        &editor,
+        "POST",
+        "pages",
+        json!({"title":"Old heading","status":"publish"}),
+    )
+    .await
+    .expect(201);
+    site.api(
+        &editor,
+        "POST",
+        "pages",
+        json!({"title":"Second page","status":"publish"}),
+    )
+    .await
+    .expect(201);
+    let content = r#"<!-- wp:home-link /--><!-- wp:navigation-link {"id":1,"kind":"post-type","type":"page"} /-->"#;
+    site.api(
+        &editor,
+        "POST",
+        "navigation",
+        json!({"title":"Header","content":content}),
+    )
+    .await
+    .expect(201);
+    site.api(&admin, "POST", "settings", json!({"primary_navigation":3}))
+        .await
+        .expect(400);
+    site.api(&editor, "POST", "navigation/3", json!({"status":"publish"}))
+        .await
+        .expect(200);
+    site.api(&editor, "POST", "settings", json!({"primary_navigation":3}))
+        .await
+        .expect(403);
+    site.api(&admin, "POST", "settings", json!({"primary_navigation":3}))
+        .await
+        .expect(200);
+    site.api(
+        &editor,
+        "POST",
+        "blocks",
+        json!({"title":"Shared","content":"<p>Reusable text</p>","status":"publish"}),
+    )
+    .await
+    .expect(201);
+    site.api(
+        &editor,
+        "POST",
+        "posts",
+        json!({"title":"Article","content":r#"<!-- wp:block {"ref":4} /-->"#,"status":"publish"}),
+    )
+    .await
+    .expect(201);
+    site.reset_server();
+    let html = site.visit("/article/").await.expect(200).text();
+    assert!(
+        html.contains("Reusable text")
+            && html.contains("Old heading")
+            && !html.contains("Second page")
+    );
+    site.api(
+        &editor,
+        "POST",
+        "pages/1",
+        json!({"title":"Updated","slug":"latest-url"}),
+    )
+    .await
+    .expect(200);
+    site.api(
+        &editor,
+        "POST",
+        "blocks/4",
+        json!({"content":"<p>Updated pattern</p>"}),
+    )
+    .await
+    .expect(200);
+    let html = site.visit("/article/").await.expect(200).text();
+    assert!(
+        html.contains("Updated pattern")
+            && html.contains("latest-url")
+            && !html.contains("Old heading")
+    );
+    site.api(&editor, "POST", "pages/1", json!({"status":"draft"}))
+        .await
+        .expect(200);
+    assert!(
+        !site
+            .visit("/")
+            .await
+            .expect(200)
+            .text()
+            .contains("latest-url")
+    );
+    site.api(&editor, "DELETE", "navigation/3", Value::Null)
+        .await
+        .expect(200);
+    assert!(
+        site.visit("/")
+            .await
+            .expect(200)
+            .text()
+            .contains("Second page")
+    );
+    assert_eq!(
+        site.api(&admin, "GET", "settings", Value::Null)
+            .await
+            .expect(200)
+            .json()["primary_navigation"],
+        0
+    );
+}

@@ -54,7 +54,10 @@
     // Do not serialize from inside a Redux subscriber. WordPress save filters
     // may read other stores, so update the source only after React commits.
     element.useLayoutEffect(() => {
-      if (value !== initial) area.value = blocks.serialize(value);
+      if (value !== initial) {
+        area.value = blocks.serialize(value);
+        area.dispatchEvent(new Event('input',{bubbles:true}));
+      }
     }, [area, initial, value]);
     return h(SlotFillProvider, null,
       h(BlockEditorProvider, {value, onInput:change, onChange:change, settings},

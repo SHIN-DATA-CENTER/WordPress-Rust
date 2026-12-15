@@ -1,6 +1,18 @@
 # Gutenberg block editor and native rendering
 
-The original [WordPress 7.2](https://github.com/WordPress/WordPress/tree/7.2) browser packages and React are loaded only when a signed-in contributor or higher chooses **Visual editor** on a post or page. The server is Rust, not a PHP proxy. `build.rs` bundles a fixed list of original JS and CSS from the checked-in distribution, resolves the optional math format module to a local resource and includes the block metadata JSON. No network download or PHP execution is part of that packaging step.
+The original [WordPress 7.2](https://github.com/WordPress/WordPress/tree/7.2) browser packages and React are loaded only when a signed-in contributor or higher chooses **Visual editor** on a post, page or synchronized pattern. The server is Rust, not a PHP proxy. `build.rs` bundles a fixed list of original JS and CSS from the checked-in distribution, resolves the optional math format module to a local resource and includes the block metadata JSON. No network download or PHP execution is part of that packaging step.
+
+## Recovery, revisions and concurrent tabs
+
+Save a draft once to start server-backed working copies. The editor checks for changes to the title, content and excerpt every 30 seconds; **Save working copy** triggers the same operation now. It does not submit passwords, visibility, media, taxonomy, or schedule changes, and does not publish. If a copy is already present, recover it into the editor or discard it explicitly before the next save. Recovery is not publication. Select **Compare** to inspect the raw revision beside your editor, or **Restore** to apply it immediately (including to a published article).
+
+The [revisions and autosaves endpoints](https://developer.wordpress.org/rest-api/reference/post-revisions/) scope working copies to the current user. Each user has at most one per item. This API adds optional optimistic checks: pass the current post `version` and your `autosave_id` (zero for no copy) on autosave and article writes. A conflict returns 409; save a separate local copy of your text before reloading. On a successful post save with those checks, the matching working copy is deleted in the same transaction. Other people's drafts are untouched. Legacy clients omitting `autosave_id` do not delete the copy on save.
+
+## Patterns and navigation
+
+Editors and administrators can use **Patterns** to publish a synchronized block (`wp_block`). On a post or page choose it in **Synced pattern** and press **Insert**. The source will reference the pattern ID; updates to its published content appear wherever it is referenced. Unsupported dynamic references remain in source mode.
+
+Use **Navigation** to build a `wp_navigation` record: add Home and published pages, order the source blocks, then publish. An administrator chooses the header menu under **Settings**. Links to pages follow title and slug changes unless an explicit label is present. Draft, unavailable or invalid menus revert to the automatic page list. This header supports bounded lists of `home-link`, `navigation-link`, `navigation-submenu` (flattened), and `page-list`; it does not run shortcodes or arbitrary blocks. A theme must use the header fragment to show the menu. Only the first 100 published entries are available in each picker; use REST or source markup to address others. This is not the full Site Editor or the legacy PHP menu API.
 
 ## Local exercise
 
