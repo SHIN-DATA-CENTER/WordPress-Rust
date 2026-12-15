@@ -26,7 +26,7 @@ pub fn site_path(root: &Path, key: &str) -> Result<PathBuf> {
     }
     Ok(root.join(format!("site-{key}.sqlite")))
 }
-const SCHEMA_VERSION: i64 = 2;
+pub(crate) const SCHEMA_VERSION: i64 = 2;
 const MIGRATION_2: &str = include_str!("migrations/002-post-access.sql");
 pub fn open(path: &Path, create: bool) -> Result<Connection> {
     let db = connect(path, create)?;

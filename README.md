@@ -6,6 +6,10 @@
 - [WordPress/WordPress 7.2](https://github.com/WordPress/WordPress/commit/911ec97ba04253128a0d7c90a0dad65341a33ca4) を基準とし、著作権表示と [GPL ライセンス](license.txt) を保持しています。
 - `port/wordpress-rust` は原本を比較用に残し、`src/`、`assets/`、`tests/` に Rust 実装とブラウザ用資材を追加します。Rust バイナリは PHP・Apache・Node.js を実行せず、作業ツリーも配信しません。**このリポジトリ全体を PHP 対応の Web ルートに配置しないでください。**
 
+## PHP を含まない検証用パッケージ
+
+`cargo build --release --locked` の実行後、同じバイナリで `package-runtime 新規フォルダ` → `verify-runtime 同じフォルダ`。公式比較用 PHP 原本・サイトデータ・秘密情報は対象外。Rust サーバー、組み込みエディタ、TS/JS 製のテーマ例、ライセンス等を別フォルダで動かせます。[作成・照合・起動](docs/RUNTIME.md)を参照してください。公開リリースではありません。
+
 ## ローカル起動
 
 以前の Rust 版（DB スキーマ v1）を使っていた場合は、書き込みとサーバーを停止し、各サイトで [バックアップ付き更新](docs/OPERATIONS.md) を実施してください。新規環境では不要です。
@@ -86,6 +90,7 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 node --check assets/admin.js
+node --test tests/admin-shortcuts.test.mjs
 node --check assets/editor.js
 ```
 

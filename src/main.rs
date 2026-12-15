@@ -13,6 +13,7 @@ use wordpress_rust::{
 };
 
 const HELP: &str = "wordpress-rust [serve|install|site-list|network SUBCOMMAND|cron|check|upgrade-db NEW_BACKUP_FILE|user SUBCOMMAND|plugin SUBCOMMAND|theme SUBCOMMAND|backup TARGET|export FILE|export-bundle NEW_DIR|verify-bundle DIR|import-bundle DIR [--dry-run]|import-mysql FILE [--prefix wp_] [--source-url URL] [--uploads DIR] [--settings] [--dry-run]|import FILE [--dry-run] [--uploads DIR]|help]
+Offline: version | package-runtime NEW_DIR | verify-runtime DIR
 Configuration: WP_DATA_DIR (var), WP_LISTEN (127.0.0.1:8787), WP_ORIGIN (http://127.0.0.1:8787).
 Installation: set WP_TITLE, WP_ADMIN_USER, WP_ADMIN_EMAIL and WP_ADMIN_PASSWORD.
 Optional: WP_SITE=slug for an isolated /sites/slug/ site, WP_EMPTY=1 for no samples.
@@ -116,6 +117,12 @@ async fn execute() -> Result<()> {
         let pkg = wordpress_rust::themes::Package::from_file(Path::new(&file))?;
         println!("Valid v1 package {} {}", pkg.slug, pkg.version);
         return Ok(());
+    }
+    if matches!(
+        command.as_str(),
+        "version" | "--version" | "-V" | "package-runtime" | "verify-runtime"
+    ) {
+        return wordpress_rust::runtime::command(&command, &args.collect::<Vec<_>>());
     }
     let root = PathBuf::from(var("WP_DATA_DIR", "var"));
     let listen: SocketAddr = var("WP_LISTEN", "127.0.0.1:8787")

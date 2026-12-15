@@ -10,8 +10,11 @@ use std::{
 use tempfile::tempdir;
 
 fn cmd(dir: &Path) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_wordpress-rust"));
-    c.env("WP_DATA_DIR", dir)
+    let exe = format!("wordpress-rust{}", std::env::consts::EXE_SUFFIX);
+    let mut c = Command::new(dir.join("runtime").join(exe));
+    c.current_dir(dir)
+        .env("PATH", "")
+        .env("WP_DATA_DIR", dir.join("data"))
         .env("WP_ORIGIN", "http://127.0.0.1:8787")
         .env("WP_LISTEN", "127.0.0.1:0")
         .env_remove("WP_SETUP_KEY")
@@ -70,6 +73,20 @@ impl Live {
 #[test]
 fn real_cli_install_login_publish_restart_and_backup() {
     let tmp = tempdir().unwrap();
+    // The executable was built by this very test run. Verify the generated package
+    // with the original trusted artifact before running outside the source checkout.
+    for action in ["package-runtime", "verify-runtime"] {
+        let result = Command::new(env!("CARGO_BIN_EXE_wordpress-rust"))
+            .current_dir(tmp.path())
+            .args([action, "runtime"])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
     let pass = wordpress_rust::auth::random();
     let install = || {
         cmd(tmp.path())
@@ -120,6 +137,24 @@ fn real_cli_install_login_publish_restart_and_backup() {
         .split('"')
         .next()
         .unwrap();
+    for asset in [
+        "/wp-admin/editor.js",
+        "/wp-admin/editor.css",
+        "/wp-admin/editor-latex.js",
+        "/assets/admin.js",
+    ] {
+        let (head, data) = server.request("GET", asset, &auth, "");
+        assert!(
+            head.starts_with("HTTP/1.1 200") && data.len() > 1024,
+            "{asset}: {head}"
+        );
+    }
+    assert!(
+        server
+            .request("GET", "/wp-config.php", "", "")
+            .0
+            .starts_with("HTTP/1.1 404")
+    );
     let headers = format!("{auth}X-WP-Nonce: {nonce}\r\nContent-Type: application/json\r\n");
     let (h, b) = server.request(
         "POST",
@@ -136,7 +171,24 @@ fn real_cli_install_login_publish_restart_and_backup() {
         "{h} {b}"
     );
     drop(server);
+    for args in [
+        ["theme", "install", "runtime/fieldnotes.wpr.json"],
+        ["theme", "activate", "fieldnotes"],
+    ] {
+        let out = cmd(tmp.path()).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
     let restarted = Live::start(tmp.path());
+    let (h, b) = restarted.request("GET", "/native-rust/", "", "");
+    assert!(
+        h.starts_with("HTTP/1.1 200")
+            && b.contains("/assets/themes/fieldnotes/")
+            && b.contains("A live request.")
+    );
     let (h, b) = restarted.request("GET", "/wp-json/wp/v2/posts/1", "", "");
     assert!(h.starts_with("HTTP/1.1 200"), "{h} {b}");
     assert_eq!(

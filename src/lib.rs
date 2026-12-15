@@ -21,6 +21,7 @@ pub mod posts;
 pub mod public;
 pub mod query;
 pub mod rest;
+pub mod runtime;
 pub mod shortcodes;
 pub mod styles;
 pub mod terms;

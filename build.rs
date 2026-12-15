@@ -6,6 +6,10 @@ fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_else(|e| panic!("Unable to read {path}: {e}"))
 }
 fn main() {
+    println!(
+        "cargo:rustc-env=WPR_TARGET={}",
+        env::var("TARGET").expect("Cargo target")
+    );
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     // Dependency order in wp-includes/assets/script-loader-packages.php (WP 7.2).
     let mut js = String::from(
