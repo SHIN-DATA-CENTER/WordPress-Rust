@@ -77,6 +77,69 @@
     return `<nav class="pagination">${n > 1 ? link(to(n - 1), '← Previous') : ''}<span>${n} / ${pages}</span>${n < pages ? link(to(n + 1), 'Next →') : ''}</nav>`;
   }
   const editUrl = (type, id = '') => url(admin + (id ? 'post.php' : 'post-new.php'), { post_type: type, post: id });
+  async function network() {
+    const filter = params.get('archived') || '';
+    const search = params.get('search') || '';
+    const q = {page:params.get('paged') || 1,per_page:20,search};
+    if (filter) q.archived=filter;
+    const {data, pages, count} = await call(url('network/sites', q));
+    const home=admin+'network/sites.php';
+    const confirmation=input('current_password','Confirm your primary-site password','','password','autocomplete="current-password" required');
+    const items=data.map((site,i)=>row([
+      site.archived ? e(site.title) : link(site.url,site.title),
+      e(site.primary?'/':'/sites/'+site.slug+'/'),
+      pill(site.primary?'Primary':site.archived?'Archived':'Active'),
+      e(site.theme), e(site.users), e(site.published_posts), e(site.scheduled),
+      site.primary?'':button('toggle:'+i,site.archived?'Unarchive':'Archive')
+    ]));
+    panel.innerHTML=intro('Network sites',pill(count+' sites'))+`
+      <p>Each site has separate logins, media and settings. Network access does not sign you into another site.</p>
+      <form method="get" action="${e(home)}" class="actions">
+        ${input('search','Title or path',search,'search')}
+        ${select('archived','State',[['','All sites'],['false','Active'],['true','Archived']],filter)}
+        <button>Filter</button>${link(home,'Clear')}
+      </form>
+      <section id="network-confirm" aria-live="polite"></section>
+      ${table(['Site','Path','State','Theme','Users','Posts','Scheduled',''],items)}
+      ${nav(pages)}
+      <details class="card"><summary>Create a site</summary>
+        <form id="create-site" method="post" autocomplete="off">
+          ${input('slug','Path after /sites/','','text','pattern="[a-z0-9][a-z0-9\\-]{0,47}" maxlength="48" required')}
+          ${input('title','Title','','text','maxlength="250" required')}
+          ${input('user','New site administrator','','text','autocomplete="off" required')}
+          ${input('email','Administrator email','','email','required')}
+          ${input('password','New, unique site password (12+ characters)','','password','autocomplete="new-password" minlength="12" required')}
+          <p>No invitation is sent. The new site has no starter posts.</p>
+          ${confirmation}
+          <button>Create site</button>
+        </form>
+      </details>`;
+    submit('#create-site',async (body,form)=>{
+      body.empty=true;
+      form.querySelectorAll('input[type=password]').forEach(el=>{el.value='';});
+      const {data:created} = await call('network/sites',body);
+      await network();
+      show('Created '+created.url+' Sign in separately at '+created.url+'wp-login.php');
+    });
+    handle((action,index)=>{
+      const target=panel.querySelector('#network-confirm');
+      if(action==='cancel'){target.replaceChildren();return;}
+      const site=data[Number(index)];
+      if(action!=='toggle'||!site||site.primary)return;
+      const label=site.archived?'Unarchive':'Archive';
+      target.innerHTML=`<form method="post" id="toggle-site" class="card">
+        <h2>${label} ${e(site.title)}?</h2><p>${e(site.url)}</p>
+        <p>${site.archived?'Scheduled posts that are due will publish on the next cron run.':'The public site and dashboard will stop responding with content. Scheduled publishing will pause.'} Sessions, reset links and post access grants will expire. Content is retained.</p>
+        ${confirmation}<div class="actions"><button>${label} site</button>${button('cancel','Cancel')}</div></form>`;
+      target.querySelector('input').focus();
+      submit('#toggle-site',async (body,form)=>{
+        form.reset();
+        await call('network/sites/'+encodeURIComponent(site.slug),{...body,version:site.version,archived:!site.archived});
+        await network();
+        show(site.archived?'Site unarchived.':'Site archived.');
+      });
+    });
+  }
   async function dashboard() {
     const [posts, pages, comments] = await Promise.all([
       call('posts?per_page=6&_fields=id,title,status,date,link'),
@@ -636,9 +699,9 @@
     }
     if(Object.keys(changes).length) d.meta=changes;
   }
-  const views={site_editor:siteEditor,plugins,custom_posts:posts,custom_terms:taxonomy,dashboard,posts,pages:posts,blocks:posts,navigation:posts,editor,media,categories:taxonomy,tags:taxonomy,comments,users,profile,settings,themes};
+  const views={network,site_editor:siteEditor,plugins,custom_posts:posts,custom_terms:taxonomy,dashboard,posts,pages:posts,blocks:posts,navigation:posts,editor,media,categories:taxonomy,tags:taxonomy,comments,users,profile,settings,themes};
   const view=views[page];
-  if(!canWrite && ['posts','editor'].includes(page)||!canEdit&&['custom_posts','custom_terms','pages','blocks','navigation','categories','tags','comments'].includes(page)||!isAdmin&&['site_editor','plugins','themes','users','settings'].includes(page)){
+  if(!canWrite && ['posts','editor'].includes(page)||!canEdit&&['custom_posts','custom_terms','pages','blocks','navigation','categories','tags','comments'].includes(page)||!isAdmin&&['network','site_editor','plugins','themes','users','settings'].includes(page)){
     panel.textContent='This page is not available to your account.';
   }else{
     view().catch(err=>{panel.textContent='';show(err.message,true);}).finally(()=>panel.setAttribute('aria-busy','false'));

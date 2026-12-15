@@ -105,6 +105,9 @@ fn update(c: &Ctx, u: &User, d: &Data) -> Result<()> {
     let actor = c.actor()?;
     if actor.id != u.id {
         actor.require(Role::Administrator)?;
+        if crate::network::operator(c.db, u.id)? {
+            return Err(Fault::denied());
+        }
     }
     if d.has("username") && d.text("username", "") != u.login {
         return Err(Fault::bad("Username cannot be changed."));
@@ -223,7 +226,10 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
         if r.is_delete() {
             let actor = c.require(Role::Administrator)?;
             let user = get(c.db, id.ok_or_else(Fault::not_found)?)?;
-            if actor.id == user.id || !r.q.flag("force", false)? {
+            if actor.id == user.id
+                || crate::network::operator(c.db, user.id)?
+                || !r.q.flag("force", false)?
+            {
                 return Err(Fault::denied());
             }
             check_last(c.db, &user)?;

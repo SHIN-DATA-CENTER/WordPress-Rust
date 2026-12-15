@@ -98,6 +98,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         "/wp-admin/edit-tags.php" if r.q.text("taxonomy", "") == "post_tag" => "tags",
         "/wp-admin/edit-tags.php" if c.registry.taxonomies.contains_key(tax) => "custom_terms",
         "/wp-admin/edit-tags.php" => "categories",
+        "/wp-admin/network/" | "/wp-admin/network" | "/wp-admin/network/sites.php" => "network",
         "/wp-admin/plugins.php" => "plugins",
         "/wp-admin/site-editor.php" => "site_editor",
         "/wp-admin/edit-comments.php" => "comments",
@@ -117,6 +118,10 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         c.require(Role::Editor)?;
     } else if section == "editor" {
         c.require(Role::Contributor)?;
+    }
+    let operator = crate::network::allowed(c)?;
+    if section == "network" && !operator {
+        return Err(Fault::denied());
     }
     if matches!(section, "plugins" | "site_editor") {
         c.require(Role::Administrator)?;
@@ -167,9 +172,15 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
             "Settings",
             Role::Administrator,
         ),
+        (
+            "network",
+            "network/sites.php",
+            "Network sites",
+            Role::Administrator,
+        ),
         ("profile", "profile.php", "My profile", Role::Subscriber),
     ] {
-        if a.role < min {
+        if a.role < min || id == "network" && !operator {
             continue;
         }
         let current = if section == id {

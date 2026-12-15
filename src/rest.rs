@@ -16,6 +16,7 @@ pub(crate) const ENDPOINTS: &[&str] = &[
     "template-parts",
     "global-styles",
     "site-design-imports",
+    "network",
     "posts",
     "pages",
     "media",
@@ -35,7 +36,7 @@ pub(crate) const ENDPOINTS: &[&str] = &[
     "search",
 ];
 fn methods(route: &str) -> Vec<&'static str> {
-    if matches!(route, "block-renderer" | "site-design-imports") {
+    if matches!(route, "block-renderer" | "site-design-imports" | "network") {
         return vec!["GET", "POST"];
     }
     let mut result = vec!["GET"];
@@ -80,6 +81,17 @@ fn index(c: &Ctx, namespace: bool) -> Result<Value> {
             ep
         };
         if ep == "site-design-imports" && !c.at_least(Role::Administrator) {
+            continue;
+        }
+        if ep == "network" {
+            if crate::network::allowed(c)? {
+                for route in [
+                    "/wp/v2/network/sites",
+                    "/wp/v2/network/sites/(?P<slug>[a-z0-9-]+)",
+                ] {
+                    routes[route] = json!({"namespace":"wp/v2","methods":methods(ep)});
+                }
+            }
             continue;
         }
         if ep == "global-styles" {
@@ -338,6 +350,12 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     } else {
         return Err(Fault::not_found());
     };
+    if ep == "network" && r.method != axum::http::Method::OPTIONS {
+        return crate::network::route(c, r, rest);
+    }
+    if ep == "network" && !crate::network::allowed(c)? {
+        return Err(Fault::denied());
+    }
     if r.method == axum::http::Method::OPTIONS {
         let m = if ep == "plugins" && rest.is_empty() {
             vec!["GET"]

@@ -48,7 +48,7 @@ Additional whole-segment tags: `%author%`, `%category%`, `%hour%`, `%minute%`, `
 
 ## Independent sites
 
-The default site uses `WP_DATA_DIR/main.sqlite`. Set `WP_SITE=journal` while running the installation or another CLI command to target `site-journal.sqlite`. One native server serves subsite pages at `/sites/journal/`, including their own login, dashboard, REST paths and themes. The data and cookies are separate, but sites on a shared origin are **not a security boundary for browser code**. Use a different browser origin for untrusted tenants. This is not WordPress Network Admin or shared-account multisite.
+The default site uses `WP_DATA_DIR/main.sqlite`. Set `WP_SITE=journal` while running the installation or another CLI command to target `site-journal.sqlite`. One native server serves subsite pages at `/sites/journal/`, including their own login, dashboard, REST paths and themes. The data and cookies are separate, but sites on a shared origin are **not a security boundary for browser code**. Use a different browser origin for untrusted tenants. For opt-in operator grants, site creation, reversible archives, CLI and verified site-set snapshots see [Network administration](NETWORK.md). No implicit cross-site login is available.
 
 ## Media library
 

@@ -47,7 +47,9 @@ fn connect(path: &Path, create: bool) -> Result<Connection> {
     if !create && !path.is_file() {
         return Err(Fault::not_found());
     }
-    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let db = Connection::open_with_flags(
         path,
         if create {
@@ -114,6 +116,21 @@ pub fn atomic<T>(db: &Connection, op: impl FnOnce() -> Result<T>) -> Result<T> {
     Ok(value)
 }
 pub fn install(path: &Path, site_url: &str, d: &Data, password: &str) -> Result<()> {
+    install_inner(path, site_url, d, password, false)
+}
+/// A remote provisioning request may never initialize an existing file,
+/// even an empty one. Validate all parameters before reserving a filename.
+pub(crate) fn provision(path: &Path, site_url: &str, d: &Data, password: &str) -> Result<()> {
+    install_inner(path, site_url, d, password, true)
+}
+fn install_inner(
+    path: &Path,
+    site_url: &str,
+    d: &Data,
+    password: &str,
+    exclusive: bool,
+) -> Result<()> {
+    let empty = d.flag("empty", false)?;
     let title = d.required("title", 250)?;
     let login = d.required("user", 60)?;
     let mail = d.required("email", 254)?;
@@ -123,6 +140,22 @@ pub fn install(path: &Path, site_url: &str, d: &Data, password: &str) -> Result<
     let hashed = auth::hash_password(password)?;
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?
+    }
+    if exclusive {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        drop(opts.open(path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                Fault::conflict("That site path already exists.")
+            } else {
+                Fault::from(e)
+            }
+        })?);
     }
     let db = open(path, true)?;
     atomic(&db, || {
@@ -173,7 +206,7 @@ pub fn install(path: &Path, site_url: &str, d: &Data, password: &str) -> Result<
             "INSERT INTO wp_terms(name,slug) VALUES('Uncategorized','uncategorized');
             INSERT INTO wp_term_taxonomy(term_id,taxonomy) VALUES(1,'category');",
         )?;
-        if !d.flag("empty", false)? {
+        if !empty {
             db.execute("INSERT INTO wp_posts(post_type,post_author,post_status,post_name,post_title,post_content,guid) VALUES('post',1,'publish','hello-world','Hello world!','<p>Welcome to WordPress. This is your first post. Edit or delete it, then start writing!</p>',?)",[format!("{site_url}/?p=1")])?;
             db.execute(
                 "INSERT INTO wp_term_relationships(object_id,term_taxonomy_id) VALUES(1,1)",
@@ -186,6 +219,9 @@ pub fn install(path: &Path, site_url: &str, d: &Data, password: &str) -> Result<
 }
 pub fn cron(db: &Connection) -> Result<usize> {
     atomic(db, || {
+        if crate::network::archived(db)? {
+            return Ok(0);
+        }
         db.execute("DELETE FROM sessions WHERE expires<=unixepoch()", [])?;
         db.execute("DELETE FROM post_grants WHERE expires<=unixepoch()", [])?;
         db.execute("DELETE FROM failed_logins WHERE until<=unixepoch()", [])?;

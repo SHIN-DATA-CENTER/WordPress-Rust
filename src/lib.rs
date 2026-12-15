@@ -11,6 +11,7 @@ pub mod extensions;
 pub mod layouts;
 pub mod media;
 pub mod mysql;
+pub mod network;
 pub mod permalink;
 pub mod post_access;
 pub mod posts;

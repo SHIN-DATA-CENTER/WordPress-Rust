@@ -16,7 +16,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 pub fn revoke(db: &Connection, user: i64) -> Result<()> {
     db.execute("DELETE FROM sessions WHERE user_id=?", [user])?;
     db.execute("DELETE FROM app_passwords WHERE user_id=?", [user])?;
-    db.execute("DELETE FROM wp_usermeta WHERE user_id=? AND meta_key IN ('_wpr_reset_hash','_wpr_reset_until')",[user])?;
+    db.execute("DELETE FROM wp_usermeta WHERE user_id=? AND meta_key IN ('_wpr_reset_hash','_wpr_reset_until','_wpr_network_operator')",[user])?;
     db.execute(
         "DELETE FROM failed_logins WHERE account=?",
         [user.to_string()],

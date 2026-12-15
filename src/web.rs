@@ -64,6 +64,7 @@ impl App {
     }
 }
 pub struct Ctx<'a> {
+    pub root: &'a std::path::Path,
     pub db: &'a Connection,
     pub prefix: String,
     pub base: String,
@@ -267,8 +268,12 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
         return redirect("/wp-login.php");
     }
     let db = db::open(&path, false)?;
+    if !key.is_empty() {
+        crate::network::guard(&db)?;
+    }
     let user = auth::authenticate(&db, &r, &cookie)?;
     let c = Ctx {
+        root: &app.root,
         db: &db,
         registry: crate::extensions::Registry::load(&db)?,
         post_access: crate::post_access::granted(&db, &cookie, r.header("cookie"))?,

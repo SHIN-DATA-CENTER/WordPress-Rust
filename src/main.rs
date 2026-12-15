@@ -8,23 +8,17 @@ use wordpress_rust::{
     data::Data,
     db,
     error::{Fault, Result},
+    network::site_url,
     web::App,
 };
 
-const HELP: &str = "wordpress-rust [serve|install|site-list|cron|check|upgrade-db NEW_BACKUP_FILE|user SUBCOMMAND|plugin SUBCOMMAND|theme SUBCOMMAND|backup TARGET|export FILE|import-mysql FILE [--prefix wp_] [--source-url URL] [--uploads DIR] [--settings] [--dry-run]|import FILE [--dry-run] [--uploads DIR]|help]
+const HELP: &str = "wordpress-rust [serve|install|site-list|network SUBCOMMAND|cron|check|upgrade-db NEW_BACKUP_FILE|user SUBCOMMAND|plugin SUBCOMMAND|theme SUBCOMMAND|backup TARGET|export FILE|import-mysql FILE [--prefix wp_] [--source-url URL] [--uploads DIR] [--settings] [--dry-run]|import FILE [--dry-run] [--uploads DIR]|help]
 Configuration: WP_DATA_DIR (var), WP_LISTEN (127.0.0.1:8787), WP_ORIGIN (http://127.0.0.1:8787).
 Installation: set WP_TITLE, WP_ADMIN_USER, WP_ADMIN_EMAIL and WP_ADMIN_PASSWORD.
 Optional: WP_SITE=slug for an isolated /sites/slug/ site, WP_EMPTY=1 for no samples.
 A first-install form is available only when WP_SETUP_KEY is set (minimum 32 bytes).";
 fn var(k: &str, default: &str) -> String {
     env::var(k).unwrap_or_else(|_| default.to_owned())
-}
-fn site_url(origin: &str, key: &str) -> String {
-    if key.is_empty() {
-        origin.to_owned()
-    } else {
-        format!("{origin}/sites/{key}")
-    }
 }
 fn check(path: &Path) -> Result<()> {
     let db = db::open(path, false)?;
@@ -116,6 +110,12 @@ async fn execute() -> Result<()> {
             d.set("empty", var("WP_EMPTY", "0"));
             db::install(&path, &url, &d, &var("WP_ADMIN_PASSWORD", ""))?;
             println!("Installed {url}/")
+        }
+        "network" => {
+            if !key.is_empty() {
+                return Err(Fault::bad("Clear WP_SITE before using network commands."));
+            }
+            wordpress_rust::network::command(&root, &app.origin, &args.collect::<Vec<_>>())?
         }
         "site-list" => {
             for (name, path) in db::all_sites(&root)? {
