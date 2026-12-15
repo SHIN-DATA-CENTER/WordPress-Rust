@@ -280,6 +280,7 @@ impl Reader<'_> {
         dump: &mut Dump,
         prefix: &str,
         mut inventory: Option<&mut Mysql>,
+        widgets: bool,
     ) -> Result<()> {
         if !self.word()?.eq_ignore_ascii_case("INTO") {
             return Err(self.error());
@@ -305,6 +306,9 @@ impl Reader<'_> {
             }
             return self.skip_statement();
         };
+        if widgets && name != "options" {
+            return self.skip_statement();
+        }
         let defaults = schema.split_ascii_whitespace().collect::<Vec<_>>();
         let mut columns = vec![];
         if self.take(b'(') {
@@ -336,6 +340,11 @@ impl Reader<'_> {
                 }
                 let keep = match (name, field) {
                     (_, None) => false,
+                    ("options", Some("option_value"))
+                        if widgets && row.contains_key("option_name") =>
+                    {
+                        super::widgets::option(row.text("option_name"))
+                    }
                     // A separate projection, even for reordered complete inserts:
                     // no account, content, password or option values in inventory rows.
                     (_, Some(key)) if inventory.is_some() => match name {
@@ -369,7 +378,12 @@ impl Reader<'_> {
             if dump.rows > ROW_LIMIT {
                 return Err(Fault::bad("Dump exceeds 200,000 core table rows."));
             }
-            if name == "options" && !OPTIONS.contains(&row.text("option_name")) {
+            let excluded = if widgets {
+                !super::widgets::option(row.text("option_name"))
+            } else {
+                !OPTIONS.contains(&row.text("option_name"))
+            };
+            if name == "options" && excluded {
                 dump.discarded_options += 1;
                 if let Some(info) = inventory.as_deref_mut()
                     && ["acf_", "woocommerce_", "wc_", "wpseo", "yoast_"]
@@ -399,10 +413,17 @@ impl Reader<'_> {
 pub(super) fn read(input: &str, prefix: &str) -> Result<Dump> {
     read_mode(input, prefix, None)
 }
-pub(super) fn read_mode(
+pub(super) fn read_mode(input: &str, prefix: &str, inventory: Option<&mut Mysql>) -> Result<Dump> {
+    project(input, prefix, inventory, false)
+}
+pub(super) fn read_widgets(input: &str, prefix: &str) -> Result<Dump> {
+    project(input, prefix, None, true)
+}
+fn project(
     input: &str,
     prefix: &str,
     mut inventory: Option<&mut Mysql>,
+    widgets: bool,
 ) -> Result<Dump> {
     if input.len() as u64 > FILE_LIMIT
         || prefix.is_empty()
@@ -427,7 +448,7 @@ pub(super) fn read_mode(
             continue;
         }
         match reader.word()?.to_ascii_uppercase().as_str() {
-            "INSERT" => reader.insert(&mut dump, prefix, inventory.as_deref_mut())?,
+            "INSERT" => reader.insert(&mut dump, prefix, inventory.as_deref_mut(), widgets)?,
             "SET" | "LOCK" | "UNLOCK" | "DROP" | "ALTER" | "CREATE" | "START" | "COMMIT"
             | "BEGIN" => {
                 reader.skip_statement()?;
@@ -437,7 +458,7 @@ pub(super) fn read_mode(
         }
         reader.space()?;
     }
-    if dump.rows("posts").is_empty() {
+    if !widgets && dump.rows("posts").is_empty() {
         return Err(Fault::bad(
             "No WordPress posts found for this table prefix.",
         ));

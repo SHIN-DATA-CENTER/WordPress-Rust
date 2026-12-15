@@ -86,6 +86,8 @@ wordpress-rust backup PATH        新規ファイルに DB をバックアップ
 
 ## WordPress からのコンテンツ移行
 
+旧ウィジェットは通常の SQL 移行とは別に、[import-widgets](docs/WIDGETS.md) で変換候補と非対応数を確認できます。承認した内容だけをエリア別の同期パターン下書きとして保存し、自動公開やテーマ変更はしません。
+
 移行前の[プラグイン由来データの棚卸し](docs/PLUGIN-INVENTORY.md)は `plugin-inventory wxr FILE` または `plugin-inventory mysql FILE [--prefix wp_]`。DB を開かず、項目名・値を表示せず、ACF の参照候補や WooCommerce 系の対象外テーブルなどを件数で確認できます。プラグインを実行・変換する機能ではありません。
 
 MySQL / MariaDB の既存 SQL ダンプは [オフライン移行ガイド](docs/MYSQL-IMPORT.md) の `import-mysql` を利用できます。DB サーバーに直接接続せず、ローカルファイルから読み取り、Rust 版の SQLite に取り込みます。実行前に `--dry-run` で件数・未対応項目を確認してください。

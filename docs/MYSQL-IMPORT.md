@@ -1,5 +1,7 @@
 # Import a WordPress MySQL or MariaDB data dump
 
+Classic sidebar settings are not imported here. You can separately [stage selected widget areas as draft patterns](WIDGETS.md) after migrating content.
+
 This is an **offline content migration** into the native SQLite format, not live MySQL storage support. It reads one existing, local UTF-8 export. It never connects to a source server, executes dump SQL, evaluates PHP serialization, downloads files, or starts WordPress. Start with an empty disposable site; do not try it first on your only copy.
 
 ## Input

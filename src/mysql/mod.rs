@@ -2,6 +2,7 @@
 //! Accept only inert literal rows; share WordPress object remapping and transaction
 //! semantics with WXR. The source database and its users are never contacted.
 mod sql;
+pub mod widgets;
 use self::sql::{Dump, Fields, Row};
 use crate::{
     data::{date, link},
