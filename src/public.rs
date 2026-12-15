@@ -188,13 +188,32 @@ fn singular_page(c: &Ctx, p: Post, r: &Http, number: Option<usize>) -> Result<Re
     if !p.visible(c) || !c.registry.public(&p.kind) || p.status == "trash" {
         return Err(Fault::not_found());
     }
+    let static_reading =
+        p.kind == "page" && p.status == "publish" && c.opt("show_on_front", "posts")? == "page";
+    let view = if static_reading && c.opt("page_on_front", "0")? == p.id.to_string() {
+        "front-static"
+    } else if p.kind == "page" {
+        "page"
+    } else {
+        "single"
+    };
     if !p.unlocked(c) {
-        return public_page(
-            c,
-            if p.kind == "page" { "page" } else { "single" },
-            &p.title,
-            &crate::post_access::form(c, &p, false),
-        );
+        return public_page(c, view, &p.title, &crate::post_access::form(c, &p, false));
+    }
+    // A designated posts page is an index, not the body of a page. Use the
+    // same visibility gate for pretty, pagename and page_id requests.
+    if static_reading && view != "front-static" && c.opt("page_for_posts", "0")? == p.id.to_string()
+    {
+        let mut q = Data::default();
+        q.set("per_page", c.opt("posts_per_page", "10")?);
+        let n = if let Some(n) = number {
+            n as i64
+        } else {
+            r.q.number("paged", 1)?
+        };
+        q.set("page", n);
+        let path = if number.is_some() { "/" } else { &r.path };
+        return archive(c, &q, &p.title, "post", path, "home");
     }
     let title = esc(&p.title);
     let banner = if p.status != "publish" {
@@ -221,19 +240,26 @@ fn singular_page(c: &Ctx, p: Post, r: &Http, number: Option<usize>) -> Result<Re
     );
     resource_page(
         c,
-        if p.kind == "page" { "page" } else { "single" },
+        view,
         &p.title,
         &markup,
         (p.status == "publish").then_some(&p),
     )
 }
-fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str) -> Result<Response> {
+fn taxonomy_view(tax: &str) -> &'static str {
+    match tax {
+        "category" => "category",
+        "post_tag" => "tag",
+        _ => "taxonomy",
+    }
+}
+fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str, view: &str) -> Result<Response> {
     let page = Page::new(q)?;
     let (total, mut list) = posts::listing(c, kind, q)?;
     if page.n > 1 && page.n > page.pages(total) {
         return Err(Fault::not_found());
     }
-    if path == "/" && !q.has("search") {
+    if matches!(view, "home" | "front") {
         list.sort_by_key(|p| !p.sticky)
     }
     let mut markup = format!(
@@ -266,6 +292,20 @@ fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str) -> Result<Res
             if q.has("format") {
                 params.append_pair("post_format", q.text("format", ""));
             }
+            if path == "/" {
+                match view {
+                    "home" => {
+                        params.append_pair("page_id", &c.opt("page_for_posts", "0")?);
+                    }
+                    "author" => {
+                        params.append_pair("author", &q.number("author", 0)?.to_string());
+                    }
+                    "taxonomy" if q.has("format") => {
+                        params.append_pair("post_format", q.text("format", ""));
+                    }
+                    _ => {}
+                }
+            }
             if q.has("search") {
                 params.append_pair("s", q.text("search", ""));
             }
@@ -280,28 +320,32 @@ fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str) -> Result<Res
         }
     }
     markup.push_str("</nav>");
-    public_page(
-        c,
-        if q.has("search") {
-            "search"
-        } else if path == "/" && !q.has("format") {
-            "front"
-        } else {
-            "archive"
-        },
-        label,
-        &markup,
-    )
+    public_page(c, view, label, &markup)
 }
 pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     match page_route(c, r) {
         Err(Fault(axum::http::StatusCode::NOT_FOUND, _, _)) => {
+            let (title, heading, detail, home) = if c.opt("WPLANG", "en_US")? == "ja" {
+                (
+                    "ページが見つかりません",
+                    "ページが見つかりません",
+                    "お探しのページは見つかりませんでした。",
+                    "ホームに戻る",
+                )
+            } else {
+                (
+                    "Not found",
+                    "Page not found",
+                    "We couldn’t find that page.",
+                    "Return home",
+                )
+            };
             let mut response = public_page(
                 c,
                 "notFound",
-                "Not found",
+                title,
                 &format!(
-                    r#"<article class="single"><h1>Page not found</h1><p>We couldn’t find that page.</p><a href="{}/">Return home</a></article>"#,
+                    r#"<article class="single"><h1>{heading}</h1><p>{detail}</p><a href="{}/">{home}</a></article>"#,
                     c.prefix
                 ),
             )?;
@@ -333,7 +377,7 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
                 return Err(Fault::not_found());
             }
             q.set("format", format);
-            return archive(c, &q, format, "post", "/");
+            return archive(c, &q, format, "post", "/", "taxonomy");
         }
         if r.q.has("post_type") {
             let kind = r.q.text("post_type", "");
@@ -346,13 +390,20 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
                 }
                 q.set("post_type", kind);
                 let title = c.registry.types.get(kind).map_or(kind, String::as_str);
-                return archive(c, &q, title, kind, "/");
+                return archive(
+                    c,
+                    &q,
+                    title,
+                    kind,
+                    "/",
+                    if q.has("search") { "search" } else { "archive" },
+                );
             }
         }
         if r.q.has("s") {
             let s = r.q.text("s", "");
             q.set("search", s);
-            return archive(c, &q, &format!("Search: {s}"), "any", "/");
+            return archive(c, &q, &format!("Search: {s}"), "any", "/", "search");
         }
         if r.q.has("pagename") {
             let page = posts::page_by_path(c.db, r.q.text("pagename", ""))?
@@ -370,7 +421,7 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
             if count == 0 {
                 return Err(Fault::not_found());
             }
-            return archive(c, &q, &a.name, "post", "/");
+            return archive(c, &q, &a.name, "post", "/", "author");
         }
         if r.q.has("cat") || r.q.has("category_name") || r.q.has("tag") {
             let tax = if r.q.has("tag") {
@@ -385,7 +436,14 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
                     .ok_or_else(Fault::not_found)?
             };
             let kind = term.archive_filter(c, &mut q);
-            return archive(c, &q, &term.name, kind, &term.archive_path(c));
+            return archive(
+                c,
+                &q,
+                &term.name,
+                kind,
+                &term.archive_path(c),
+                taxonomy_view(&term.tax),
+            );
         }
         if r.q.has("p") || r.q.has("page_id") {
             return single(
@@ -419,14 +477,21 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
         {
             return single(c, p, r);
         }
-        return archive(c, &q, "Latest stories", "post", "/");
+        return archive(c, &q, "Latest stories", "post", "/", "front");
     }
     if let Some((term, page)) = terms::archive_at(c, path)? {
         if let Some(n) = page {
             q.set("page", n);
         }
         let kind = term.archive_filter(c, &mut q);
-        return archive(c, &q, &term.name, kind, &term.archive_path(c));
+        return archive(
+            c,
+            &q,
+            &term.name,
+            kind,
+            &term.archive_path(c),
+            taxonomy_view(&term.tax),
+        );
     }
     let parts: Vec<_> = path.split('/').collect();
     match parts.as_slice() {
@@ -456,10 +521,10 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
                 );
             }
             q.set("page", selected);
-            archive(c, &q, "Latest stories", "post", "/")
+            archive(c, &q, "Latest stories", "post", "/", "front")
         }
         [kind] if c.registry.types.contains_key(*kind) => {
-            archive(c, &q, &c.registry.types[*kind], kind, &r.path)
+            archive(c, &q, &c.registry.types[*kind], kind, &r.path, "archive")
         }
         ["author", slug] => {
             let (id, name): (i64, String) =
@@ -474,7 +539,7 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
             if posts::listing(c, "any", &q)?.0 == 0 {
                 return Err(Fault::not_found());
             }
-            archive(c, &q, &name, "any", &r.path)
+            archive(c, &q, &name, "any", &r.path, "author")
         }
         _ => {
             let Some((p, redirect)) = crate::permalink::resolve(c, path)? else {
@@ -488,19 +553,13 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
                 *resp.status_mut() = axum::http::StatusCode::MOVED_PERMANENTLY;
                 return Ok(resp);
             }
-            if p.kind == "page"
-                && c.opt("show_on_front", "posts")? == "page"
-                && c.opt("page_for_posts", "0")? == p.id.to_string()
-            {
-                return archive(c, &q, &p.title, "post", &r.path);
-            }
             single(c, p, r)
         }
     }
 }
 fn date_archive(c: &Ctx, q: &mut Data, parts: &[&str], path: &str) -> Result<Response> {
     date_range(c, q, parts)?;
-    archive(c, q, &parts.join("/"), "post", path)
+    archive(c, q, &parts.join("/"), "post", path, "date")
 }
 fn date_range(c: &Ctx, q: &mut Data, parts: &[&str]) -> Result<()> {
     use chrono::{Months, NaiveDate};

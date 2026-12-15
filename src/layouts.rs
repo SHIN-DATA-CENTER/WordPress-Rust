@@ -17,7 +17,14 @@ use serde_json::{Value, json};
 const VIEWS: &[(&str, &str)] = &[
     ("index", "Index"),
     ("front-page", "Front page"),
+    ("home", "Posts page"),
     ("archive", "Archive"),
+    ("category", "Category archives"),
+    ("tag", "Tag archives"),
+    ("taxonomy", "Custom taxonomy archives"),
+    ("author", "Author archives"),
+    ("date", "Date archives"),
+    ("singular", "All singular content"),
     ("single", "Single post"),
     ("page", "Page"),
     ("search", "Search results"),
@@ -40,10 +47,23 @@ fn view(slug: &str) -> &str {
         x => x,
     }
 }
-fn candidates(view: &str) -> Vec<&str> {
+pub(crate) fn template_views() -> impl Iterator<Item = (&'static str, &'static str)> {
+    VIEWS.iter().map(|&(file, _)| (file, view(file)))
+}
+
+// WordPress checks the first matching template at each level, consulting
+// the site's edits before the package at that *same* level. Never treat
+// query values as template names. "front-static" is an internal route only.
+fn candidates(view: &str, wordpress: bool) -> Vec<&str> {
     match view {
-        "front" | "search" => vec![view, "archive", "index"],
-        "page" | "attachment" => vec![view, "single", "index"],
+        "front-static" if wordpress => vec!["front", "page", "singular", "index"],
+        "front" if wordpress => vec!["front", "home", "index"],
+        "front" => vec!["front", "home", "archive", "index"],
+        "home" | "search" if !wordpress => vec![view, "archive", "index"],
+        "category" | "tag" | "taxonomy" | "author" | "date" => vec![view, "archive", "index"],
+        "front-static" | "page" if !wordpress => vec!["page", "singular", "single", "index"],
+        "page" | "single" => vec![view, "singular", "index"],
+        "attachment" => vec![view, "single", "singular", "index"],
         "index" | "header" | "footer" => vec![view],
         _ => vec![view, "index"],
     }
@@ -216,7 +236,7 @@ pub(crate) fn compile(raw: &str, part: bool) -> Result<String> {
 }
 pub fn resolve(db: &Connection, theme: &Active, kind: &str) -> Result<String> {
     let part = matches!(kind, "header" | "footer");
-    for candidate in candidates(kind) {
+    for candidate in candidates(kind, theme.wordpress_hierarchy()) {
         let change = selected(db, &theme.slug, slug(candidate))?;
         if let Some(raw) = change.raw
             && let Ok(layout) = compile(&raw, part)
@@ -239,7 +259,15 @@ fn info(c: &Ctx, t: &Active, part: bool, key: &str) -> Result<Value> {
         .ok_or_else(Fault::not_found)?
         .1;
     let change = selected(c.db, &t.slug, key)?;
-    let layout = resolve(c.db, t, view(key))?;
+    let route = if key == "front-page"
+        && c.opt("show_on_front", "posts")? == "page"
+        && t.wordpress_hierarchy()
+    {
+        "front-static"
+    } else {
+        view(key)
+    };
+    let layout = resolve(c.db, t, route)?;
     let source = if change.raw.is_some() {
         "custom"
     } else {

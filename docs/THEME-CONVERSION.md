@@ -60,28 +60,28 @@ wordpress-rust serve
 
 ## 4. 本家同梱テーマでの検証
 
-[WordPress 7.2 の配布物](https://github.com/WordPress/WordPress/tree/7.2/wp-content/themes) にある **16 テーマすべて**（ブロック 5、クラシック 11）を対象に、計 **81 ビュー**の構造を移行しました。全件 `partial: true` です。これは **Native Theme API v1 のパッケージとして読める**ことと、サンプル投稿を表示できることの確認です。元のデザイン・インタラクションと一致することの証明ではありません。
+[WordPress 7.2 の配布物](https://github.com/WordPress/WordPress/tree/7.2/wp-content/themes) にある **16 テーマすべて**（ブロック 5、クラシック 11）を対象に、計 **113 ビュー**の構造を移行しました。全件 `partial: true` です。これは **Native Theme API v1 のパッケージとして読める**ことと、サンプル投稿を表示できることの確認です。元のデザイン・インタラクションと一致することの証明ではありません。
 
 | テーマのフォルダー | 採用ビュー数 | 本文を確認したクラシック部品参照 |
 | --- | ---: | ---: |
-| ipsum | 5 | — |
-| twentyten | 6 | 6 |
-| twentyeleven | 5 | 5 |
-| twentytwelve | 5 | 5 |
-| twentythirteen | 5 | 4 |
-| twentyfourteen | 5 | 5 |
-| twentyfifteen | 5 | 5 |
-| twentysixteen | 4 | 4 |
-| twentyseventeen | 6 | 6 |
-| twentynineteen | 5 | 5 |
-| twentytwenty | 1 | 2 |
-| twentytwentyone | 5 | 6 |
-| twentytwentytwo | 6 | — |
-| twentytwentythree | 6 | — |
-| twentytwentyfour | 6 | — |
-| twentytwentyfive | 6 | — |
+| ipsum | 6 | — |
+| twentyten | 10 | 9 |
+| twentyeleven | 9 | 8 |
+| twentytwelve | 9 | 8 |
+| twentythirteen | 9 | 7 |
+| twentyfourteen | 9 | 8 |
+| twentyfifteen | 6 | 5 |
+| twentysixteen | 5 | 4 |
+| twentyseventeen | 7 | 6 |
+| twentynineteen | 6 | 5 |
+| twentytwenty | 3 | 3 |
+| twentytwentyone | 6 | 6 |
+| twentytwentytwo | 7 | — |
+| twentytwentythree | 7 | — |
+| twentytwentyfour | 7 | — |
+| twentytwentyfive | 7 | — |
 
-[既定テーマ Ipsum](https://github.com/WordPress/WordPress/tree/7.2/wp-content/themes/ipsum) は index・archive・page・search・single を取り込み、配色・幅とローカルの Inter フォントを確認しています。Twenty Twenty は index のみを採用し、別の画面はネイティブのフォールバックで動作させています。追加サイドバー、PHP フック、独自のクエリ条件まで移植したものではありません。
+[既定テーマ Ipsum](https://github.com/WordPress/WordPress/tree/7.2/wp-content/themes/ipsum) は index・archive・page・search・single・404 を取り込み、配色・幅とローカルの Inter フォントを確認しています。Twenty Twenty は index・singular・404 を採用します。追加サイドバー、PHP フック、独自のクエリ条件まで移植したものではありません。
 
 ```text
 cargo test --locked --test theme_conversion -- --nocapture
@@ -91,7 +91,13 @@ npm ci --ignore-scripts --no-audit --no-fund
 npm run test:conversion
 ```
 
-Rust のテストでは全件を一時 DB にインストール・有効化してからルーターを作り直し、ホーム、記事、固定ページ、検索、カテゴリーページと CSS・JS の HTTP 応答を確認します。SDK の統合テスト（Node 26 で検証）では TypeScript / JavaScript の両方を出力し、32 組を再ビルドして宣言部分を照合、さらに Rust の `theme check` で再検査します。入力元の PHP や元のテーマの JS は実行しません。CSS や画像のピクセル差分は検査対象外です。
+Rust のテストでは全件を一時 DB にインストール・有効化してからルーターを作り直し、ホーム、記事、固定ページ、検索、カテゴリー、投稿者、404 ページと CSS・JS の HTTP 応答を確認します。SDK の統合テスト（Node 26 で検証）では TypeScript / JavaScript の両方を出力し、32 組を再ビルドして宣言部分を照合、さらに Rust の `theme check` で再検査します。入力元の PHP や元のテーマの JS は実行しません。CSS や画像のピクセル差分は検査対象外です。
+
+## テンプレート階層
+
+新規に変換したテーマは [WordPress 方式のテンプレート選択](THEMES.md#template-hierarchy)を使います。フロントページと投稿一覧（home）を区別し、category・tag・taxonomy・author・date の専用アーカイブと singular を変換します。サイトごとの編集は同じ種類のテーマファイルより優先します。URL ごとに別の PHP ファイルを読み込む機能ではありません。
+
+404 は、通常の本文の代わりに変換中に特定できた検索欄 1 件または大見出し 1 件の位置を基準にレイアウトの構造を残します。表示文言とホームへのリンクは Rust 側で言語に合わせて生成し、検索欄があれば同サイト内の検索を使います。元の説明文や PHP によるウィジェットなどは引き継ぎません。構造を特定できない場合は除外理由をレポートし、通常の 404 フォールバックを使います。Twenty Twenty-Two の旧形式パターンは、限定した静的な文言だけを読み取り、翻訳関数を実行しません。
 
 ## 対応範囲と制約
 

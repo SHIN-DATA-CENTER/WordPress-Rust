@@ -449,16 +449,7 @@ impl Analyzer {
     fn layouts(&mut self, block: bool) -> BTreeMap<String, String> {
         let mut maps = BTreeMap::new();
         let mut available = BTreeSet::new();
-        for (source, view) in [
-            ("index", "index"),
-            ("front-page", "front"),
-            ("home", "front"),
-            ("archive", "archive"),
-            ("search", "search"),
-            ("single", "single"),
-            ("page", "page"),
-            ("attachment", "attachment"),
-        ] {
+        for (source, view) in crate::layouts::template_views() {
             let name = if block {
                 let Some(path) = self.src.block_file(false, source) else {
                     continue;
@@ -476,14 +467,26 @@ impl Analyzer {
             } else {
                 self.classic(&name)
             };
-            let made=result.and_then(|raw|{
-                if !self.body{return Err(Fault::bad("No recognized content region."))}
-                let clean=themes::clean_layout(&raw)?;
-                if clean.trim()!=raw.trim(){self.limit("Structural sanitization removed unsupported HTML, attributes or inline styles.")}
-                let body=if clean.contains("<main"){
-                    if clean.contains("id=\"content\""){clean}
-                    else{clean.replacen("<main","<main id=\"content\"",1)}
-                }else{format!("<main id=\"content\">{clean}</main>")};
+            let made = result.and_then(|raw| {
+                let raw = if !self.body && view == "notFound" {
+                    let projected = classic::missing_page(&raw)?;
+                    self.limit("404 uses the native missing-page message and home link within structural wrappers. One recognized search form is retained; other original text, widgets and branches are not.");
+                    projected
+                } else if self.body {
+                    raw
+                } else {
+                    return Err(Fault::bad("No recognized content region."));
+                };
+                let clean = themes::clean_layout(&raw)?;
+                if clean.trim() != raw.trim() {
+                    self.limit("Structural sanitization removed unsupported HTML, attributes or inline styles.");
+                }
+                let body = if clean.contains("<main") {
+                    if clean.contains("id=\"content\"") { clean }
+                    else { clean.replacen("<main","<main id=\"content\"",1) }
+                } else {
+                    format!("<main id=\"content\">{clean}</main>")
+                };
                 themes::clean_layout(&format!("<div class=\"wp-site-blocks wpr-converted\">{body}</div>"))
             });
             match made {
@@ -824,7 +827,7 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
         .src
         .notices(&css, parent_css.as_deref(), &opts.variations)?;
     let mut spec = json!({
-        "apiVersion":1,"slug":id,"name":format!("{} · Rust",short(&name,22)),"author":author,
+        "apiVersion":1,"hierarchy":"wordpress","slug":id,"name":format!("{} · Rust",short(&name,22)),"author":author,
         "description":format!("Imported {} theme. Review the conversion report before activation.",state.report.source_kind),
         "version":short(&fallback(header(&css,"Version"),"1.0.0"),20),
         "templates":layouts,"style":format!("/* WordPress-Rust conversion: {id} */\n{stylesheet}\n{mapped}"),"notice":notice

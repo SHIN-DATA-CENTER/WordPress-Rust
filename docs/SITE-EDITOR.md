@@ -26,7 +26,7 @@ A limited block source is also accepted, **instead of** native slots:
 
 Block mode supports structural groups/columns and basic saved text, lists, separators, quotes, spacers and details; site title, [site logo](OPERATIONS.md#site-logo-and-icon) with optional home link, tagline, a basic login/out link, a self-closing search block without a custom query (native labels and site-scoped target), query title, default navigation, header/footer references, a single self-closing query or post-content placeholder. The placeholder means the complete Rust-rendered list/article, not a second WP_Query or a naked PHP content filter. Unknown dynamic blocks and complex queries require manual review or the [offline theme converter](THEME-CONVERSION.md). Block-specific styling and saved inline attributes are not fully preserved.
 
-For a given view an explicit site override has priority over the same packaged view. Fallback is **front-page/search → archive → index**, **page/attachment → single → index**, and **404 → index**. A themed missing page keeps HTTP 404; REST errors remain JSON.
+The template picker has 15 choices plus the two shared parts. **Front page** is the site root, **Posts page** is the blog index, and **All singular content** is the shared fallback for posts and pages. Category, tag, taxonomy, author and date archives can have different layouts. An explicit site override takes priority over its corresponding package layout, but not over more specific templates. See [the full fallback table](THEMES.md#template-hierarchy), including the older package behavior. A themed missing page keeps HTTP 404; REST errors remain JSON.
 
 ## Global styles
 

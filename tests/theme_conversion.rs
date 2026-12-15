@@ -200,6 +200,53 @@ async fn classic_static_structure_and_image_transfer_with_reported_hooks() {
     );
     assert_eq!(fs::read(src.join("index.php")).unwrap(), original);
 }
+#[tokio::test]
+async fn missing_page_requires_a_recognized_region_and_preserves_the_local_status_and_search() {
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("plain");
+    classic(&src);
+    fs::write(src.join("404.php"), r#"<?php get_header(); ?><section class="empty-state"><h1>Old title</h1><?php get_search_form(); ?></section><?php get_footer(); ?>"#).unwrap();
+    let built = analyze(&src, &Options::default()).unwrap();
+    assert_eq!(built.report.templates["notFound"], "404.php");
+    assert!(built.report.limitations.iter().any(|x| x.contains("404")));
+    let site = Site::new(true);
+    let p = Package::parse(&built.package).unwrap();
+    p.install(&site.db(), false).unwrap();
+    themes::activate(&site.db(), &p.slug).unwrap();
+    let a = site.admin().await;
+    site.api(&a, "POST", "settings", serde_json::json!({"language":"ja"}))
+        .await
+        .expect(200);
+    let html = site.visit("/absent/").await.expect(404).text();
+    assert!(html.contains("ページが見つかりません") && html.contains("empty-state"));
+    assert_eq!(html.matches("role=\"search\"").count(), 1);
+    assert!(!html.contains("Old title"));
+    fs::write(
+        src.join("404.php"),
+        r#"<div class="lost"><h1>Heading</h1></div>"#,
+    )
+    .unwrap();
+    let heading = analyze(&src, &Options::default()).unwrap();
+    assert_eq!(heading.report.templates["notFound"], "404.php");
+    assert!(heading.package.contains("lost"));
+    for source in [
+        "<section>Unknown</section>",
+        "<?php get_search_form(); get_search_form(); ?>",
+    ] {
+        fs::write(src.join("404.php"), source).unwrap();
+        let unknown = analyze(&src, &Options::default()).unwrap();
+        assert!(unknown.report.excluded_templates.contains("404.php"));
+        assert!(!unknown.report.templates.contains_key("notFound"));
+        assert!(
+            unknown
+                .report
+                .limitations
+                .iter()
+                .any(|x| x.contains("No single static 404"))
+        );
+    }
+}
+
 #[test]
 fn unresolvable_templates_and_preexisting_destinations_are_not_overwritten() {
     let dir = tempfile::tempdir().unwrap();
@@ -265,6 +312,16 @@ async fn every_pinned_theme_yields_an_activatable_review_copy_without_source_exe
         );
         assert!(report.templates.contains_key("index"));
         layouts += report.templates.len();
+        println!(
+            "view-map {}: {} layouts, {} classic references: {:?}",
+            report.slug,
+            report.templates.len(),
+            report.resolved_template_parts.len(),
+            report.templates.keys().collect::<Vec<_>>()
+        );
+        if report.templates.contains_key("home") {
+            assert_eq!(report.templates["home"], "templates/home.html");
+        }
         if report.source_kind == "classic" {
             classic += 1;
             assert!(
@@ -297,6 +354,10 @@ async fn every_pinned_theme_yields_an_activatable_review_copy_without_source_exe
             }
         }
         let package = Package::parse(&result.package).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&result.package).unwrap()["hierarchy"],
+            "wordpress"
+        );
         {
             let db = s.db();
             package.install(&db, false).unwrap();
@@ -317,6 +378,7 @@ async fn every_pinned_theme_yields_an_activatable_review_copy_without_source_exe
             ("/sample-page/", "Sample Page"),
             ("/?s=welcome", "Hello world!"),
             ("/category/uncategorized/", "Hello world!"),
+            ("/author/admin/", "Hello world!"),
         ] {
             let body = s.visit(url).await.expect(200).text();
             assert!(
@@ -325,6 +387,28 @@ async fn every_pinned_theme_yields_an_activatable_review_copy_without_source_exe
                 package.slug
             );
         }
+        let missing = s.visit("/missing-fixture-page/").await.expect(404).text();
+        assert!(
+            report.templates.contains_key("notFound"),
+            "{}: {:?}",
+            report.slug,
+            report.limitations
+        );
+        assert!(missing.contains("data-view=\"notFound\""));
+        if report.slug == "wp-twentytwentytwo" {
+            assert!(
+                report
+                    .legacy_array_patterns
+                    .contains("inc/patterns/hidden-404.php")
+            );
+        }
+        assert!(
+            missing.contains(&marker)
+                && missing.contains("Page not found")
+                && !missing.contains("<?php"),
+            "{}",
+            report.slug
+        );
         let prefix = base(&html);
         let js = s
             .visit(&format!("{prefix}/theme.js"))
@@ -346,7 +430,7 @@ async fn every_pinned_theme_yields_an_activatable_review_copy_without_source_exe
         }
     }
     assert_eq!(classic, 11);
-    assert!(layouts >= 81);
+    assert!(layouts >= 113);
     assert!(recovered >= 8);
     println!(
         "Converted 16 pinned themes; {layouts} layouts, {reference_count} classic part references, {recovered} classic style projections."

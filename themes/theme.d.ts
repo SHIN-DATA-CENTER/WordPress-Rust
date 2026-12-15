@@ -1,5 +1,6 @@
 /** Public authoring interface, version 1. All strings in the definition are literal. */
-type WprView = 'index' | 'front' | 'archive' | 'search' | 'single' | 'page' | 'attachment' | 'notFound';
+type WprView = 'index' | 'front' | 'home' | 'archive' | 'category' | 'tag' | 'taxonomy'
+  | 'author' | 'date' | 'search' | 'single' | 'page' | 'singular' | 'attachment' | 'notFound';
 interface WprTheme {
   apiVersion: 1;
   slug: string;
@@ -7,6 +8,8 @@ interface WprTheme {
   version: string;
   author: string;
   description: string;
+  /** Opt into WordPress-style view selection. Omit for legacy v1 fallbacks. */
+  hierarchy?: 'wordpress';
   templates: {index:string} & Partial<Record<Exclude<WprView,'index'>, string>>;
   /** Shared structural fragments. Site-editor overrides take precedence. */
   parts?: Partial<Record<'header' | 'footer', string>>;

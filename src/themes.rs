@@ -21,16 +21,6 @@ use std::{
 
 const LIMIT: u64 = 1024 * 1024;
 const KEY: &str = "wpr_theme:";
-const VIEWS: &[&str] = &[
-    "index",
-    "front",
-    "archive",
-    "single",
-    "page",
-    "search",
-    "attachment",
-    "notFound",
-];
 const SLOTS: &[&str] = &[
     "header",
     "footer",
@@ -49,6 +39,12 @@ const SLOTS: &[&str] = &[
 const BUILTINS: &[(&str, &str)] = &[("paper", "Paper"), ("midnight", "Midnight")];
 
 #[derive(Debug, Deserialize, Serialize)]
+enum Hierarchy {
+    #[serde(rename = "wordpress")]
+    Wordpress,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Package {
     api_version: u8,
@@ -57,6 +53,8 @@ pub struct Package {
     pub version: String,
     author: String,
     description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hierarchy: Option<Hierarchy>,
     templates: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     parts: BTreeMap<String, String>,
@@ -221,7 +219,9 @@ impl Package {
             }
         }
         if !p.templates.contains_key("index")
-            || p.templates.keys().any(|v| !VIEWS.contains(&v.as_str()))
+            || p.templates
+                .keys()
+                .any(|v| !crate::layouts::template_views().any(|(_, key)| key == v))
         {
             return Err(Fault::bad("Provide an index template and supported views."));
         }
@@ -378,6 +378,24 @@ pub fn catalog(db: &Connection) -> Result<Vec<Value>> {
     Ok(all)
 }
 impl Active {
+    pub(crate) fn wordpress_hierarchy(&self) -> bool {
+        self.source.as_ref().is_none_or(|p| p.hierarchy.is_some())
+    }
+
+    // Older v1 browser modules were only given the original view names.
+    fn browser_view<'a>(&self, route: &'a str) -> &'a str {
+        match route {
+            "front-static" if self.wordpress_hierarchy() => "front",
+            "front-static" => "page",
+            "category" | "tag" | "taxonomy" | "author" | "date" | "home"
+                if !self.wordpress_hierarchy() =>
+            {
+                "archive"
+            }
+            _ => route,
+        }
+    }
+
     pub(crate) fn exact(&self, view: &str) -> Option<&str> {
         match view {
             "header" | "footer" => self
@@ -407,6 +425,11 @@ impl Active {
             "searchForm" => f.search_form.into(),
             "loginOut" => f.account_link.into(),
             "content" => f.content.into(),
+            // A converted 404 can already have a search inside its main
+            // region. Do not add the same form in the native fallback footer.
+            "footer" if view == "notFound" && template.contains("{{searchForm}}") => {
+                f.footer.replacen(f.search_form, "", 1)
+            }
             "footer" => f.footer.into(),
             "siteLink" => f.site_link.into(),
             "siteLogo" => f.site_logo.into(),
@@ -439,7 +462,7 @@ impl Active {
         let body_attributes = format!(
             r#" data-theme="{}" data-theme-module="{base}/theme.js" data-view="{}" data-site-name="{}" data-base="{}""#,
             self.slug,
-            esc(view),
+            esc(self.browser_view(view)),
             f.site_title,
             esc(&c.base)
         );

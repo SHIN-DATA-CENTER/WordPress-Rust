@@ -49,7 +49,30 @@ Start with `themes/examples/fieldnotes.ts` or `themes/examples/afterhours.js`; c
 
 ### Rust server-rendered layout
 
-`templates.index` is mandatory. Optional views: `front`, `archive`, `search`, `single`, `page`, `attachment`, `notFound`. Front/search fall back to archive, pages/attachments to single, then index. `notFound` uses index as a fallback and preserves HTTP 404. Templates are restricted structural HTML; no executable tags, inline event handlers, forms, styles, remote embeds or template code. Unknown structural elements and attributes may be stripped. Use a `main` element with `id="content"` for accessibility. The following text slots are substituted once; never put them in HTML attributes:
+### Template hierarchy
+
+`templates.index` is mandatory. For new TypeScript or JavaScript themes, set `hierarchy: 'wordpress'` in the v1 theme definition. The built-in themes and new conversions use these rules. The optional views are listed below, highest priority first; for each name, a [saved site override](SITE-EDITOR.md) precedes the package's layout of that name. An override at a *less* specific name does not replace a more specific layout.
+
+| Request | Templates checked |
+|---|---|
+| Latest posts on the front page | `front` → `home` → `index` |
+| Static front page | `front` → `page` → `singular` → `index` |
+| Separate page selected for posts | `home` → `index` |
+| Article, including registered public post types | `single` → `singular` → `index` |
+| Other page | `page` → `singular` → `index` |
+| Media attachment | `attachment` → `single` → `singular` → `index` |
+| Category, tag, custom taxonomy, author or date archive | `category`, `tag`, `taxonomy`, `author` or `date` → `archive` → `index` |
+| General post-type archive | `archive` → `index` |
+| Search | `search` → `index` |
+| Missing URL | `notFound` → `index` (preserves HTTP 404) |
+
+The browser's `ctx.view` is the requested view, not the final fallback name. For example, the static front page resolves the `front` view even when it renders `page`. `singular` is a shared fallback rather than a new URL. The editor and converter use WordPress slugs `front-page` and `404` for `front` and `notFound`. The remaining names are identical in all three interfaces.
+
+Packages without `hierarchy` retain legacy v1 fallbacks: a posts front page and search may use `archive` before `index`; a static front page uses the page hierarchy, and pages may use `single` before `index`. Old browser modules continue to see the familiar `archive` context on a separate posts page and specialized archives, and `page` on a static front page. Set the new property to opt in. No runtime plugin hooks, slug/ID-specific layouts, filename probing, custom per-post templates, MIME-specific attachment views or privacy-policy templates are implied. Compare the [WordPress handbook](https://developer.wordpress.org/themes/templates/template-hierarchy/) with the [7.2 template loader](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/template-loader.php).
+
+### Template slots
+
+Templates are restricted structural HTML; no executable tags, inline event handlers, forms, styles, remote embeds or template code. Unknown structural elements and attributes may be stripped. Use a `main` element with `id="content"` for accessibility. The following text slots are substituted once; never put them in HTML attributes:
 
 | Slot | Result |
 |---|---|

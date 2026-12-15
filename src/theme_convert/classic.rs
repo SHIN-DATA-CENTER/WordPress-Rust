@@ -172,6 +172,30 @@ fn skeleton(html: &str) -> Result<String> {
     Ok(out)
 }
 
+/// In 404 templates there is normally no Loop. Anchor the native message
+/// to a single statically recognized search form or first-level heading.
+/// Keep layout ancestors, never ambiguous branches, PHP or arbitrary copy.
+pub(super) fn missing_page(raw: &str) -> Result<String> {
+    static HEADING: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)<h1(?:\s[^<>]*)?>").unwrap());
+    let forms = raw.matches("{{searchForm}}").count();
+    if forms == 1 {
+        let with_slot = raw.replacen("{{searchForm}}", "{{content}}", 1);
+        return Ok(skeleton(&with_slot)?.replacen("{{content}}", "{{content}}{{searchForm}}", 1));
+    }
+    if forms == 0 {
+        let mut headings = HEADING.find_iter(raw);
+        if let Some(start) = headings.next()
+            && headings.next().is_none()
+        {
+            let mut with_slot = raw.to_owned();
+            with_slot.insert_str(start.start(), "{{content}}");
+            return skeleton(&with_slot);
+        }
+    }
+    Err(Fault::bad("No single static 404 search form or heading."))
+}
+
 impl Analyzer {
     pub(super) fn classic(&mut self, file: &str) -> Result<String> {
         let item = self.classic_piece(file)?;

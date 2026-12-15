@@ -28,11 +28,11 @@ async fn site_editor_preview_revisions_reset_and_package_isolation() {
         .text();
     assert!(menu.contains("data-page=\"site_editor\"") && menu.contains(">Site editor</a>"));
     let views = site
-        .api(&admin, "GET", "templates", Value::Null)
+        .api(&admin, "GET", "templates?per_page=100", Value::Null)
         .await
         .expect(200)
         .json();
-    assert_eq!(views.as_array().unwrap().len(), 8);
+    assert_eq!(views.as_array().unwrap().len(), 15);
     let original = site
         .api(&admin, "GET", HOME, Value::Null)
         .await
