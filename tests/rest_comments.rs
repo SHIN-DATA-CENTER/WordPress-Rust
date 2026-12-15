@@ -211,7 +211,7 @@ async fn canonical_anchors_and_one_level_relations_preserve_public_context() {
         &a,
         "POST",
         "settings",
-        json!({"page_comments":true,"comments_per_page":1}),
+        json!({"page_comments":true,"comments_per_page":1,"comment_page_mode":"rows","default_comments_page":"oldest"}),
     )
     .await
     .expect(200);

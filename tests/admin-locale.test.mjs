@@ -7,6 +7,7 @@ import { Script } from 'node:vm';
 const script = new Script(readFileSync(new URL('../assets/admin.js', import.meta.url),'utf8'));
 const catalog = {
   Settings:'一般設定', 'Site language':'サイトの言語', 'Settings saved.':'設定を保存しました。',
+  'Who may comment':'コメントできるユーザー','Logged-in users only':'ログイン済みのユーザーのみ',
   'Save changes':'変更を保存', 'Sidebar pattern ID':'サイドバーのパターン ID', 'No sidebar':'サイドバーなし'
 };
 async function settings(lang, next, ok=true) {
@@ -28,7 +29,7 @@ async function settings(lang, next, ok=true) {
     return {
       ok:success,
       headers:{get:()=>null},
-      json:async()=>success ? route==='settings' ? {language:lang==='ja' ? 'ja' : 'en_US',site_logo:212, site_icon:11,sidebar_pattern:212}
+      json:async()=>success ? route==='settings' ? {language:lang==='ja' ? 'ja' : 'en_US',site_logo:212, site_icon:11,sidebar_pattern:212,comment_page_mode:'threads',comment_order:'desc',default_comments_page:'newest',comment_registration:true,close_comments_for_old_posts:true,close_comments_days_old:30}
       : route.startsWith('blocks?') ? [{id:73,title:{rendered:'Events &amp; &lt;music&gt;'}}]
       : route.startsWith('media?') ? [
         {id:10,title:{rendered:'Wide &amp; &lt;bright&gt;'},media_details:{width:900,height:350}},
@@ -56,6 +57,21 @@ test('renders selected language aside from untranslated fallback and saved field
   assert.equal(notice.textContent,'設定を保存しました。');
   assert.equal(notice.lang,'ja');
   assert.equal(location.reloads,0);
+});
+
+test('discussion settings keep the effective age and sign-in selections in either locale',async()=>{
+  for(const [lang,next] of [['en','en_US'],['ja','ja']]){
+    const {panel}=await settings(lang,next);
+    assert.match(panel.innerHTML,/<select name="comment_registration">[^<]*<option value="false" >[^<]*<\/option><option value="true" selected>/);
+    assert.match(panel.innerHTML,/<select name="close_comments_for_old_posts">[^<]*<option value="false" >[^<]*<\/option><option value="true" selected>/);
+    assert.match(panel.innerHTML,/<input name="close_comments_days_old" type="number" value="30" min="0" max="36500" required>/);
+    for (const [name,value] of [['comment_page_mode','threads'],['comment_order','desc'],['default_comments_page','newest']]){
+      const field=panel.innerHTML.split('<select name="'+name+'">')[1].split('</select>')[0];
+      assert.ok(field.includes('<option value="'+value+'" selected>'));
+    }
+    assert.ok(panel.innerHTML.includes(lang==='ja'?'コメントできるユーザー':'Who may comment'));
+    assert.ok(panel.innerHTML.includes(lang==='ja'?'ログイン済みのユーザーのみ':'Logged-in users only'));
+  }
 });
 
 test('reloads shell only when a language change has saved successfully',async()=>{

@@ -1,5 +1,6 @@
 //! The public form works without scripts. A page of approved rows is kept in
 //! memory; up to ten same-post ancestors per row determine reply eligibility.
+mod pages;
 use super::{Comment, DISCUSSION};
 use crate::{
     data::{Data, esc, iso},
@@ -8,6 +9,7 @@ use crate::{
     web::{Ctx, redirect},
 };
 use axum::response::Response;
+use pages::Pages;
 use rusqlite::params;
 use std::{
     collections::{HashMap, HashSet},
@@ -38,16 +40,6 @@ fn max_depth(c: &Ctx) -> Result<usize> {
         .parse::<usize>()
         .unwrap_or(5)
         .clamp(2, 10))
-}
-
-fn page_size(c: &Ctx) -> Result<i64> {
-    if c.opt("page_comments", "0")? != "1" {
-        return Ok(100);
-    }
-    Ok(c.opt("comments_per_page", "50")?
-        .parse::<i64>()
-        .unwrap_or(50)
-        .clamp(1, 100))
 }
 
 pub(super) fn can_reply(c: &Ctx, post: i64, parent: i64) -> Result<bool> {
@@ -85,17 +77,10 @@ fn with_arg(url: &str, arg: &str) -> String {
     format!("{url}{join}{arg}")
 }
 
-fn page_url(url: &str, page: i64) -> String {
-    if page > 1 {
-        with_arg(url, &format!("cpage={page}"))
-    } else {
-        url.to_owned()
-    }
-}
-
 pub(crate) fn permalink(c: &Ctx, post: &Post, id: i64) -> Result<String> {
-    let page = page_of(c, post.id, id, page_size(c)?)?;
-    Ok(format!("{}#comment-{id}", page_url(&post.link(c)?, page)))
+    let pages = Pages::load(c, post.id, max_depth(c)?)?;
+    let page = pages.for_comment(c, id)?;
+    Ok(format!("{}#comment-{id}", pages.url(&post.link(c)?, page)))
 }
 pub(super) fn submitted(c: &Ctx, item: &Comment) -> Result<Response> {
     let page = posts::link_preview(c.db, item.post)?;
@@ -118,13 +103,31 @@ struct Entry {
     depth: usize,
 }
 
-fn approved(c: &Ctx, post: i64, limit: usize, size: i64, page: i64) -> Result<Vec<Entry>> {
+fn approved(
+    c: &Ctx,
+    post: i64,
+    limit: usize,
+    count: i64,
+    offset: i64,
+    ids: &[i64],
+) -> Result<Vec<Entry>> {
+    let mut args = vec![post, limit as i64, count, offset];
+    let scope = if ids.is_empty() {
+        String::new()
+    } else {
+        args.extend_from_slice(ids);
+        let slots = (5..5 + ids.len())
+            .map(|n| format!("?{n}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(" AND c.comment_ID IN ({slots})")
+    };
     let mut stmt = c.db.prepare(&format!(
         "SELECT c.comment_ID,c.comment_parent,c.comment_author,c.comment_date,c.comment_content,({})
-         FROM {DISCUSSION} c WHERE c.comment_post_ID=?1 AND c.comment_approved='approved'
+         FROM {DISCUSSION} c WHERE c.comment_post_ID=?1 AND c.comment_approved='approved'{scope}
          ORDER BY c.comment_date,c.comment_ID LIMIT ?3 OFFSET ?4",depth()
     ))?;
-    let rows = stmt.query_map(params![post, limit, size + 1, (page - 1) * size], |r| {
+    let rows = stmt.query_map(rusqlite::params_from_iter(args), |r| {
         Ok(Entry {
             id: r.get(0)?,
             parent: r.get(1)?,
@@ -140,7 +143,7 @@ fn approved(c: &Ctx, post: i64, limit: usize, size: i64, page: i64) -> Result<Ve
 // Date order is preserved among siblings. Orphans and cross-page children
 // become top-level rows for this window, not references to hidden comments.
 // Display deeper descendants inline at the last level (Walker_Comment).
-fn ordered(rows: &[Entry], limit: usize) -> Vec<(&Entry, usize)> {
+fn ordered(rows: &[Entry], limit: usize, desc: bool) -> Vec<(&Entry, usize)> {
     let mut children = HashMap::<i64, Vec<usize>>::new();
     let listed = rows.iter().map(|r| r.id).collect::<HashSet<_>>();
     let mut stack = vec![];
@@ -150,6 +153,9 @@ fn ordered(rows: &[Entry], limit: usize) -> Vec<(&Entry, usize)> {
         } else {
             children.entry(row.parent).or_default().push(i);
         }
+    }
+    if desc {
+        stack.reverse();
     }
     let mut seen = vec![false; rows.len()];
     let mut ordered = Vec::with_capacity(rows.len());
@@ -190,7 +196,8 @@ fn list(
 ) -> Result<()> {
     let ja = c.clock.japanese;
     let mut level = 0;
-    for (row, depth) in ordered(rows, limit) {
+    let desc = c.opt("comment_order", "asc")? == "desc";
+    for (row, depth) in ordered(rows, limit, desc) {
         if depth > level {
             out.push_str(if level == 0 {
                 r#"<ol class="comment-list">"#
@@ -262,19 +269,23 @@ pub fn requested_html(c: &Ctx, p: &Post, q: &Data) -> Result<String> {
     if p.status != "publish" || !c.registry.public(&p.kind) || !p.unlocked(c) {
         return Ok(String::new());
     }
-    let open = p.comments == "open";
+    let open = super::is_open(c, p)?;
+    let sign_in = open && super::policy::requires_login(c)?;
+    let can_post = open && !sign_in;
     let limit = max_depth(c)?;
-    let size = page_size(c)?;
+    let pages = Pages::load(c, p.id, limit)?;
     let id = q.number("replytocom", 0).unwrap_or(0);
-    let page = if open && id > 0 && can_reply(c, p.id, id)? {
-        page_of(c, p.id, id, size)?
+    let page = if can_post && id > 0 && can_reply(c, p.id, id)? {
+        pages.for_comment(c, id)?
+    } else if !q.has("cpage") {
+        pages.default_page(c)?
     } else {
         q.number("cpage", 1)?.max(1)
     };
     if page > 1_000_000 {
         return Err(Fault::not_found());
     }
-    let mut rows = approved(c, p.id, limit, size, page)?;
+    let (rows, more) = pages.entries(c, limit, page)?;
     if rows.is_empty() {
         if page != 1 {
             return Err(Fault::not_found());
@@ -283,10 +294,8 @@ pub fn requested_html(c: &Ctx, p: &Post, q: &Data) -> Result<String> {
             return Ok(String::new());
         }
     }
-    let more = rows.len() > size as usize;
-    rows.truncate(size as usize);
     let base = p.link(c)?;
-    let current = page_url(&base, page);
+    let current = pages.url(&base, page);
     let ja = c.clock.japanese;
     let mut out = String::from(r#"<div id="comments">"#);
     if !rows.is_empty() {
@@ -296,7 +305,7 @@ pub fn requested_html(c: &Ctx, p: &Post, q: &Data) -> Result<String> {
             if ja { "コメント" } else { "Comments" }
         )
         .unwrap();
-        list(c, &rows, limit, open, &current, &mut out)?;
+        list(c, &rows, limit, can_post, &current, &mut out)?;
         if page > 1 || more {
             write!(
                 out,
@@ -312,7 +321,7 @@ pub fn requested_html(c: &Ctx, p: &Post, q: &Data) -> Result<String> {
                 write!(
                     out,
                     r#"<a href="{}#comments">{}</a>"#,
-                    esc(&page_url(&base, page - 1)),
+                    esc(&pages.url(&base, page - 1)),
                     if ja {
                         "以前のコメント"
                     } else {
@@ -325,7 +334,7 @@ pub fn requested_html(c: &Ctx, p: &Post, q: &Data) -> Result<String> {
                 write!(
                     out,
                     r#"<a href="{}#comments">{}</a>"#,
-                    esc(&page_url(&base, page + 1)),
+                    esc(&pages.url(&base, page + 1)),
                     if ja {
                         "新しいコメント"
                     } else {
@@ -338,7 +347,14 @@ pub fn requested_html(c: &Ctx, p: &Post, q: &Data) -> Result<String> {
         }
         out.push_str("</section>");
     }
-    if open {
+    if sign_in {
+        let label = if ja {
+            "コメントするにはログインしてください。"
+        } else {
+            "Log in to leave a comment."
+        };
+        write!(out,r#"<p id="respond" class="must-log-in"><a href="{}/wp-login.php?wpr_return={}">{label}</a></p>"#,esc(&c.prefix),p.id).unwrap();
+    } else if can_post {
         let target = rows.iter().find(|row| row.id == id && row.depth < limit);
         form(
             c,

@@ -13,6 +13,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 
 pub(crate) mod moderation;
+mod policy;
+pub(crate) use policy::{MAX_DAYS, is_open};
 mod threads;
 pub(crate) use threads::permalink;
 pub use threads::requested_html;
@@ -108,7 +110,7 @@ impl Comment {
         if edit {
             value["can_reply"] = json!(
                 public
-                    && page.comments == "open"
+                    && is_open(c, &page)?
                     && self.status == "approved"
                     && self.kind == "comment"
                     && threads::can_reply(c, self.post, self.id)?
@@ -295,10 +297,13 @@ pub fn create(c: &Ctx, d: &Data) -> Result<Comment> {
     let post = posts::by_id(c.db, d.number("post", 0)?)?;
     if !c.registry.public(&post.kind)
         || post.status != "publish"
-        || post.comments != "open"
+        || !is_open(c, &post)?
         || !post.unlocked(c)
     {
         return Err(Fault::denied());
+    }
+    if policy::requires_login(c)? {
+        return Err(Fault::login());
     }
     let parent = d.number("parent", 0)?;
     if d.has("parent_version") {

@@ -239,7 +239,7 @@ pub(super) fn adjacent(c: &Ctx, p: &Post, a: &Value) -> Result<String> {
     ))
 }
 pub(super) fn comments_link(c: &Ctx, p: &Post, a: &Value) -> Result<String> {
-    if p.comments != "open" || p.id <= 0 || p.protected || !c.registry.public(&p.kind) {
+    if p.id <= 0 || p.protected || !c.registry.public(&p.kind) || !comments::is_open(c, p)? {
         return Ok(String::new());
     }
     let n = comments::approved_count(c.db, p.id)?;

@@ -447,9 +447,24 @@ fn settings(
             "blogdescription" if val.len() <= 4096 => Some(val.into()),
             "permalink_structure" if permalink::validate(val).is_ok() => Some(val.into()),
             "category_base" | "tag_base" => crate::terms::bases::normalize(name, val).ok(),
-            "thread_comments" | "page_comments" if matches!(val, "0" | "1" | "") => {
+            "default_comment_status" if matches!(val, "open" | "closed") => Some(val.into()),
+            "close_comments_days_old"
+                if val
+                    .parse::<i64>()
+                    .is_ok_and(|n| (0..=crate::comments::MAX_DAYS).contains(&n)) =>
+            {
+                Some(val.into())
+            }
+            "thread_comments"
+            | "page_comments"
+            | "comment_registration"
+            | "close_comments_for_old_posts"
+                if matches!(val, "0" | "1" | "") =>
+            {
                 Some(if val == "1" { "1".into() } else { "0".into() })
             }
+            "default_comments_page" if matches!(val, "oldest" | "newest") => Some(val.into()),
+            "comment_order" if matches!(val, "asc" | "desc") => Some(val.into()),
             "thread_comments_depth"
                 if val.parse::<usize>().is_ok_and(|i| (2..=10).contains(&i)) =>
             {
@@ -500,6 +515,19 @@ fn settings(
         } else {
             report.unsupported_settings.push(name.to_owned());
         }
+    }
+    // An explicitly malformed cutoff must not silently become the native
+    // fourteen-day default under an apparently migrated "enabled" flag.
+    if values
+        .get("close_comments_for_old_posts")
+        .is_some_and(|s| s == "1")
+        && options.contains_key("close_comments_days_old")
+        && !values.contains_key("close_comments_days_old")
+    {
+        values.remove("close_comments_for_old_posts");
+        report
+            .unsupported_settings
+            .push("close_comments_for_old_posts".into());
     }
     if values.get("show_on_front").is_some_and(|s| s == "page")
         && !values.get("page_on_front").is_some_and(|s| s != "0")

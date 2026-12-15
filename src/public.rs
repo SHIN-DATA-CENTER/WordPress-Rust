@@ -45,15 +45,16 @@ fn resource_page(
             )
         })
         .unwrap_or_default();
-    let comments_feed =
-        if let Some(post) = resource.filter(|p| p.comments == "open" && !p.protected) {
-            format!(
-                r#"<link rel="alternate" type="application/rss+xml" title="Comments" href="{}">"#,
-                esc(&feeds::replies_link(&post.link(c)?))
-            )
-        } else {
-            String::new()
-        };
+    let comments_feed = if let Some(post) = resource.filter(|p| !p.protected)
+        && comments::is_open(c, post)?
+    {
+        format!(
+            r#"<link rel="alternate" type="application/rss+xml" title="Comments" href="{}">"#,
+            esc(&feeds::replies_link(&post.link(c)?))
+        )
+    } else {
+        String::new()
+    };
     let site = esc(&c.opt("blogname", "WordPress")?);
     let desc = esc(&c.opt("blogdescription", "")?);
     let theme = crate::themes::active(c.db)?;

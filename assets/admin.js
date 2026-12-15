@@ -1137,9 +1137,15 @@
       ${input('page_on_front',t('Homepage ID (0 = none)'),s.page_on_front,'number','min="0"')}
       ${input('page_for_posts',t('Posts page ID (0 = none)'),s.page_for_posts,'number','min="0"')}
       ${select('default_comment_status',t('Comments on new posts'),[['open',t('Open')],['closed',t('Closed')]],s.default_comment_status)}
+      ${select('comment_registration',t('Who may comment'),[[false,t('Visitors and members')],[true,t('Logged-in users only')]],s.comment_registration??false)}
+      ${select('close_comments_for_old_posts',t('Comments on older posts'),[[false,t('No age limit')],[true,t('Close automatically')]],s.close_comments_for_old_posts??false)}
+      ${input('close_comments_days_old',t('Days after publication (0 disables the cutoff)'),s.close_comments_days_old??14,'number','min="0" max="36500" required')}
       ${select('thread_comments',t('Threaded comments'),[[true,t('Enable replies')],[false,t('Flat list')]],s.thread_comments)}
       ${input('thread_comments_depth',t('Maximum levels'),s.thread_comments_depth,'number','min="2" max="10" required')}
       ${select('page_comments',t('Comment pages'),[[true,t('Custom page size')],[false,t('Up to 100 per page')]],s.page_comments)}
+      ${select('comment_page_mode',t('Count per comment page'),[['threads',t('Top-level threads')],['rows',t('Individual comments')]],s.comment_page_mode??'rows')}
+      ${select('default_comments_page',t('Show by default'),[['oldest',t('Oldest page')],['newest',t('Newest page')]],s.default_comments_page??'oldest')}
+      ${select('comment_order',t('Top-level order'),[['asc',t('Oldest first')],['desc',t('Newest first')]],s.comment_order??'asc')}
       ${input('comments_per_page',t('Comments per page'),s.comments_per_page,'number','min="1" max="100" required')}
       ${select('comment_moderation',t('Comment moderation'),[[true,t('Require approval')],[false,t('Publish immediately')]],s.comment_moderation)}
       ${select('users_can_register',t('Subscriber registration'),[[false,t('Registration closed')],[true,t('Open (no email verification)')]],s.users_can_register)}

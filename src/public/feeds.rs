@@ -180,7 +180,7 @@ pub(super) fn replies_link(href: &str) -> String {
 impl Item {
     fn from_post(c: &Ctx, p: Post, summary_only: bool) -> Result<Self> {
         let url = p.link(c)?;
-        let replies = if p.comments == "open" {
+        let replies = if comments::is_open(c, &p)? {
             let count = comments::approved_count(c.db, p.id)?;
             Some((xml(&replies_link(&url)), count))
         } else {

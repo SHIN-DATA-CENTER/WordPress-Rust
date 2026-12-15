@@ -376,6 +376,8 @@ async fn chronological_windows_include_all_approved_comments_and_login_nonce() {
     assert!(confirmed.contains("comment depth-2"));
     db::set(&db, "page_comments", "1").unwrap();
     db::set(&db, "comments_per_page", "2").unwrap();
+    // Explicit row mode retains the old chronological windows even with replies.
+    db::set(&db, "comment_page_mode", "rows").unwrap();
     let custom = site.visit("/?p=1&replytocom=103").await.expect(200).text();
     assert!(custom.contains("/?p=1&amp;cpage=51#comment-103"));
 }
@@ -455,7 +457,7 @@ async fn moderation_settings_are_atomic_and_change_public_reply_and_page_limits(
             .json(),
         defaults
     );
-    let changes = json!({"thread_comments":true,"thread_comments_depth":2,"page_comments":true,"comments_per_page":2});
+    let changes = json!({"thread_comments":true,"thread_comments_depth":2,"page_comments":true,"comments_per_page":2,"comment_page_mode":"rows","default_comments_page":"oldest"});
     site.api(&Client::default(), "POST", "settings", changes.clone())
         .await
         .expect(401);

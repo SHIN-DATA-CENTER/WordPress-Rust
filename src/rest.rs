@@ -197,16 +197,31 @@ pub fn settings(c: &Ctx) -> Result<Value> {
     }
     for name in [
         "comment_moderation",
+        "comment_registration",
+        "close_comments_for_old_posts",
         "blog_public",
         "users_can_register",
         "rss_use_excerpt",
     ] {
         result[name] = json!(c.opt(name, "0")? == "1")
     }
+    // Preserve existing Rust sites’ chronological row anchors. New installs
+    // initialize these to root paging, newest page and ascending root order.
+    for (key, default) in [
+        ("comment_page_mode", "rows"),
+        ("comment_order", "asc"),
+        ("default_comments_page", "oldest"),
+    ] {
+        result[key] = json!(c.opt(key, default)?);
+    }
     // WordPress 7.2 defaults, including older Rust sites with no stored selection.
     result["thread_comments"] = json!(c.opt("thread_comments", "1")? == "1");
     result["page_comments"] = json!(c.opt("page_comments", "0")? == "1");
-    for (name, default) in [("thread_comments_depth", "5"), ("comments_per_page", "50")] {
+    for (name, default) in [
+        ("thread_comments_depth", "5"),
+        ("comments_per_page", "50"),
+        ("close_comments_days_old", "14"),
+    ] {
         result[name] = json!(
             c.opt(name, default)?
                 .parse::<i64>()
@@ -231,6 +246,18 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                 {
                     db::set(c.db, key, text)?
                 }
+                "close_comments_days_old"
+                    if (0..=crate::comments::MAX_DAYS).contains(&d.number(key, -1)?) =>
+                {
+                    db::set(c.db, key, &d.number(key, -1)?.to_string())?
+                }
+                "comment_page_mode" if matches!(text, "rows" | "threads") => {
+                    db::set(c.db, key, text)?
+                }
+                "default_comments_page" if matches!(text, "oldest" | "newest") => {
+                    db::set(c.db, key, text)?
+                }
+                "comment_order" if matches!(text, "asc" | "desc") => db::set(c.db, key, text)?,
                 "thread_comments_depth" if (2..=10).contains(&d.number(key, 0)?) => {
                     db::set(c.db, key, &d.number(key, 0)?.to_string())?
                 }
@@ -275,8 +302,14 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                     }
                     db::set(c.db, key, &id.to_string())?
                 }
-                "thread_comments" | "page_comments" | "comment_moderation" | "blog_public"
-                | "users_can_register" | "rss_use_excerpt" => {
+                "thread_comments"
+                | "page_comments"
+                | "comment_moderation"
+                | "blog_public"
+                | "comment_registration"
+                | "close_comments_for_old_posts"
+                | "users_can_register"
+                | "rss_use_excerpt" => {
                     db::set(c.db, key, if d.flag(key, false)? { "1" } else { "0" })?
                 }
                 "language" if matches!(text, "en_US" | "ja") => db::set(c.db, "WPLANG", text)?,
