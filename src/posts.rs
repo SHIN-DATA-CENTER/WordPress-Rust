@@ -436,6 +436,12 @@ fn listing_select(
             f.one(sql, c.clock.zone.to_utc(q.text(key, ""))?)
         }
     }
+    if q.has("wpr_archive_week") {
+        f.one(
+            "wpr_archive_week(post_date)=?",
+            q.text("wpr_archive_week", "").to_owned(),
+        );
+    }
     let order = filters::order(&mut f, q)?;
     f.page(c.db, columns, "wp_posts", &order, Page::new(q)?, Post::row)
 }

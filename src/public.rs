@@ -1,3 +1,4 @@
+mod dates;
 mod feeds;
 mod sitemap;
 mod xml;
@@ -290,6 +291,12 @@ fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str, view: &str) -
             }
             if path == "/" {
                 match view {
+                    "date" => {
+                        params.append_pair("m", q.text("wpr_archive_date", ""));
+                        if let Some(week) = q.text("wpr_archive_week", "").get(4..) {
+                            params.append_pair("w", week.strip_prefix('0').unwrap_or(week));
+                        }
+                    }
                     "home" => {
                         params.append_pair("page_id", &c.opt("page_for_posts", "0")?);
                     }
@@ -367,6 +374,9 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
         return feeds::route(c, r, root, key);
     }
     if path.is_empty() {
+        if let Some(label) = dates::from_query(c, &r.q, &mut q)? {
+            return archive(c, &q, &label, "post", "/", "date");
+        }
         if r.q.has("post_format") {
             let format = r.q.text("post_format", "");
             if !posts::FORMATS.contains(&format) {
@@ -554,38 +564,6 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
     }
 }
 fn date_archive(c: &Ctx, q: &mut Data, parts: &[&str], path: &str) -> Result<Response> {
-    date_range(c, q, parts)?;
+    dates::range(c, q, parts)?;
     archive(c, q, &parts.join("/"), "post", path, "date")
-}
-fn date_range(c: &Ctx, q: &mut Data, parts: &[&str]) -> Result<()> {
-    use chrono::{Months, NaiveDate};
-    if !(1..=3).contains(&parts.len())
-        || parts[0].len() != 4
-        || parts
-            .iter()
-            .any(|s| s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return Err(Fault::not_found());
-    }
-    let year = parts[0].parse::<i32>().map_err(|_| Fault::not_found())?;
-    let month = parts
-        .get(1)
-        .unwrap_or(&"1")
-        .parse::<u32>()
-        .map_err(|_| Fault::not_found())?;
-    let day = parts
-        .get(2)
-        .unwrap_or(&"1")
-        .parse::<u32>()
-        .map_err(|_| Fault::not_found())?;
-    let start = NaiveDate::from_ymd_opt(year, month, day).ok_or_else(Fault::not_found)?;
-    let end = match parts.len() {
-        1 => start.checked_add_months(Months::new(12)),
-        2 => start.checked_add_months(Months::new(1)),
-        _ => start.succ_opt(),
-    }
-    .ok_or_else(Fault::not_found)?;
-    q.set("after", c.clock.zone.boundary(start, true)?);
-    q.set("before", c.clock.zone.boundary(end, false)?);
-    Ok(())
 }

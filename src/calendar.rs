@@ -68,12 +68,7 @@ pub fn render(c: &Ctx, a: &Value) -> Result<String> {
     if marked.is_empty() && prev.is_empty() && next.is_empty() {
         return Ok(String::new());
     }
-    let first = c
-        .opt("start_of_week", "1")?
-        .parse::<u32>()
-        .ok()
-        .filter(|n| *n < 7)
-        .unwrap_or(1);
+    let first = c.clock.start_of_week;
     let padding = (start.weekday().num_days_from_sunday() + 7 - first) % 7;
     let days = (end - start).num_days() as u32;
     let labels = if c.clock.japanese {

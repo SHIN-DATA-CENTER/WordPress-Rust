@@ -1,4 +1,5 @@
 //! Bounded reader for WordPress comment-delimited block markup. Never processes PHP.
+mod archives;
 mod author;
 pub(crate) mod controls;
 mod menus;
@@ -192,7 +193,7 @@ struct Renderer<'a, 'b> {
     remaining: usize,
     operations: usize,
     pages: query_loop::Request,
-    searches: controls::Searches,
+    forms: controls::Forms,
 }
 impl<'a, 'b> Renderer<'a, 'b> {
     fn new(c: &'a Ctx<'b>) -> Self {
@@ -203,14 +204,23 @@ impl<'a, 'b> Renderer<'a, 'b> {
             remaining: 6 * 1024 * 1024,
             operations: 512,
             pages: query_loop::Request::default(),
-            searches: controls::Searches::default(),
+            forms: controls::Forms::default(),
         }
     }
-    fn add(&mut self, s: &str) -> Result<()> {
+    fn reserve(&mut self, s: &str) -> Result<()> {
         self.remaining = self
             .remaining
             .checked_sub(s.len())
             .ok_or_else(|| Fault::bad("Expanded content limit reached."))?;
+        Ok(())
+    }
+    // The placeholder is short; the expansion must also count towards the budget.
+    fn native_form(&mut self, html: String) -> Result<String> {
+        self.reserve(&html)?;
+        Ok(self.forms.insert(html))
+    }
+    fn add(&mut self, s: &str) -> Result<()> {
+        self.reserve(s)?;
         self.out.push_str(s);
         Ok(())
     }
@@ -306,7 +316,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
             }
             "search" => {
                 let search = controls::search(c, &c.opt("WPLANG", "en_US")?, a);
-                s = self.searches.insert(search);
+                s = self.native_form(search)?;
             }
             "loginout" => {
                 let id = yes(&a["redirectToCurrent"])
@@ -462,24 +472,11 @@ impl<'a, 'b> Renderer<'a, 'b> {
             }
             "calendar" => s = crate::calendar::render(c, a)?,
             "archives" => {
-                let mut st=c.db.prepare("SELECT substr(wpr_local_date(post_date),1,7),count(*) FROM wp_posts WHERE post_type='post' AND post_status='publish' GROUP BY 1 ORDER BY 1 DESC LIMIT 120")?;
-                s.push_str(r#"<ul class="wp-block-archives">"#);
-                for pair in st.query_map([], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-                })? {
-                    let (month, n) = pair?;
-                    write!(
-                        s,
-                        "<li>{}",
-                        link(&format!("{}/{}/", c.base, month.replace('-', "/")), &month)
-                    )
-                    .unwrap();
-                    if yes(&a["showPostCounts"]) {
-                        write!(s, " ({n})").unwrap();
-                    }
-                    s.push_str("</li>");
+                let dropdown = yes(&a["displayAsDropdown"]);
+                s = archives::render(c, a, dropdown)?;
+                if dropdown && !s.is_empty() {
+                    s = self.native_form(s)?;
                 }
-                s.push_str("</ul>");
             }
             "latest-comments" => {
                 let mut st = c.db.prepare(&format!(
@@ -571,7 +568,7 @@ pub(crate) fn requested_content(c: &Ctx, p: &Post, input: &Data) -> Result<Strin
     render.refs.push(p.id);
     match render.render(&nodes, p, None, 0) {
         Ok(()) => Ok(render
-            .searches
+            .forms
             .finish(crate::shortcodes::render(c, p, &render.out)?)),
         Err(Fault(axum::http::StatusCode::BAD_REQUEST, _, _)) => Ok(posts::render(&p.content)),
         Err(e) => Err(e),
@@ -623,7 +620,7 @@ pub fn route(c: &Ctx, r: &Http, endpoint: &str, parts: &[&str]) -> Result<Respon
             let mut render = Renderer::new(c);
             render.dynamic(kind, &attributes, &[], &post, None, 0)?;
             Ok(ok(
-                json!({"rendered":render.searches.finish(posts::render(&render.out))}),
+                json!({"rendered":render.forms.finish(posts::render(&render.out))}),
             ))
         }
         _ => Err(Fault::not_found()),

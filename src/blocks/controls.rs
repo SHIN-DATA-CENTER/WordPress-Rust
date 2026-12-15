@@ -1,16 +1,16 @@
 //! Interactive core blocks. Editor-authored HTML never receives permission
 //! to create forms. Only an inert marker produced within this render can be
-//! replaced with a native site-scoped search after normal sanitization.
+//! replaced with a native site-scoped form after normal sanitization.
 use super::{Ctx, LazyLock, Regex, Value, esc, yes};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-pub(super) struct Searches(BTreeMap<String, String>);
+pub(super) struct Forms(BTreeMap<String, String>);
 
-impl Searches {
+impl Forms {
     pub(super) fn insert(&mut self, form: String) -> String {
         let key = crate::auth::random();
-        let marker = format!(r#"<div class="wpr-search-{key}"></div>"#);
+        let marker = format!(r#"<div class="wpr-control-{key}"></div>"#);
         self.0.insert(key, form);
         marker
     }
@@ -20,7 +20,7 @@ impl Searches {
             return html;
         }
         static CONTROL: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r#"<div class="wpr-search-([0-9a-f]{64})"></div>"#).unwrap()
+            Regex::new(r#"<div class="wpr-control-([0-9a-f]{64})"></div>"#).unwrap()
         });
         CONTROL
             .replace_all(&html, |cap: &regex::Captures| {
@@ -30,6 +30,10 @@ impl Searches {
             })
             .into_owned()
     }
+}
+
+pub(super) fn show_label(attrs: &Value) -> bool {
+    !(attrs["showLabel"] == false || attrs["showLabel"] == "false" || attrs["showLabel"] == "0")
 }
 
 pub(crate) fn search(c: &Ctx, lang: &str, attrs: &Value) -> String {
@@ -53,9 +57,7 @@ pub(crate) fn search(c: &Ctx, lang: &str, attrs: &Value) -> String {
     let label = text("label", search);
     let title = text("buttonText", search);
     let placeholder = text("placeholder", hint);
-    let shown = !(attrs["showLabel"] == false
-        || attrs["showLabel"] == "false"
-        || attrs["showLabel"] == "0");
+    let shown = show_label(attrs);
     let label_class = if shown {
         "wp-block-search__label"
     } else {

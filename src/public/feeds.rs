@@ -80,7 +80,9 @@ impl Scope {
         scope.query.set("per_page", c.opt("posts_per_rss", "10")?);
         scope.query.set("page", r.q.number("paged", 1)?);
         if root.is_empty() {
-            if r.q.has("p") || r.q.has("page_id") {
+            if let Some(title) = super::dates::from_query(c, &r.q, &mut scope.query)? {
+                scope.title = title;
+            } else if r.q.has("p") || r.q.has("page_id") {
                 let id = positive(r.q.text("p", r.q.text("page_id", "")))?;
                 scope.replies(c, posts::by_id(c.db, id)?)?;
             } else if r.q.has("cat") {
@@ -153,7 +155,7 @@ impl Scope {
                     if let Some((post, _)) = permalink::resolve(c, root)? {
                         scope.replies(c, post)?;
                     } else {
-                        super::date_range(c, &mut scope.query, &parts)?;
+                        super::dates::range(c, &mut scope.query, &parts)?;
                         scope.title = root.to_owned();
                     }
                 }
@@ -360,6 +362,12 @@ fn self_link(c: &Ctx, r: &Http) -> Result<String> {
     link.set_path(&format!("{}{}", c.prefix, r.path));
     for k in [
         "feed",
+        "m",
+        "year",
+        "monthnum",
+        "day",
+        "w",
+        "wpr_week",
         "cat",
         "category_name",
         "tag",

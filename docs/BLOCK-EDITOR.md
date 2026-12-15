@@ -24,6 +24,18 @@ Migrated posts and pages can use classic `<!--nextpage-->`, `<!--more Read the r
 
 Reference: [content boundaries](https://developer.wordpress.org/reference/functions/get_the_content/) and [page navigation](https://developer.wordpress.org/reference/functions/wp_link_pages/). Exercise these paths with `cargo test --test post_sections`.
 
+## Archives
+
+```html
+<!-- wp:archives {"type":"weekly","showPostCounts":true} /-->
+<!-- wp:archives {"type":"monthly","displayAsDropdown":true,"showLabel":false} /-->
+```
+
+- [Archives](https://wordpress.org/documentation/article/archives-block/) lists site-local periods newest first: `yearly`, `monthly` (default), `weekly`, or `daily`. Limit: 120 nonempty periods. Counts reflect published posts, not pages, drafts or private entries. Dates and totals can include a public password-protected article; its body remains protected.
+- [Post archives](https://developer.wordpress.org/reference/functions/wp_get_archives/) also accept `postbypost` (newest first) and `alpha` (SQLite case-insensitive title order, not a language collation). These are capped at 100 public, unprotected posts and do not show counts. Post links follow this site's permalink structure.
+- `displayAsDropdown` emits an ordinary site-local GET form with a submit button, not an auto-redirect. `showLabel:false` visually hides just the heading and retains the accessible name. The selected field is a date, an article ID or a numeric week key, never a destination URL. Source HTML cannot inject a form. There is no inline script or external request.
+- English and Japanese headings use the site's language. [Calendar archive URLs, week numbering and feed examples](OPERATIONS.md#timezones-and-publication-dates). `cargo test --test archives` exercises the authenticated block preview, article rendering, plain and pretty archive URLs, RSS/Atom, DST transitions and public visibility.
+
 ## Search and login/out
 
 Article content, synced blocks and the authenticated block-renderer endpoint recognize two more dynamic blocks. The source editor preserves their original comments; this does not enable every visual block editor control.

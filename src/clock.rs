@@ -180,8 +180,30 @@ impl Zone {
     }
 }
 
+// WP 7.2 _wp_mysql_week uses WEEK(date, 1) for Monday,
+// WEEK(date, 0) for Sunday, and WEEK(date - offset, 0) for the
+// other starts. YEAR(post_date), not the ISO week-year, is the first
+// grouping key. In particular the first days of January can be week 0.
+fn archive_week(local: NaiveDate, first: u32) -> String {
+    let shifted = if first == 1 {
+        local
+    } else {
+        local - Duration::days(i64::from(first))
+    };
+    let jan1 = shifted.with_ordinal(1).expect("valid January 1");
+    let start = if first == 1 {
+        let jan4 = jan1 + Duration::days(3);
+        jan4 - Duration::days(i64::from(jan4.weekday().num_days_from_monday()))
+    } else {
+        jan1 + Duration::days(i64::from((7 - jan1.weekday().num_days_from_sunday()) % 7))
+    };
+    let n = 1 + (shifted - start).num_days().div_euclid(7);
+    format!("{:04}{n:02}", local.year())
+}
+
 #[derive(Clone)]
 pub struct Clock {
+    pub start_of_week: u32,
     pub zone: Zone,
     pub date_format: String,
     pub time_format: String,
@@ -203,8 +225,27 @@ impl Clock {
                     .map_err(|_| rusqlite::Error::InvalidQuery)
             },
         )?;
+        let first = db::opt(db, "start_of_week", "1")?
+            .parse::<u32>()
+            .ok()
+            .filter(|n| *n < 7)
+            .unwrap_or(1);
+        db.create_scalar_function(
+            "wpr_archive_week",
+            1,
+            rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC
+                | rusqlite::functions::FunctionFlags::SQLITE_UTF8
+                | rusqlite::functions::FunctionFlags::SQLITE_DIRECTONLY,
+            move |args| {
+                let utc = args.get::<String>(0)?;
+                zone.local(&utc)
+                    .map(|v| archive_week(v.date_naive(), first))
+                    .map_err(|_| rusqlite::Error::InvalidQuery)
+            },
+        )?;
         Ok(Self {
             zone,
+            start_of_week: first,
             japanese: db::opt(db, "WPLANG", "en_US")? == "ja",
             date_format: db::opt(db, "date_format", "F j, Y")?,
             time_format: db::opt(db, "time_format", "g:i a")?,
