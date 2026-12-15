@@ -43,7 +43,7 @@ fn allowed(nodes: &[Block], level: usize, left: &mut usize) -> bool {
     })
 }
 
-fn custom(url: &str) -> bool {
+pub(super) fn custom(url: &str) -> bool {
     if url.is_empty()
         || url.len() > 4096
         || url.starts_with("//")
@@ -97,7 +97,12 @@ impl Destination {
         let kind = if k == "home-link" {
             "home"
         } else {
-            a["kind"].as_str().unwrap_or("custom")
+            a.as_object().map_or("custom", super::bindings::nav_kind)
+        };
+        let entity = if kind == "taxonomy" && entity == "tag" {
+            "post_tag"
+        } else {
+            entity
         };
         let (href, fallback) = match kind {
             "home" if k == "home-link" => (

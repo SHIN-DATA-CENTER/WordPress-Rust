@@ -32,15 +32,22 @@ IDs and slugs must start with a lowercase ASCII letter, followed by lowercase AS
 
 ### Native block bindings
 
-For a book, the supported WordPress source below resolves to the registered public year, or to the sanitized stored fallback when absent:
+A binding reads a field in the **current post**, including individual Query Loop rows. In source mode:
 
 ```html
 <!-- wp:paragraph {"metadata":{"bindings":{"content":{"source":"core/post-meta","args":{"key":"year"}}}}} -->
 <p>Edition not specified</p>
 <!-- /wp:paragraph -->
+<!-- wp:button {"metadata":{"bindings":{"url":{"source":"core/post-data","args":{"field":"link"}}}}} -->
+<div class="wp-block-button"><a class="wp-block-button__link" href="/">Read this entry</a></div>
+<!-- /wp:button -->
 ```
 
-Supported `core/post-meta` text attributes: paragraph, heading and list item content. Bound text is escaped, not evaluated as markup or shortcodes. Private fields are never bound. These blocks can be authored in source mode. Query loops recognize an active post type and a basic ID list in `taxQuery`. Missing type registrations do not silently substitute regular posts. Binding arbitrary attributes, custom source callbacks, preserving arbitrary inner styles, supporting all PHP plugins and fully mirroring the Site Editor remain open.
+- [Supported sources](https://developer.wordpress.org/block-editor/reference-guides/block-api/block-bindings/): `core/post-meta` only for one explicitly registered **public** scalar `args.key`; `core/post-data` for `args.field` = `date`, `modified` or `link` (legacy `args.key` accepted). An unchanged or earlier modification timestamp produces no modified date. The stored raw block is untouched. Missing values preserve the sanitized saved fallback. Bound text is escaped and cannot run shortcodes.
+- [Attribute subset](https://developer.wordpress.org/reference/functions/get_block_bindings_supported_attributes/): paragraph, heading and list-item `content`; post-date `datetime`; button `text`, `url` and `linkTarget` for anchors; image `id`, `url`, `alt`, `title` and `caption`. A valid bound image ID takes precedence over a URL. IDs select only public local images. On imported entries, metadata image IDs refer to the **original source** and must have a matching import map. Unresolved IDs cannot silently select a same-numbered, unrelated local item; use a URL instead for a new local target on an imported post.
+- Navigation link/submenu URL bindings use the block's own ID. `core/post-data` links require a published, unprotected target and `core/term-data` links require a registered taxonomy. These IDs participate in WXR remapping. Other term contexts, arbitrary source callbacks, icon data and PHP filters are not implemented.
+- Image and button projection keeps plain text and selected attributes from **one** saved fragment up to 64 KiB; nested blocks or multiple anchors/images keep their saved fallback. Styles and rich text are not replicated. Standard sanitizer link policy applies rather than user-defined `rel`; only `_blank` requests a new tab. Remote media URLs must use HTTPS. No server-side URL fetching or executable plugin code. Always review third-party images before publishing.
+- `cargo test --test block_bindings --test extensions` checks REST and public rendering, typed fields, local images, date formatting, query rows, navigation, visibility changes and migration ID collisions.
 
 ### Moving existing data
 

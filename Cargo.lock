@@ -1728,6 +1728,7 @@ dependencies = [
  "chrono-tz",
  "futures-util",
  "hex",
+ "html5ever",
  "image",
  "multer",
  "percent-encoding",

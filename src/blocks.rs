@@ -1,6 +1,7 @@
 //! Bounded reader for WordPress comment-delimited block markup. Never processes PHP.
 mod archives;
 mod author;
+mod bindings;
 pub(crate) mod controls;
 mod menus;
 mod query_loop;
@@ -239,26 +240,17 @@ impl<'a, 'b> Renderer<'a, 'b> {
             match item {
                 Block::Text(raw) => self.add(raw)?,
                 Block::Part { kind, attrs, inner }
-                    if matches!(kind.as_str(), "heading" | "paragraph" | "list-item")
-                        && attrs["metadata"]["bindings"]["content"]["source"]
-                            == "core/post-meta" =>
+                    if matches!(
+                        kind.as_str(),
+                        "heading" | "paragraph" | "list-item" | "button" | "image"
+                    ) && attrs["metadata"]["bindings"].is_object() =>
                 {
                     self.operations = self
                         .operations
                         .checked_sub(1)
                         .ok_or_else(|| Fault::bad("Block work limit reached."))?;
-                    let key = attrs["metadata"]["bindings"]["content"]["args"]["key"]
-                        .as_str()
-                        .unwrap_or("");
-                    if let Some(value) = self.c.registry.bind(self.c, post, key)? {
-                        let tag = match kind.as_str() {
-                            "heading" => format!("h{}", number(&attrs["level"], 2).clamp(1, 6)),
-                            "list-item" => "li".into(),
-                            _ => "p".into(),
-                        };
-                        // Bound text is data, not a second shortcode program.
-                        let safe = esc(&value).replace('[', "&#91;").replace(']', "&#93;");
-                        self.add(&format!("<{tag} class=\"wp-block-{kind}\">{safe}</{tag}>"))?;
+                    if let Some(body) = bindings::render(self.c, post, kind, attrs, inner)? {
+                        self.add(&body)?;
                     } else {
                         self.render(inner, post, rows, depth + 1)?;
                     }
@@ -364,9 +356,18 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 s = format!("<{tag} class=\"wp-block-{k}\">{body}</{tag}>")
             }
             "post-date" => {
-                let supplied = a["datetime"]
-                    .as_str()
-                    .and_then(|v| c.clock.zone.to_utc(v).ok());
+                let binding = bindings::datetime(c, p, a)?;
+                if binding.as_deref() == Some("") {
+                    return Ok(());
+                }
+                let supplied = binding
+                    .as_deref()
+                    .and_then(|v| c.clock.zone.to_utc(v).ok())
+                    .or_else(|| {
+                        a["datetime"]
+                            .as_str()
+                            .and_then(|v| c.clock.zone.to_utc(v).ok())
+                    });
                 let value = supplied
                     .as_deref()
                     .unwrap_or(if a["displayType"] == "modified" {
@@ -700,12 +701,12 @@ pub(crate) fn remap(
             "media-text" => &[("mediaId", "post")],
             "gallery" => &[("ids", "post")],
             "navigation-link" | "navigation-submenu"
-                if attrs.get("kind") == Some(&json!("post-type")) =>
+                if bindings::nav_kind(&attrs) == "post-type" =>
             {
                 &[("id", "post")]
             }
             "navigation-link" | "navigation-submenu"
-                if attrs.get("kind") == Some(&json!("taxonomy")) =>
+                if bindings::nav_kind(&attrs) == "taxonomy" =>
             {
                 &[("id", "term")]
             }
