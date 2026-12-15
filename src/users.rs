@@ -1,11 +1,11 @@
+pub(crate) mod collection;
 mod profile;
 use crate::{
     auth::{self, Role},
-    data::{Data, Page, email, iso, link, positive, slug},
+    data::{Data, email, iso, link, positive, slug},
     db,
     error::{Fault, Result},
-    query::{self, Filter},
-    web::{Ctx, Http, created, ok, paged},
+    web::{Ctx, Http, created, ok},
 };
 use axum::response::Response;
 use profile::Profile;
@@ -51,7 +51,8 @@ impl User {
             value["email"] = json!(self.email);
             value["roles"] = json!([self.role.as_str()]);
             value["registered_date"] = json!(iso(&self.registered));
-            value["capabilities"] = json!({"read":true,"edit_posts":self.role>=Role::Contributor,"publish_posts":self.role>=Role::Author,"upload_files":self.role>=Role::Author,"edit_others_posts":self.role>=Role::Editor,"manage_options":self.role==Role::Administrator});
+            value["capabilities"] = collection::capabilities(self.role);
+            value["extra_capabilities"] = json!({(self.role.as_str()):true});
         }
         Ok(value)
     }
@@ -204,11 +205,7 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
                 if edit {
                     return Err(Fault::denied());
                 }
-                let mut statement=c.db.prepare("SELECT DISTINCT post_type FROM wp_posts WHERE post_author=? AND post_status='publish'")?;
-                let names = statement
-                    .query_map([id], |row| row.get::<_, String>(0))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                if !names.iter().any(|kind| c.registry.public(kind)) {
+                if !public_byline(c, id)? {
                     return Err(Fault::not_found());
                 }
             }
@@ -218,42 +215,7 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
                 user.json(c, edit)?,
             ))?));
         }
-        if (edit || r.q.has("roles")) && !admin {
-            return Err(Fault::denied());
-        }
-        let mut f = Filter::default();
-        if !admin {
-            f.any("EXISTS(SELECT 1 FROM wp_posts p WHERE p.post_author=wp_users.ID AND p.post_type IN ({}) AND p.post_status='publish')",c.registry.public_types())
-        }
-        f.ids(&r.q, "ID")?;
-        f.any("role IN ({})", r.q.list("roles")?);
-        f.any("user_nicename IN ({})", r.q.list("slug")?);
-        f.search(r.q.text("search", ""), &["display_name", "user_nicename"])?;
-        let order = match r.q.text("orderby", "name") {
-            "id" => "ID",
-            "name" => "display_name",
-            "slug" => "user_nicename",
-            "registered_date" => "user_registered",
-            _ => return Err(Fault::bad("Invalid orderby.")),
-        };
-        let page = Page::new(&r.q)?;
-        let (total, items) = f.page(
-            c.db,
-            COLUMNS,
-            "wp_users",
-            &format!("{order} {},ID", query::direction(&r.q, "asc")?),
-            page,
-            User::row,
-        )?;
-        return paged(
-            &r.q,
-            page,
-            total,
-            items
-                .iter()
-                .map(|u| Ok(crate::rest::contextual(&r.q, "user", u.json(c, edit)?)))
-                .collect::<Result<Vec<_>>>()?,
-        );
+        return collection::list(c, &r.q, edit);
     }
     db::atomic(c.db, || {
         if r.is_delete() {

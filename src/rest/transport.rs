@@ -105,6 +105,8 @@ fn filter_key(c: &Ctx, key: &str) -> bool {
             | "categories_exclude"
             | "tags_exclude"
             | "roles"
+            | "capabilities"
+            | "has_published_posts"
             | "who"
             | "type"
             | "subtype"
@@ -116,7 +118,15 @@ fn filter_key(c: &Ctx, key: &str) -> bool {
 pub(super) fn pagination(c: &Ctx, r: &Http, response: &mut Response) -> Result<()> {
     // Don't echo address filters into Link headers, and don't supply a
     // URL silently dropping that constraint. Totals remain available.
-    if !r.read() || (r.path == "/wp-json/wp/v2/comments" && r.q.has("author_email")) {
+    let path = r.path.trim_end_matches('/');
+    let private_search = path == "/wp-json/wp/v2/users"
+        && r.q.has("search")
+        && r.q
+            .list("search_columns")?
+            .iter()
+            .any(|name| matches!(name.as_str(), "email" | "username"));
+    if !r.read() || (path == "/wp-json/wp/v2/comments" && r.q.has("author_email")) || private_search
+    {
         return Ok(());
     }
     let Some(total) = response

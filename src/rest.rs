@@ -3,7 +3,7 @@ use crate::{
     data::email,
     db,
     error::{Fault, Result},
-    posts, terms, users,
+    posts, terms,
     web::{Ctx, Http, ok},
 };
 use axum::{http::HeaderValue, response::Response};
@@ -16,6 +16,7 @@ mod post_schema;
 mod search;
 mod selection;
 pub(crate) mod transport;
+mod user_routes;
 pub(crate) use selection::{Selection, contextual, embedded};
 pub(crate) const ENDPOINTS: &[&str] = &[
     "plugins",
@@ -80,6 +81,10 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
             .chain(c.registry.taxonomies.keys())
             .map(String::as_str),
     ) {
+        if ep == "users" {
+            user_routes::register(c, help, &mut routes);
+            continue;
+        }
         if ep == "comments" {
             comment_routes::register(c, help, &mut routes);
             continue;
@@ -424,6 +429,9 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     let parts: Vec<_> = tail.split('/').collect();
     let ep = parts[0];
     let rest = &parts[1..];
+    if ep == "users" {
+        return user_routes::route(c, r, rest);
+    }
     if ep == "comments" {
         return comment_routes::route(c, r, rest);
     }
@@ -495,7 +503,6 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
             if ep == "tags" { "post_tag" } else { "category" },
             rest,
         ),
-        "users" => users::route(c, r, rest),
         "settings" if rest.is_empty() => {
             if r.read() {
                 Ok(ok(r.q.project(settings(c)?)?))
