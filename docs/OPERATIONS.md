@@ -59,11 +59,59 @@ See [REST client examples](REST.md) for discovery, filters, paging, linked resou
 - To connect a trusted REST client, generate a named [application password](https://developer.wordpress.org/rest-api/using-the-rest-api/authentication/#basic-authentication-with-application-passwords) in **My profile**. Use the account username and application password with HTTP Basic over HTTPS. No browser cookie or REST nonce is required for that client. An application password has the account's REST permissions, not its own limited role, so use a dedicated account with the lowest role the client needs. Never use the interactive account password in a client script, or pass any credential in a URL.
 - The server intentionally listens only on a loopback address. Set the exact public origin when testing behind a separately provisioned encrypted reverse proxy. Do not serve the checkout via PHP or as a static folder. This is a development build, not a hardened production deployment.
 
+### Browser sessions
+
+Use **My profile → Log out everywhere else** to end other active sessions
+on this site without signing out of the current browser or submitting any
+profile edits. An administrator can select **Users → Log out user** for
+another account on that site, except a protected network operator. This
+does not revoke application passwords, password reset links, network grants
+or logins on other sites. For a wider revocation see the local CLI below.
+
+This mirrors the target selection of WordPress 7.2's
+[destroy-sessions action](https://developer.wordpress.org/reference/functions/wp_ajax_destroy_sessions/).
+It accepts POST to the site's `/wp-admin/admin-ajax.php` with
+`action=destroy-sessions`, a positive `user_id` and a browser cookie plus
+the local session nonce in `X-WP-Nonce` or a POST field `nonce`. A query
+string alone cannot authorize this action. The port uses an opaque local
+nonce, not WordPress's PHP nonce algorithm. A successful response contains
+the count of active sessions ended and whether the caller is the target,
+never a session key or identifying device list. Application passwords cannot
+perform this browser-only action. Already executing requests can finish;
+new requests from a signed-out session require a new login.
+
 ### Managing application passwords
 
-The owner can create and list credentials in **My profile** or via `POST` and `GET /wp-json/wp/v2/users/me/application-passwords`. Supply a new `name` when creating one. The password is shown only at creation; the server stores a digest. `GET` and `DELETE` on `…/application-passwords/{uuid}` show metadata or revoke one named credential. These operations require the owner's browser session with its REST nonce, not a Basic credential. Other administrators cannot manage that owner's individual application passwords through these routes. Operators can revoke all of a user's credentials with the local `user revoke LOGIN` command; this also ends the user's interactive sessions. Role changes and password resets likewise revoke the user's application passwords.
+The owner can manage named credentials in **My profile** or through
+[application-password endpoints](https://developer.wordpress.org/rest-api/reference/application-passwords/)
+under `/wp-json/wp/v2/users/me/application-passwords`:
 
-Treat `last_used` as approximate: it updates after successful authentication, no more than once a day per credential. No source IP is recorded for the credential. Unlike the [upstream API](https://developer.wordpress.org/rest-api/reference/application-passwords/), this port does not yet expose `app_id`, `last_ip`, the introspection and rename endpoints, or bulk REST revocation. Rotate by creating a second named credential, switching the client, then deleting the old one.
+- `GET` lists metadata and `POST` creates a named credential. Set
+  `name` (1–128 bytes) and optionally `app_id` (a UUID or empty string).
+  The random secret is returned **once**; the database stores only a
+  digest. A creation request that selects fields but omits `password`
+  is rejected without creating a credential.
+- `GET …/{uuid}` retrieves metadata, `POST`, `PUT` or `PATCH` updates
+  `name` and/or `app_id` without rotating the secret. `DELETE …/{uuid}`
+  revokes the credential and returns its prior metadata, never its secret.
+  `DELETE` on the collection revokes **all** the current owner's application
+  passwords and returns a count. The browser login is unaffected. Choose
+  **Rename**, **Revoke** or **Revoke all application passwords** in the
+  profile; the last two require confirmation.
+- The above operations require the owner's browser session and nonce;
+  other administrators cannot manage the owner's credentials. The only
+  supported operation for a client using a named credential on these
+  routes is `GET …/introspect`: metadata about **that authenticated
+  credential only**, never a secret or another application's list.
+- Treat `last_used` as approximate: successful use updates it at most
+  once per day. Dates are in UTC. No client IP is recorded; `last_ip`
+  is always null. `context=embed` omits usage and creation fields.
+  `app_id` identifies a client, not a trusted role or a permission.
+- Rotate by creating a second named credential, switching the client,
+  then deleting the old one. `user revoke LOGIN` through the local CLI,
+  role changes and password resets invalidate application passwords as
+  well as interactive sessions. Credential labels here are local, and
+  existing PHP hashes or WordPress browser cookies are not imported.
 
 ## Timezones and publication dates
 

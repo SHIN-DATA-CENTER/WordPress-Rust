@@ -75,6 +75,9 @@ const DESTINATIONS: &[(&str, &str, &str, Role)] = &[
 ];
 
 pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
+    if r.session_action() {
+        return crate::auth::destroy_sessions(c, r);
+    }
     if r.path == "/wp-admin/post-preview.php" {
         return crate::public::preview::route(c, r);
     }
@@ -253,6 +256,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     }
     let name = esc(&a.name);
     let nonce = esc(&a.nonce);
+    let current_user = a.id;
     let role = a.role.as_str();
     let zone = esc(&c.clock.zone.name());
     let icons = crate::media::branding::head(c)?;
@@ -271,7 +275,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     let mut response = html(format!(
         r##"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · {admin_title}</title>{icons}
 <link rel="stylesheet" href="{root}/assets/style.css">{script}</head>
-<body class="admin" data-page="{section}" data-root="{root}" data-role="{role}" data-timezone="{zone}" data-nonce="{nonce}"{section_catalog}>
+<body class="admin" data-page="{section}" data-root="{root}" data-role="{role}" data-timezone="{zone}" data-nonce="{nonce}" data-current-user="{current_user}"{section_catalog}>
 <a class="skip" href="#workspace">{skip}</a><aside><a class="brand" href="{root}/wp-admin/"><span class="mark">W</span><strong>{title}</strong></a><nav aria-label="{admin_menu}">{nav}</nav>
 <form method="post" action="{root}/wp-login.php?action=logout"><input type="hidden" name="_wpnonce" value="{nonce}"><button class="quiet">{logout}</button></form></aside>
 <div class="workspace"><header><a href="{root}/">{view_site} ↗</a><span>{name}</span></header>

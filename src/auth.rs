@@ -284,53 +284,50 @@ pub fn signout(c: &Ctx, r: &Http) -> Result<Response> {
         .insert(header::SET_COOKIE, cookie(c, "", 0)?);
     Ok(out)
 }
-pub fn application_passwords(c: &Ctx, r: &Http, user: i64, uuid: Option<&str>) -> Result<Response> {
-    let a = c.actor()?;
-    if a.application || a.id != user {
+/// Match the browser-session scope of wp_ajax_destroy_sessions. The much
+/// broader account revocation path also revokes API credentials and grants;
+/// it must not be used for this operation.
+pub(crate) fn destroy_sessions(c: &Ctx, r: &Http) -> Result<Response> {
+    let actor = c.actor()?;
+    if actor.application
+        || !r.session_action()
+        || !matches(&actor.nonce, r.nonce())
+        || r.body.has("nonce") && !matches(&actor.nonce, r.body.text("nonce", ""))
+        || r.q.has("action") && r.q.text("action", "") != "destroy-sessions"
+    {
         return Err(Fault::denied());
     }
-    if r.read() {
-        let mut stmt=c.db.prepare("SELECT uuid,name,created,last_used FROM app_passwords WHERE user_id=? ORDER BY created DESC")?;
-        let mut rows=stmt.query_map([user],|x|Ok(json!({"uuid":x.get::<_,String>(0)?,"name":x.get::<_,String>(1)?,"created":x.get::<_,String>(2)?.replace(' ',"T"),"last_used":x.get::<_,Option<String>>(3)?})))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        if let Some(uuid) = uuid {
-            return Ok(ok(rows
-                .drain(..)
-                .find(|v| v["uuid"] == uuid)
-                .ok_or_else(Fault::not_found)?));
+    let id = r.body.number("user_id", 0)?;
+    if id < 1 {
+        return Err(Fault::bad("A positive user_id is required."));
+    }
+    db::atomic(c.db, || {
+        // A concurrent role change or sign-out invalidates a pending request.
+        let current = load_actor(c.db, &actor.hash, None)?
+            .filter(|a| a.id == actor.id && matches(&a.nonce, &actor.nonce))
+            .ok_or_else(Fault::login)?;
+        let own = current.id == id;
+        if !own {
+            current.require(Role::Administrator)?;
+            if crate::network::operator(c.db, id)? {
+                return Err(Fault::denied());
+            }
+            crate::users::get(c.db, id)?;
         }
-        return Ok(ok(json!(rows)));
-    }
-    if r.is_delete() {
-        let id = uuid.ok_or_else(Fault::denied)?;
-        if c.db.execute(
-            "DELETE FROM app_passwords WHERE user_id=? AND uuid=?",
-            params![user, id],
-        )? == 0
-        {
-            return Err(Fault::not_found());
-        }
-        return Ok(ok(json!({"deleted":true})));
-    }
-    if uuid.is_some() {
-        return Err(Fault::bad("Expected a new application password."));
-    }
-    let name = r.body.required("name", 128)?;
-    let key = random();
-    let uuid = format!(
-        "{}-{}-4{}-8{}-{}",
-        &key[..8],
-        &key[8..12],
-        &key[13..16],
-        &key[17..20],
-        &key[20..32]
-    );
-    let secret = random();
-    c.db.execute(
-        "INSERT INTO app_passwords(uuid,user_id,name,token_hash) VALUES(?,?,?,?)",
-        params![uuid, user, name, digest(&secret)],
-    )?;
-    Ok(crate::web::created(
-        json!({"uuid":uuid,"name":name,"password":secret}),
-    ))
+        let removed = c.db.execute(
+            "DELETE FROM sessions WHERE user_id=?1 AND token_hash<>?2 AND expires>unixepoch()",
+            params![id, current.hash],
+        )?;
+        let message = if own {
+            "You are now logged out everywhere else."
+        } else {
+            "This user’s browser sessions have ended."
+        };
+        Ok(ok(
+            json!({"success":true,"data":{"message":message,"removed":removed,"kept_current":own}}),
+        ))
+    })
 }
+mod applications;
+pub use applications::application_passwords;
+pub(crate) use applications::revoke_all as revoke_applications;

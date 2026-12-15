@@ -22,6 +22,7 @@ enum Route {
     Me,
     Keys,
     Key,
+    Introspect,
 }
 const ROUTES: &[(Route, &str)] = &[
     (Route::Users, r"/wp/v2/users"),
@@ -32,6 +33,10 @@ const ROUTES: &[(Route, &str)] = &[
         r"/wp/v2/users/(?P<user_id>(?:[\d]+|me))/application-passwords",
     ),
     (
+        Route::Introspect,
+        r"/wp/v2/users/(?P<user_id>(?:[\d]+|me))/application-passwords/introspect",
+    ),
+    (
         Route::Key,
         r"/wp/v2/users/(?P<user_id>(?:[\d]+|me))/application-passwords/(?P<uuid>[\w\-]+)",
     ),
@@ -39,11 +44,12 @@ const ROUTES: &[(Route, &str)] = &[
 impl Route {
     fn groups(self) -> &'static [&'static [&'static str]] {
         match self {
-            Self::Users | Self::Keys => &[&["GET"], &["POST"]],
-            Self::Item => &[&["GET"], &["POST", "PUT", "PATCH"], &["DELETE"]],
+            Self::Users => &[&["GET"], &["POST"]],
+            Self::Keys => &[&["GET"], &["POST"], &["DELETE"]],
+            Self::Item | Self::Key => &[&["GET"], &["POST", "PUT", "PATCH"], &["DELETE"]],
             // Native policy never lets an account delete itself.
             Self::Me => &[&["GET"], &["POST", "PUT", "PATCH"]],
-            Self::Key => &[&["GET"], &["DELETE"]],
+            Self::Introspect => &[&["GET"]],
         }
     }
     fn describe(self, c: &Ctx, help: bool) -> Value {
@@ -58,7 +64,7 @@ impl Route {
                 json!({"self":[{"href":format!("{}/wp-json/wp/v2/users{suffix}",c.base)}]});
         }
         if help {
-            output["schema"] = if matches!(self, Self::Keys | Self::Key) {
+            output["schema"] = if matches!(self, Self::Keys | Self::Key | Self::Introspect) {
                 key_schema()
             } else {
                 schema()
@@ -67,9 +73,12 @@ impl Route {
         output
     }
     fn args(self, c: &Ctx, method: &str) -> Value {
-        if matches!(self, Self::Keys | Self::Key) {
+        if matches!(self, Self::Keys | Self::Key | Self::Introspect) {
             return if method == "POST" {
-                json!({"name":{"type":"string","required":true,"maxLength":128}})
+                json!({"name":{"type":"string","required":self==Self::Keys,"maxLength":128,"minLength":1},
+                       "app_id":{"type":"string","oneOf":[{"format":"uuid"},{"enum":[""]}]}})
+            } else if method == "GET" {
+                json!({"context":{"type":"string","enum":["view","edit","embed"],"default":"view"}})
             } else {
                 json!({})
             };
@@ -181,9 +190,13 @@ fn schema() -> Value {
 }
 fn key_schema() -> Value {
     json!({"$schema":"http://json-schema.org/draft-04/schema#","title":"application-password","type":"object","properties":{
-        "uuid":{"type":"string","readonly":true},"name":{"type":"string"},
-        "created":{"type":"string","readonly":true},"last_used":{"type":["string","null"],"readonly":true},
-        "password":{"type":"string","readonly":true,"description":"Returned only on creation."}
+        "uuid":{"type":"string","format":"uuid","readonly":true,"context":["view","edit","embed"]},
+        "app_id":{"type":"string","oneOf":[{"format":"uuid"},{"enum":[""]}],"context":["view","edit","embed"]},
+        "name":{"type":"string","minLength":1,"maxLength":128,"context":["view","edit","embed"]},
+        "created":{"type":"string","format":"date-time","readonly":true,"context":["view","edit"]},
+        "last_used":{"type":["string","null"],"format":"date-time","readonly":true,"context":["view","edit"]},
+        "last_ip":{"type":["string","null"],"readonly":true,"context":["view","edit"],"description":"No IP is recorded. Always null."},
+        "password":{"type":"string","readonly":true,"context":["edit"],"description":"Returned only on creation."}
     }})
 }
 pub(super) fn register(c: &Ctx, help: bool, routes: &mut Value) {
@@ -198,6 +211,9 @@ fn classify(parts: &[&str]) -> Option<Route> {
         ["me"] => Some(Route::Me),
         [id] if valid(id) => Some(Route::Item),
         [id, "application-passwords"] if *id == "me" || valid(id) => Some(Route::Keys),
+        [id, "application-passwords", "introspect"] if *id == "me" || valid(id) => {
+            Some(Route::Introspect)
+        }
         [id, "application-passwords", key]
             if (*id == "me" || valid(id))
                 && !key.is_empty()
@@ -231,12 +247,19 @@ fn allow(c: &Ctx, r: &Http, route: Route, parts: &[&str]) -> Result<&'static str
         return Ok("");
     };
     let owner = c.user.as_ref().is_some_and(|a| a.id == id);
+    if route == Route::Introspect {
+        return Ok(if owner && c.user.as_ref().is_some_and(|a| a.application) {
+            "GET"
+        } else {
+            ""
+        });
+    }
     if matches!(route, Route::Key | Route::Keys) {
         if !c.user.as_ref().is_some_and(|a| owner && !a.application) {
             return Ok("");
         }
         if route == Route::Keys {
-            return Ok("GET, POST");
+            return Ok("GET, POST, DELETE");
         }
         if r.method == Method::OPTIONS
             && !c.db.query_row(
@@ -247,7 +270,7 @@ fn allow(c: &Ctx, r: &Http, route: Route, parts: &[&str]) -> Result<&'static str
         {
             return Ok("");
         }
-        return Ok("GET, DELETE");
+        return Ok("GET, POST, PUT, PATCH, DELETE");
     }
     if owner {
         return Ok("GET, POST, PUT, PATCH");

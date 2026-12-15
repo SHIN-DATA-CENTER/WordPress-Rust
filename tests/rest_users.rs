@@ -285,7 +285,7 @@ async fn schemas_describe_actual_user_and_owner_only_management_methods() {
     );
     let keys = "users/me/application-passwords";
     let management = s.api(&admin, "OPTIONS", keys, Value::Null).await;
-    assert_eq!(management.headers["allow"], "GET, POST");
+    assert_eq!(management.headers["allow"], "GET, POST, DELETE");
     assert_eq!(management.json()["schema"]["title"], "application-password");
     assert!(
         s.api(&guest, "OPTIONS", keys, Value::Null)

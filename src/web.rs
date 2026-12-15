@@ -126,9 +126,18 @@ impl Http {
     pub fn is_delete(&self) -> bool {
         self.method == Method::DELETE
     }
+    /// Only the browser session-management action also accepts the core
+    /// AJAX field name. No query-string nonce is accepted for this action.
+    pub(crate) fn session_action(&self) -> bool {
+        self.method == Method::POST
+            && self.path == "/wp-admin/admin-ajax.php"
+            && self.body.text("action", self.q.text("action", "")) == "destroy-sessions"
+    }
     pub fn nonce(&self) -> &str {
         let h = self.header("x-wp-nonce");
-        if h.is_empty() {
+        if h.is_empty() && self.session_action() {
+            self.body.text("nonce", self.body.text("_wpnonce", ""))
+        } else if h.is_empty() {
             self.body.text("_wpnonce", self.q.text("_wpnonce", ""))
         } else {
             h

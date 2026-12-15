@@ -983,17 +983,42 @@
     });
   }
   const roles = ['subscriber','contributor','author','editor','administrator'].map(v=>[v,t(v)]);
+  let handlingSessions=false;
+  async function endSessions(id,label){
+    if(handlingSessions)return;
+    const own=String(id)===document.body.dataset.currentUser;
+    const prompt=own?t('Log out all your other browsers on this site?'):
+      t('End all browser sessions on this site for %s? Application passwords are unaffected.').replace('%s',()=>label);
+    if(!confirm(prompt))return;
+    handlingSessions=true;
+    try {
+      const response=await fetch(admin+'admin-ajax.php',{
+        method:'POST',headers:{'X-WP-Nonce':nonce,'Content-Type':'application/json'},
+        body:JSON.stringify({action:'destroy-sessions',user_id:id})
+      });
+      const result=await response.json();
+      if(!response.ok||result.success!==true||result.data?.kept_current!==own)throw new Error();
+      show(own?t('You are now logged out everywhere else.'):t('This user’s browser sessions have ended.'),false,panel.lang);
+    } catch {
+      show(t('Could not end sessions. Reload this page and try again.'),true,panel.lang);
+    } finally {handlingSessions=false;}
+  }
   async function users(){
     const {data,pages}=await call(url('users',{context:'edit',per_page:30,page:params.get('paged')||1}));
     panel.innerHTML = intro(t('Users'))+
-      table([t('Name'),t('Email'),t('Role'),''],data.map(u=>row([e(u.name),e(u.email),pill(t(u.roles[0])),button('role:'+u.id,t('Change role'))])))+
+      table([t('Name'),t('Email'),t('Role'),''],data.map(u=>row([e(u.name),e(u.email),pill(t(u.roles[0])),button('role:'+u.id,t('Change role'))+
+        (String(u.id)===document.body.dataset.currentUser?'':button('logout:'+u.id,t('Log out user'),'danger'))])))+
       nav(pages)+`<h2>${e(t('Add user'))}</h2><form id="new-user" class="card narrow">
       ${input('username',t('Username'),'','text','required') }${input('email',t('Email'),'','email','required')}
       ${input('password',t('Password'),'','password','required minlength="12" autocomplete="new-password"')}
       ${select('role',t('Role'),roles,'subscriber')}<button>${e(t('Add user'))}</button></form>`;
     submit('#new-user',async d=>{await call('users',d);await users();show(t('Account created.'),false,panel.lang);});
-    handle(async (_,id)=>{
-      const v=prompt(t('Role: ')+roles.map(([key])=>key).join(', '),data.find(u=>u.id===Number(id)).roles[0]);
+    handle(async (action,id)=>{
+      const target=data.find(u=>u.id===Number(id));
+      if(!target)return;
+      if(action==='logout')return endSessions(target.id,target.name);
+      if(action!=='role')return;
+      const v=prompt(t('Role: ')+roles.map(([key])=>key).join(', '),target.roles[0]);
       if(v&&confirm(t('Change this user’s role and revoke their sessions?'))){await call('users/'+id,{role:v});await users();}
     });
   }
@@ -1010,9 +1035,21 @@
       ${textarea('description',t('Biography'),me.description)} ${input('current_password',t('Current password (required for email or password changes)'),'','password','autocomplete="current-password"')}
       ${input('password',t('New password (optional)'),'','password','minlength="12" autocomplete="new-password"')}
       <button>${e(t('Save changes'))}</button></form>
+      <h2>${e(t('Sessions'))}</h2><p>${e(t('Keep this browser signed in. Application passwords are unaffected.'))}</p>
+      ${button('logout',t('Log out everywhere else'))}
       <h2>${e(t('Application passwords'))}</h2><p>${e(t('Each password grants your current REST permissions. Use a different password per client.'))}</p>
       <form class="inline card" id="new-key">${input('name',t('Application name'),'','text','required')}<button>${e(t('Generate'))}</button></form>
-      <div id="one-time"></div>`+table([t('Name'),t('Created'),''],keys.map(k=>row([e(k.name),e(shortDate(k.created)),button('revoke:'+k.uuid,t('Revoke'),'danger')])));
+      <div id="one-time"></div><div id="application-list"></div>`;
+    const list=panel.querySelector('#application-list'),area=panel.querySelector('#one-time');
+    const keyRoute='users/me/application-passwords';
+    let keyBusy=false,revealed=null;
+    function renderKeys(){
+      list.innerHTML=table([t('Name'),t('Created'),t('Last used (UTC)'),''],keys.map(k=>row([
+        e(k.name),e(shortDate(k.created)),e(k.last_used?shortDate(k.last_used):t('Never')),
+        button('rename:'+k.uuid,t('Rename'))+button('revoke:'+k.uuid,t('Revoke'),'danger')
+      ])))+(keys.length?button('revoke-all',t('Revoke all application passwords'),'danger'):'');
+    }
+    renderKeys();
     submit('#profile',async d=>{
       if(!d.password)delete d.password;
       await call('users/me',d);
@@ -1020,15 +1057,48 @@
       else if(d.locale!==preference)location.reload();
       else show(t('Profile saved.'),false,panel.lang);
     });
-    submit('#new-key',async d=>{
-      const key=(await call('users/me/application-passwords',d)).data;
-      await profile();
-      const area=panel.querySelector('#one-time');
-      area.innerHTML=`<p>${e(t('Copy this password now. It is displayed only once.'))}</p><input readonly aria-label="${e(t('New application password'))}">`;
-      area.querySelector('input').value=key.password;
-      area.querySelector('input').select();
+    submit('#new-key',async (d,form)=>{
+      if(keyBusy)return;
+      keyBusy=true;
+      try {
+        const {password,...item}=(await call(keyRoute,d)).data;
+        // Display the sole copy immediately. Do not risk losing it to a
+        // failed second request or replace unrelated pending profile edits.
+        area.innerHTML=`<p>${e(t('Copy this password now. It is displayed only once.'))}</p><input readonly aria-label="${e(t('New application password'))}">`;
+        area.querySelector('input').value=password;
+        area.querySelector('input').select();
+        revealed=item.uuid;
+        keys.unshift(item);
+        form.reset();
+        renderKeys();
+      } finally {keyBusy=false;}
     });
-    handle(async (_,uuid)=>{if(confirm(t('Revoke this application password?'))){await call('users/me/application-passwords/'+uuid,undefined,'DELETE');await profile();}});
+    handle(async (action,uuid)=>{
+      if(action==='logout')return endSessions(me.id,me.name);
+      if(keyBusy)return;
+      const index=keys.findIndex(item=>item.uuid===uuid);
+      if(index===-1&&action!=='revoke-all')return;
+      keyBusy=true;
+      try {
+        if(action==='rename'){
+          const name=prompt(t('Application name'),keys[index].name)?.trim();
+          if(!name||name===keys[index].name)return;
+          keys[index]=(await call(keyRoute+'/'+uuid,{name},'PATCH')).data;
+          show(t('Application name updated.'),false,panel.lang);
+        } else if(action==='revoke'&&confirm(t('Revoke this application password?'))){
+          await call(keyRoute+'/'+uuid,undefined,'DELETE');
+          keys.splice(index,1);
+          if(revealed===uuid){area.replaceChildren();revealed=null;}
+          show(t('Application password revoked.'),false,panel.lang);
+        } else if(action==='revoke-all'&&keys.length&&confirm(t('Revoke all application passwords for this account? All connected REST clients will lose access.'))){
+          await call(keyRoute,undefined,'DELETE');
+          keys.length=0;revealed=null;
+          area.replaceChildren();
+          show(t('All application passwords revoked.'),false,panel.lang);
+        } else return;
+        renderKeys();
+      } finally {keyBusy=false;}
+    });
   }
   async function settings(){
     const [s,menus,images,patterns]=await Promise.all([get('settings'),get('navigation?status=publish&per_page=100&_fields=id,title'),

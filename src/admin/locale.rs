@@ -149,6 +149,48 @@ const JAPANESE: &[(&str, &str, &str)] = &[
     ("dashboard", "(no title)", "（タイトルなし）"),
     ("dashboard", "View ↗", "表示 ↗"),
     ("dashboard", "No items found.", "該当する項目はありません。"),
+    ("profile", "Sessions", "ログイン中のセッション"),
+    (
+        "profile",
+        "Log out everywhere else",
+        "他のすべての端末からログアウト",
+    ),
+    (
+        "profile",
+        "Keep this browser signed in. Application passwords are unaffected.",
+        "このブラウザーではログインしたままになります。アプリケーションパスワードには影響しません。",
+    ),
+    (
+        "profile",
+        "Log out all your other browsers on this site?",
+        "このサイトの他のブラウザーからすべてログアウトしますか？",
+    ),
+    (
+        "profile",
+        "You are now logged out everywhere else.",
+        "他のブラウザーからすべてログアウトしました。",
+    ),
+    (
+        "profile",
+        "Could not end sessions. Reload this page and try again.",
+        "セッションを終了できませんでした。ページを再読み込みしてからやり直してください。",
+    ),
+    ("users", "Log out user", "ユーザーをログアウト"),
+    (
+        "users",
+        "End all browser sessions on this site for %s? Application passwords are unaffected.",
+        "このサイトで「%s」のすべてのブラウザーセッションを終了しますか？ アプリケーションパスワードには影響しません。",
+    ),
+    (
+        "users",
+        "This user’s browser sessions have ended.",
+        "このユーザーのブラウザーセッションを終了しました。",
+    ),
+    (
+        "users",
+        "Could not end sessions. Reload this page and try again.",
+        "セッションを終了できませんでした。ページを再読み込みしてからやり直してください。",
+    ),
     ("profile", "My profile", "プロフィール"),
     ("profile", "Display name", "公開する表示名"),
     ("profile", "First name", "名"),
@@ -185,6 +227,34 @@ const JAPANESE: &[(&str, &str, &str)] = &[
     ("profile", "Generate", "生成"),
     ("profile", "Name", "名前"),
     ("profile", "Created", "作成日時"),
+    ("profile", "Last used (UTC)", "最終使用日時 (UTC)"),
+    ("profile", "Never", "未使用"),
+    ("profile", "Rename", "名前を変更"),
+    (
+        "profile",
+        "Application name updated.",
+        "アプリケーション名を変更しました。",
+    ),
+    (
+        "profile",
+        "Application password revoked.",
+        "アプリケーションパスワードを失効させました。",
+    ),
+    (
+        "profile",
+        "Revoke all application passwords",
+        "アプリケーションパスワードをすべて失効",
+    ),
+    (
+        "profile",
+        "Revoke all application passwords for this account? All connected REST clients will lose access.",
+        "このアカウントのアプリケーションパスワードをすべて失効させますか？ 接続中の REST クライアントからアクセスできなくなります。",
+    ),
+    (
+        "profile",
+        "All application passwords revoked.",
+        "すべてのアプリケーションパスワードを失効させました。",
+    ),
     ("profile", "Revoke", "失効"),
     (
         "profile",
