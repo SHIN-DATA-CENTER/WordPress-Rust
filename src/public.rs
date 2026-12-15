@@ -202,7 +202,7 @@ fn single(c: &Ctx, p: Post, r: &Http) -> Result<Response> {
         String::new()
     };
     let replies = if p.status == "publish" {
-        comments::public_html(c, &p)?
+        comments::requested_html(c, &p, &r.q)?
     } else {
         String::new()
     };

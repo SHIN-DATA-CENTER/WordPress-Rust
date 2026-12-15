@@ -67,6 +67,8 @@ wordpress-rust backup PATH        新規ファイルに DB をバックアップ
 
 [一般設定](docs/OPERATIONS.md#site-logo-and-icon) から、メディアの画像をロゴとサイトアイコンに指定できます。独自テーマでは `{{siteLogo}}` または `{{siteLogoImage}}` を配置してください。
 
+[著者と前後記事](docs/AUTHOR-BLOCKS.md)、[階層コメント](docs/COMMENT-THREADS.md)、[投稿・固定ページの一括操作](docs/BULK-ADMIN.md)、[分類 REST](docs/REST-TERMS.md) に対応。従来の WordPress メニューは [非公開の確認用データ](docs/CLASSIC-MENUS.md) として取り込みます。公開前にリンク先を点検してください。
+
 ## TypeScript / JavaScript テーマ
 
 [テーマの作り方・導入・切り戻し](docs/THEMES.md) を参照。`themes/dist/` にビルド済みの TypeScript 版 Fieldnotes と JavaScript 版 After Hours があります。HTML は Rust が生成し、JS はブラウザでのみ動作します。テーマのインストールは信頼済みファイルをローカル CLI で行い、管理画面の Appearance または CLI で切り替えます。
@@ -102,7 +104,7 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 node --check assets/admin.js
-node --test tests/admin-shortcuts.test.mjs tests/admin-locale.test.mjs
+node --test tests/admin-shortcuts.test.mjs tests/admin-locale.test.mjs tests/admin-bulk.test.mjs
 node --check assets/editor.js
 node --test tests/migration-acceptance.mjs
 ```

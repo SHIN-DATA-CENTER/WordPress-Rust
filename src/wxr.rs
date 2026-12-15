@@ -2,6 +2,7 @@
 //! Read-only inputs, explicit transactions, no PHP evaluation or network fetching.
 mod bundle;
 mod links;
+mod menus;
 use crate::{
     data::{date, esc, link, now, slug},
     db,
@@ -9,6 +10,7 @@ use crate::{
     media, posts, terms,
 };
 pub use bundle::{export_bundle, import_bundle, verify_bundle};
+pub use menus::MenuReport;
 use roxmltree::{Document, Node, ParsingOptions};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -55,6 +57,7 @@ pub struct Report {
     pub content_urls_rewritten: usize,
     pub ambiguous_urls: usize,
     pub unresolved_media_urls: usize,
+    pub classic_menus: MenuReport,
 }
 fn children<'a>(
     node: Element<'a>,
@@ -956,10 +959,11 @@ pub(crate) fn import_in_transaction(
             pending.push(item)
         }
     }
-    for item in pending {
+    for &item in &pending {
         state.reconcile(item)?
     }
     state.verify_ancestry()?;
+    menus::convert(&mut state, &pending)?;
     Ok(state.report)
 }
 pub(crate) fn xml(s: &str) -> String {

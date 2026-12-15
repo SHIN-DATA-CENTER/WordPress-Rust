@@ -94,6 +94,9 @@ pub(super) fn arguments(kind: &str, resource: Resource, method: &str) -> Value {
         if matches!(resource, Item | Revision) {
             args["force"] = json!({"type":"boolean","default":false});
         }
+        if resource == Item {
+            args["version"] = json!({"type":"integer"});
+        }
     } else {
         if matches!(resource, Collection | Item | Autosaves) {
             for key in ["title", "content", "excerpt"] {

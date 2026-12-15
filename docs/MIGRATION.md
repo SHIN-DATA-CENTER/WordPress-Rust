@@ -31,6 +31,8 @@ wordpress-rust export new-site.xml
 
 Query Loop block remapping covers author IDs (including comma-separated lists), category IDs, legacy flat taxonomy filters and nested `taxQuery.include` / `taxQuery.exclude` term lists. Check `remapped_block_ids` and `missing_block_ids`, then compare [rendered loops](BLOCK-EDITOR.md#paginated-query-loops) before cutover: missing filter references can change which public posts appear.
 
+[Classic menu import](CLASSIC-MENUS.md) creates review-only private navigation snapshots in addition to preserving source rows. It never selects a new live header. Avatar block `userId` fields follow remapped authors; missing explicit references do not fall back to the administrator.
+
 ## Reassign reviewed bylines
 
 WordPress [WP-CLI import](https://developer.wordpress.org/cli/commands/import/) offers author mapping. This port instead preserves untrusted identities as disabled subscribers and makes each transfer **after** import a separate local decision. Matching an email address or display name never grants a login or links a privileged account.

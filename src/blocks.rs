@@ -1,4 +1,5 @@
 //! Bounded reader for WordPress comment-delimited block markup. Never processes PHP.
+mod author;
 mod query_loop;
 use crate::{
     auth::Role,
@@ -6,7 +7,7 @@ use crate::{
     error::{Fault, Result},
     media,
     posts::{self, Post},
-    terms, users,
+    terms,
     web::{Ctx, Http, ok},
 };
 use axum::response::Response;
@@ -98,7 +99,12 @@ const DYNAMIC: &[&str] = &[
     "site-tagline",
     "post-title",
     "post-date",
+    "post-author",
     "post-author-name",
+    "post-author-biography",
+    "avatar",
+    "post-navigation-link",
+    "post-comments-link",
     "post-featured-image",
     "post-excerpt",
     "post-terms",
@@ -394,14 +400,15 @@ impl<'a, 'b> Renderer<'a, 'b> {
                     );
                 }
             }
-            "post-author-name" if p.author > 0 => {
-                let u = users::get(c.db, p.author)?;
-                s = if yes(&a["isLink"]) {
-                    link(&format!("{}/author/{}/", c.base, u.slug), &u.name)
-                } else {
-                    esc(&u.name)
-                }
+            "post-author" | "post-author-name" | "post-author-biography" | "avatar" => {
+                s = author::profile(c, p, k, a)?;
             }
+            "post-navigation-link"
+                if rows.is_none() && self.refs.first().is_none_or(|id| *id == p.id) =>
+            {
+                s = author::adjacent(c, p, a)?;
+            }
+            "post-comments-link" => s = author::comments_link(c, p, a)?,
             "post-featured-image" => s = media::featured(c, p.featured)?,
             "post-excerpt" => s = p.summary(),
             "post-terms" if p.id > 0 => {
@@ -425,8 +432,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 self.nested(p.id, &p.kind, p, depth)?;
             }
             "post-comments-count" => {
-                let n:i64=c.db.query_row("SELECT COUNT(*) FROM wp_comments WHERE comment_post_ID=? AND comment_approved='approved'",[p.id],|r|r.get(0))?;
-                s = n.to_string();
+                s = crate::comments::approved_count(c.db, p.id)?.to_string();
             }
             "read-more" => s = link(&p.link(c)?, a["content"].as_str().unwrap_or("Read more")),
             "latest-posts" | "page-list" => {
@@ -503,7 +509,14 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 s.push_str("</ul>");
             }
             "latest-comments" => {
-                let mut st=c.db.prepare("SELECT comment_ID,comment_post_ID,comment_author,substr(comment_content,1,480) FROM wp_comments JOIN wp_posts ON wp_posts.ID=comment_post_ID WHERE comment_approved='approved' AND post_status='publish' AND post_type IN ('post','page') AND NOT EXISTS(SELECT 1 FROM post_passwords WHERE post_id=wp_posts.ID) ORDER BY comment_date DESC,comment_ID DESC LIMIT ?")?;
+                let mut st = c.db.prepare(&format!(
+                    "SELECT comment_ID,comment_post_ID,comment_author,substr(comment_content,1,480)
+                     FROM {} JOIN wp_posts ON wp_posts.ID=comment_post_ID
+                     WHERE comment_approved='approved' AND post_status='publish' AND post_type IN ('post','page')
+                     AND NOT EXISTS(SELECT 1 FROM post_passwords WHERE post_id=wp_posts.ID)
+                     ORDER BY comment_date DESC,comment_ID DESC LIMIT ?",
+                    crate::comments::DISCUSSION
+                ))?;
                 let mut cursor = st.query([number(&a["commentsToShow"], 5).clamp(1, 20)])?;
                 s.push_str(r#"<ol class="wp-block-latest-comments">"#);
                 while let Some(r) = cursor.next()? {
@@ -748,6 +761,7 @@ pub(crate) fn remap(
         let kind = cap[2].trim_start_matches("core/");
         let keys: &[(&str, &str)] = match kind {
             "block" | "navigation" => &[("ref", "post")],
+            "avatar" => &[("userId", "user")],
             "image" | "audio" | "video" | "file" | "cover" => &[("id", "post")],
             "media-text" => &[("mediaId", "post")],
             "gallery" => &[("ids", "post")],

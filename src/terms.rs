@@ -1,14 +1,30 @@
 use crate::{
     auth::Role,
-    data::{Data, Page, positive, slug},
+    data::{Data, positive, slug},
     db,
     error::{Fault, Result},
-    query::{self, Filter},
-    web::{Ctx, Http, created, ok, paged},
+    posts,
+    web::{Ctx, Http, created, ok},
 };
 use axum::response::Response;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
+
+mod collection;
+pub(crate) use collection::listing_many;
+
+fn post_types<'a>(c: &'a Ctx, tax: &str) -> impl Iterator<Item = &'a str> {
+    matches!(tax, "category" | "post_tag")
+        .then_some("post")
+        .into_iter()
+        .chain(
+            c.registry
+                .taxonomies
+                .get(tax)
+                .into_iter()
+                .flat_map(|spec| spec.types.iter().map(String::as_str)),
+        )
+}
 
 pub fn route_name(tax: &str) -> &str {
     match tax {
@@ -23,7 +39,9 @@ pub fn path_name(tax: &str) -> &str {
         other => other,
     }
 }
-const COLUMNS: &str = "t.term_id,t.name,t.slug,x.taxonomy,x.description,x.parent,(SELECT count(*) FROM wp_term_relationships r JOIN wp_posts p ON p.ID=r.object_id WHERE r.term_taxonomy_id=x.term_taxonomy_id AND p.post_status='publish')";
+const COLUMNS: &str = "t.term_id,t.name,t.slug,x.taxonomy,x.description,x.parent,
+    (SELECT count(*) FROM wp_term_relationships r JOIN wp_posts p ON p.ID=r.object_id
+     WHERE r.term_taxonomy_id=x.term_taxonomy_id AND p.post_status='publish') AS published_count";
 const FROM: &str = "wp_terms t JOIN wp_term_taxonomy x ON x.term_id=t.term_id";
 pub struct Term {
     pub id: i64,
@@ -47,10 +65,31 @@ impl Term {
         })
     }
     pub fn json(&self, c: &Ctx) -> Value {
-        let mut v = json!({"id":self.id,"count":self.count,"description":self.description,"link":format!("{}/{}/{}/",c.base,path_name(&self.tax),self.slug),"name":self.name,"slug":self.slug,"taxonomy":self.tax,"meta":{},
-            "_links":{"self":[{"href":format!("{}/wp-json/wp/v2/{}/{}",c.base,route_name(&self.tax),self.id)}],"collection":[{"href":format!("{}/wp-json/wp/v2/{}",c.base,route_name(&self.tax))}]}});
+        let api = format!("{}/wp-json/wp/v2", c.base);
+        let endpoint = route_name(&self.tax);
+        let collection = format!("{api}/{endpoint}");
+        let mut links = json!({
+            "self":[{"href":format!("{collection}/{}",self.id)}],
+            "collection":[{"href":collection}],
+            "about":[{"href":format!("{api}/taxonomies/{}",self.tax)}]
+        });
+        let related = post_types(c, &self.tax)
+            .map(|kind| json!({"href":format!("{api}/{}?{endpoint}={}",posts::endpoint(kind),self.id)}))
+            .collect::<Vec<_>>();
+        if !related.is_empty() {
+            links["wp:post_type"] = Value::Array(related);
+        }
+        let mut v = json!({
+            "id":self.id,"count":self.count,"description":self.description,
+            "link":format!("{}/{}/{}/",c.base,path_name(&self.tax),self.slug),
+            "name":self.name,"slug":self.slug,"taxonomy":self.tax,"meta":{},"_links":links
+        });
         if c.registry.hierarchical(&self.tax) {
-            v["parent"] = json!(self.parent)
+            v["parent"] = json!(self.parent);
+            if self.parent > 0 && self.parent != self.id {
+                v["_links"]["up"] =
+                    json!([{"href":format!("{collection}/{}",self.parent),"embeddable":true}]);
+            }
         }
         v
     }
@@ -69,42 +108,6 @@ pub fn by_slug(db: &Connection, tax: &str, name: &str) -> Result<Option<i64>> {
 }
 pub fn listing(c: &Ctx, tax: &str, q: &Data) -> Result<(i64, Vec<Term>)> {
     listing_many(c, vec![tax.to_owned()], q)
-}
-pub(crate) fn listing_many(c: &Ctx, taxes: Vec<String>, q: &Data) -> Result<(i64, Vec<Term>)> {
-    if taxes.is_empty() {
-        return Ok((0, vec![]));
-    }
-    let mut filter = Filter::default();
-    filter.any("x.taxonomy IN ({})", taxes);
-    filter.ids(q, "t.term_id")?;
-    filter.any("t.slug IN ({})", q.list("slug")?);
-    filter.search(q.text("search", ""), &["t.slug", "t.name"])?;
-    if q.has("parent") {
-        filter.one("x.parent=?", q.number("parent", 0)?)
-    }
-    if q.has("post") {
-        filter.one("EXISTS(SELECT 1 FROM wp_term_relationships r JOIN wp_posts p ON p.ID=r.object_id WHERE r.term_taxonomy_id=x.term_taxonomy_id AND p.post_status='publish' AND r.object_id=?)",q.number("post",0)?)
-    }
-    if q.flag("hide_empty", false)? {
-        filter.clause("EXISTS(SELECT 1 FROM wp_term_relationships r JOIN wp_posts p ON p.ID=r.object_id WHERE r.term_taxonomy_id=x.term_taxonomy_id AND p.post_status='publish')")
-    }
-    let mode = q.text("orderby", "name");
-    let order = match mode {
-        "include" => filter.explicit_order("t.term_id", q.ids("include")?)?,
-        "include_slugs" => filter.explicit_order("t.slug", q.list("slug")?)?,
-        _ => {
-            let col = match mode {
-                "id" => "t.term_id",
-                "name" => "t.name COLLATE NOCASE",
-                "slug" => "t.slug",
-                "description" => "x.description",
-                "count" => "7",
-                _ => return Err(Fault::bad("Invalid orderby.")),
-            };
-            format!("{col} {},t.term_id", query::direction(q, "asc")?)
-        }
-    };
-    filter.page(c.db, COLUMNS, FROM, &order, Page::new(q)?, Term::row)
 }
 pub fn relationships(db: &Connection, id: i64, tax: &str) -> Result<Vec<i64>> {
     let mut s=db.prepare("SELECT x.term_id FROM wp_term_relationships r JOIN wp_term_taxonomy x USING(term_taxonomy_id) WHERE r.object_id=? AND x.taxonomy=? ORDER BY r.term_order,x.term_id")?;
@@ -200,25 +203,12 @@ pub fn route(c: &Ctx, r: &Http, tax: &str, rest: &[&str]) -> Result<Response> {
     }
     let id = rest.first().map(|s| positive(s)).transpose()?;
     if r.read() {
-        if r.q.only("context", &["view", "embed", "edit"], "view")? == "edit" {
-            c.require(Role::Editor)?;
-        }
-        if let Some(id) = id {
-            return Ok(ok(r.q.project(crate::rest::contextual(
-                &r.q,
-                "term",
-                get(c.db, tax, id)?.json(c),
-            ))?));
-        }
-        let (total, list) = listing(c, tax, &r.q)?;
-        return paged(
-            &r.q,
-            Page::new(&r.q)?,
-            total,
-            list.iter()
-                .map(|t| crate::rest::contextual(&r.q, "term", t.json(c)))
-                .collect(),
-        );
+        // Resolve the post's visibility, totals, page and parent embeds against
+        // one SQLite read snapshot without reserving the site writer lock.
+        let snapshot = c.db.unchecked_transaction()?;
+        let response = collection::read(c, r, tax, id)?;
+        snapshot.commit()?;
+        return Ok(response);
     }
     c.require(Role::Editor)?;
     db::atomic(c.db, || {

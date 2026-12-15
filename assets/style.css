@@ -94,6 +94,12 @@ legend {font-weight:600;font-size:.9rem}
 .prose figcaption {color:var(--muted);font:.85rem/1.5 var(--sans)}
 .comments,.reply {max-width:43rem;margin:3rem auto;padding-top:2rem;border-top:1px solid var(--rule)}
 .comments article {padding:1.2rem 0}
+.comments .comment-list,.comments .children {list-style:none;margin:0;padding:0}
+.comments .children {border-inline-start:1px solid var(--rule);padding-inline-start:clamp(.55rem,3vw,1.5rem)}
+.comments .comment {overflow-wrap:anywhere}
+.comments .comment-body:target {border-inline-start:3px solid var(--accent);padding-inline-start:.75rem}
+.comments .comment-reply-link,#cancel-comment-reply-link {font-size:.9rem;font-weight:600}
+.comments .comment-navigation {display:flex;flex-wrap:wrap;gap:.5rem 1.5rem}
 .comments time,.reply p {font-size:.85rem;color:var(--muted)}
 .reply form {display:grid;gap:1rem;margin-top:1.5rem}
 .reply button {justify-self:start}
@@ -147,6 +153,15 @@ th {font-size:.8rem;color:var(--muted);background:#fbfcfc}
 td a {font-weight:600}
 td button,.photos button {padding:.35rem .55rem;font-size:.85rem}
 .editor-grid {grid-template-columns:minmax(0,2.2fr) minmax(16rem,1fr);align-items:start}
+.bulk-controls {display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;padding:.75rem 0 1rem}
+.bulk-controls [role=status] {font-size:.9rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.bulk-controls label:not(.check) {display:flex;align-items:center;gap:.65rem;white-space:nowrap}
+.bulk-controls select {width:auto}
+@media(max-width:620px){.bulk-controls label:not(.check){width:100%;flex-wrap:wrap}.bulk-controls select{width:100%}}
+.bulk-controls button:disabled {cursor:not-allowed;opacity:.6}
+.bulk-controls + .table-scroll td:first-child {width:1%;min-width:0;text-align:center}
+.bulk-controls + .table-scroll tr:has([data-bulk-row]:checked) {background:var(--tint)}
+.bulk-error {display:block;color:#8b251a;font-weight:500;margin-top:.25rem;overflow-wrap:anywhere}
 .editor-grid input[name=title] {font-size:1.5rem;font-weight:600}
 .editor-grid textarea[name=content] {font:1rem/1.65 ui-monospace,Consolas,monospace}
 .photos {grid-template-columns:repeat(auto-fill,minmax(15rem,1fr))}
@@ -207,3 +222,24 @@ td button,.photos button {padding:.35rem .55rem;font-size:.85rem}
 .wp-block-query-pagination a,.wp-block-query-pagination .current {display:inline-flex;gap:.4rem;align-items:center;justify-content:center;min-height:2.2rem;min-width:2.2rem}
 .wp-block-query-pagination .current {background:var(--accent);color:var(--accent-text,#fff);font-weight:600;border-radius:.25rem}
 .wp-block-query-total {font-variant-numeric:tabular-nums}
+.wp-block-post-author {display:flex;gap:1rem;align-items:flex-start;margin-block:1.75rem}
+.wp-block-post-author__content {min-width:0;overflow-wrap:anywhere}
+.wp-block-post-author__content p {margin:0}
+.wp-block-post-author__byline,.wp-block-post-author__bio {color:var(--muted);font-size:.9em}
+.wp-block-post-author__name {font-weight:700}
+.wp-block-avatar__image {display:inline-grid;place-items:center;inline-size:var(--avatar-size,48px);block-size:var(--avatar-size,48px);border-radius:50%;background:var(--accent);color:var(--accent-text,#fff);font:700 calc(var(--avatar-size,48px) * .36)/1 system-ui,sans-serif}
+.wp-block-avatar__link {display:inline-block;text-decoration:none}
+.wp-block-avatar__image.is-size-24 {--avatar-size:24px}
+.wp-block-avatar__image.is-size-32 {--avatar-size:32px}
+.wp-block-avatar__image.is-size-40 {--avatar-size:40px}
+.wp-block-avatar__image.is-size-48 {--avatar-size:48px}
+.wp-block-avatar__image.is-size-64 {--avatar-size:64px}
+.wp-block-avatar__image.is-size-80 {--avatar-size:80px}
+.wp-block-avatar__image.is-size-96 {--avatar-size:96px}
+.wp-block-avatar__image.is-size-128 {--avatar-size:128px}
+.wp-block-avatar__image.is-size-160 {--avatar-size:160px}
+.wp-block-post-navigation-link {display:flex;align-items:center;gap:.4em;flex-wrap:wrap;margin-block:.6rem}
+.wp-block-post-navigation-link.post-navigation-link-next {justify-content:end}
+.has-text-align-center {text-align:center}
+.has-text-align-left {text-align:left}
+.has-text-align-right {text-align:right}

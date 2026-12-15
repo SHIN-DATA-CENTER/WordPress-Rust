@@ -402,7 +402,15 @@ fn settings(
             "blogname" if !val.trim().is_empty() && val.len() <= 250 => Some(val.into()),
             "blogdescription" if val.len() <= 4096 => Some(val.into()),
             "permalink_structure" if permalink::validate(val).is_ok() => Some(val.into()),
-            "posts_per_page" | "posts_per_rss"
+            "thread_comments" | "page_comments" if matches!(val, "0" | "1" | "") => {
+                Some(if val == "1" { "1".into() } else { "0".into() })
+            }
+            "thread_comments_depth"
+                if val.parse::<usize>().is_ok_and(|i| (2..=10).contains(&i)) =>
+            {
+                Some(val.into())
+            }
+            "posts_per_page" | "posts_per_rss" | "comments_per_page"
                 if val.parse::<usize>().is_ok_and(|i| (1..=100).contains(&i)) =>
             {
                 Some(val.into())

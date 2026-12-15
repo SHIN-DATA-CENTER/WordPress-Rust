@@ -1,19 +1,39 @@
 use crate::{
     auth::Role,
-    data::{Data, Page, email, esc, iso, link, positive},
+    data::{Data, Page, email, iso, link, positive},
     db,
     error::{Fault, Result},
     posts,
     query::{self, Filter},
     users,
-    web::{Ctx, Http, created, ok, paged, redirect},
+    web::{Ctx, Http, created, ok, paged},
 };
 use axum::response::Response;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 
-const FIELDS: &str = "c.comment_ID,c.comment_post_ID,c.comment_parent,c.comment_author,c.comment_author_email,c.comment_author_url,c.comment_date,c.comment_content,c.comment_approved,coalesce(c.user_id,0)";
-const FROM: &str = "wp_comments c JOIN wp_posts p ON p.ID=c.comment_post_ID";
+mod threads;
+pub use threads::requested_html;
+
+// Approval alone does not make editor notes, reactions, or plugin records
+// (e.g. order notes) public. Leave them intact for round-trip migration.
+pub(crate) const DISCUSSION: &str =
+    "(SELECT * FROM wp_comments WHERE comment_type IN ('', 'comment', 'pingback', 'trackback'))";
+pub(crate) fn approved_count(db: &Connection, post: i64) -> Result<i64> {
+    Ok(db.query_row(
+        &format!("SELECT count(*) FROM {DISCUSSION} WHERE comment_post_ID=? AND comment_approved='approved'"),
+        [post],
+        |r| r.get(0),
+    )?)
+}
+const FIELDS: &str = "c.comment_ID,c.comment_post_ID,c.comment_parent,c.comment_author,c.comment_author_email,c.comment_author_url,c.comment_date,c.comment_content,c.comment_approved,coalesce(c.user_id,0),coalesce(nullif(c.comment_type,''),'comment'),coalesce(a.comment_ID,0)";
+fn joined() -> String {
+    format!(
+        "{DISCUSSION} c JOIN wp_posts p ON p.ID=c.comment_post_ID
+        LEFT JOIN {DISCUSSION} a ON a.comment_ID=c.comment_parent AND a.comment_ID<>c.comment_ID
+        AND a.comment_post_ID=c.comment_post_ID AND a.comment_approved='approved'"
+    )
+}
 pub struct Comment {
     pub id: i64,
     pub post: i64,
@@ -25,6 +45,8 @@ pub struct Comment {
     pub content: String,
     pub status: String,
     pub user: i64,
+    kind: String,
+    public_parent: i64,
 }
 impl Comment {
     fn row(r: &Row) -> rusqlite::Result<Self> {
@@ -39,11 +61,18 @@ impl Comment {
             content: r.get(7)?,
             status: r.get(8)?,
             user: r.get(9)?,
+            kind: r.get(10)?,
+            public_parent: r.get(11)?,
         })
     }
     fn json(&self, c: &Ctx, edit: bool) -> Result<Value> {
-        let mut v = json!({"id":self.id,"post":self.post,"parent":self.parent,"author":self.user,"author_name":self.name,"author_url":self.url,"date":c.clock.zone.local_iso(&self.date)?,"date_gmt":iso(&self.date),
-            "content":{"rendered":posts::render(&self.content)},"link":format!("{}/?p={}#comment-{}",c.base,self.post,self.id),"status":self.status,"type":"comment","meta":{},
+        let parent = if edit {
+            self.parent
+        } else {
+            self.public_parent
+        };
+        let mut v = json!({"id":self.id,"post":self.post,"parent":parent,"author":self.user,"author_name":self.name,"author_url":self.url,"date":c.clock.zone.local_iso(&self.date)?,"date_gmt":iso(&self.date),
+            "content":{"rendered":posts::render(&self.content)},"link":format!("{}/?p={}#comment-{}",c.base,self.post,self.id),"status":self.status,"type":self.kind,"meta":{},
             "_links":{"self":[{"href":format!("{}/wp-json/wp/v2/comments/{}",c.base,self.id)}]}});
         if edit {
             v["author_email"] = json!(self.email);
@@ -54,7 +83,7 @@ impl Comment {
 }
 fn get(db: &Connection, id: i64) -> Result<Comment> {
     db.query_row(
-        &format!("SELECT {FIELDS} FROM {FROM} WHERE c.comment_ID=?"),
+        &format!("SELECT {FIELDS} FROM {} WHERE c.comment_ID=?", joined()),
         [id],
         Comment::row,
     )
@@ -75,7 +104,19 @@ pub fn listing(c: &Ctx, q: &Data) -> Result<(i64, Vec<Comment>)> {
     f.any("c.comment_post_ID IN ({})", q.ids("post")?);
     f.any("c.user_id IN ({})", q.ids("author")?);
     if q.has("parent") {
-        f.one("c.comment_parent=?", q.number("parent", 0)?)
+        let check = if q.text("context", "view") == "edit" {
+            "c.comment_parent=?"
+        } else {
+            "coalesce(a.comment_ID,0)=?"
+        };
+        f.one(check, q.number("parent", 0)?)
+    }
+    if q.has("type") {
+        match q.text("type", "") {
+            "comment" => f.clause("c.comment_type IN ('', 'comment')"),
+            "pingback" | "trackback" => f.one("c.comment_type=?", q.text("type", "").to_owned()),
+            _ => return Err(Fault::bad("Unsupported discussion type.")),
+        }
     }
     f.search(
         q.text("search", ""),
@@ -101,7 +142,7 @@ pub fn listing(c: &Ctx, q: &Data) -> Result<(i64, Vec<Comment>)> {
     f.page(
         c.db,
         FIELDS,
-        FROM,
+        &joined(),
         &format!("c.comment_date {dir},c.comment_ID {dir}"),
         Page::new(q)?,
         Comment::row,
@@ -127,6 +168,9 @@ pub(crate) fn embedded_replies(c: &Ctx, id: i64) -> Result<Vec<Value>> {
         .collect()
 }
 pub fn create(c: &Ctx, d: &Data) -> Result<Comment> {
+    if d.has("type") && d.text("type", "") != "comment" {
+        return Err(Fault::bad("Only comments can be posted."));
+    }
     let post = posts::by_id(c.db, d.number("post", 0)?)?;
     if !c.registry.public(&post.kind)
         || post.status != "publish"
@@ -136,11 +180,8 @@ pub fn create(c: &Ctx, d: &Data) -> Result<Comment> {
         return Err(Fault::denied());
     }
     let parent = d.number("parent", 0)?;
-    if parent != 0 {
-        let p = get(c.db, parent)?;
-        if p.post != post.id || p.status != "approved" {
-            return Err(Fault::bad("Invalid parent comment."));
-        }
+    if parent != 0 && !threads::can_reply(c, post.id, parent)? {
+        return Err(Fault::bad("Invalid parent comment."));
     }
     let content = d.required("content", 65535)?;
     let (name, mail, url, id) = if let Some(a) = &c.user {
@@ -188,11 +229,7 @@ pub fn submit_form(c: &Ctx, r: &Http) -> Result<Response> {
     ] {
         d.set(dest, r.body.text(src, ""))
     }
-    let comment = db::atomic(c.db, || create(c, &d))?;
-    redirect(&format!(
-        "{}/?p={}#comment-{}",
-        c.prefix, comment.post, comment.id
-    ))
+    db::atomic(c.db, || threads::submitted(c, &create(c, &d)?))
 }
 pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
     if parts.len() > 1 {
@@ -237,8 +274,9 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
             let prior = get(c.db, id)?;
             if r.is_delete() && r.q.flag("force", false)? {
                 c.db.execute(
-                    "UPDATE wp_comments SET comment_parent=? WHERE comment_parent=?",
-                    params![prior.parent, id],
+                    &format!("UPDATE wp_comments SET comment_parent=? WHERE comment_ID IN (
+                        SELECT comment_ID FROM {DISCUSSION} WHERE comment_parent=? AND comment_post_ID=?)"),
+                    params![prior.parent, id,prior.post],
                 )?;
                 c.db.execute("DELETE FROM wp_comments WHERE comment_ID=?", [id])?;
                 return Ok(ok(json!({"deleted":true,"previous":prior.json(c,true)?})));
@@ -269,37 +307,5 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
     })
 }
 pub fn public_html(c: &Ctx, p: &posts::Post) -> Result<String> {
-    let mut q = Data::default();
-    q.set("post", p.id);
-    q.set("order", "asc");
-    q.set("per_page", 100);
-    let (_, comments) = listing(c, &q)?;
-    let mut out = String::new();
-    if !comments.is_empty() {
-        out.push_str("<section class=\"comments\"><h2>Comments</h2>")
-    }
-    for comment in &comments {
-        out.push_str(&format!(
-            "<article id=\"comment-{}\"><strong>{}</strong> <time>{}</time>{}</article>",
-            comment.id,
-            esc(&comment.name),
-            esc(&c.clock.datetime(&comment.date)?),
-            posts::render(&comment.content)
-        ))
-    }
-    if !comments.is_empty() {
-        out.push_str("</section>")
-    }
-    if p.comments == "open" {
-        let identity = if let Some(a) = &c.user {
-            format!(
-                "<input type=hidden name=_wpnonce value=\"{}\">",
-                esc(&a.nonce)
-            )
-        } else {
-            "<label>Name<input name=author required maxlength=120></label><label>Email (not published)<input name=email type=email required></label>".to_owned()
-        };
-        out.push_str(&format!("<section class=\"reply\"><h2>Leave a reply</h2><form method=post action=\"{}/wp-comments-post.php\"><input type=hidden name=comment_post_ID value=\"{}\">{}<label>Comment<textarea rows=4 name=comment required></textarea></label><p>Comments may be held for moderation.</p><button>Post comment</button></form></section>",c.prefix,p.id,identity))
-    }
-    Ok(out)
+    requested_html(c, p, &Data::default())
 }

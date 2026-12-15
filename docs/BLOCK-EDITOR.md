@@ -4,6 +4,8 @@ The original [WordPress 7.2](https://github.com/WordPress/WordPress/tree/7.2) br
 
 [Date blocks, archives and calendars](OPERATIONS.md#timezones-and-publication-dates) honor the site timezone. The editor displays the publishing timezone explicitly; scheduling is not tied to the browser’s local time.
 
+[Author and article blocks](AUTHOR-BLOCKS.md) cover public bylines, local initials, previous/next links and approved discussion counts. [Bulk list edits](BULK-ADMIN.md) keep separately saved working copies intact.
+
 ## Paginated query loops
 
 On a post or page, save this source to display two public posts at a time:

@@ -126,7 +126,7 @@ impl Links {
         }
         Ok(())
     }
-    fn rewrite(&self, raw: &str, report: &mut Report) -> Option<String> {
+    pub(super) fn rewrite(&self, raw: &str, report: &mut Report) -> Option<String> {
         if raw.is_empty() || raw.len() > 8192 || raw.contains(['\\', '\0', '\r', '\n']) {
             return None;
         }

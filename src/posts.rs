@@ -685,10 +685,20 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
     Ok(current)
 }
 pub fn remove(c: &Ctx, kind: &str, id: i64, force: bool) -> Result<Value> {
+    remove_checked(c, kind, id, force, &Data::default())
+}
+fn remove_checked(c: &Ctx, kind: &str, id: i64, force: bool, query: &Data) -> Result<Value> {
     let p = get(c.db, kind, id)?;
     let actor = c.actor()?;
     if !p.editable(actor) {
         return Err(Fault::denied());
+    }
+    // Check after edit permissions and inside the route's write transaction,
+    // before any side effect. Older clients can still omit the precondition.
+    if matches!(kind, "post" | "page") && query.number("version", p.version)? != p.version {
+        return Err(Fault::conflict(
+            "This post has changed. Reload before deleting.",
+        ));
     }
     let previous = p.json(c, true, false)?;
     clear_navigation(c.db, &p)?;
@@ -860,11 +870,12 @@ pub fn route(c: &Ctx, r: &Http, kind: &str, parts: &[&str]) -> Result<Response> 
     }
     db::atomic(c.db, || {
         if r.is_delete() {
-            return Ok(ok(remove(
+            return Ok(ok(remove_checked(
                 c,
                 kind,
                 id.ok_or_else(Fault::not_found)?,
                 r.q.flag("force", false)?,
+                &r.q,
             )?));
         }
         let value = save(c, kind, id, &r.body)?.json(c, true, false)?;

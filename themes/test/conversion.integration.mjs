@@ -10,7 +10,8 @@ import { mkdtempDisposableSync, readFileSync, mkdirSync, writeFileSync } from 'n
 import { build } from '../build.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const program=resolve(root,'target','debug',process.platform==='win32'?'wordpress-rust.exe':'wordpress-rust');
+const program=process.env.WPR_BIN || resolve(root,process.env.CARGO_TARGET_DIR || 'target','debug',
+  process.platform==='win32'?'wordpress-rust.exe':'wordpress-rust');
 const fixtures=[
   'ipsum','twentyten','twentyeleven','twentytwelve','twentythirteen',
   'twentyfourteen','twentyfifteen','twentysixteen','twentyseventeen',

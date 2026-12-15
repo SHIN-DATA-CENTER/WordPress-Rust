@@ -199,7 +199,7 @@ impl Item {
     fn from_post(c: &Ctx, p: Post, summary_only: bool) -> Result<Self> {
         let url = p.link(c)?;
         let replies = if p.comments == "open" {
-            let count=c.db.query_row("SELECT count(*) FROM wp_comments WHERE comment_post_ID=? AND comment_approved='approved'",[p.id],|r|r.get(0))?;
+            let count = comments::approved_count(c.db, p.id)?;
             Some((xml(&replies_link(&url)), count))
         } else {
             None

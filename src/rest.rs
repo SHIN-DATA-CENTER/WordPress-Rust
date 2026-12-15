@@ -183,6 +183,16 @@ pub fn settings(c: &Ctx) -> Result<Value> {
     ] {
         result[name] = json!(c.opt(name, "0")? == "1")
     }
+    // WordPress 7.2 defaults, including older Rust sites with no stored selection.
+    result["thread_comments"] = json!(c.opt("thread_comments", "1")? == "1");
+    result["page_comments"] = json!(c.opt("page_comments", "0")? == "1");
+    for (name, default) in [("thread_comments_depth", "5"), ("comments_per_page", "50")] {
+        result[name] = json!(
+            c.opt(name, default)?
+                .parse::<i64>()
+                .map_err(Fault::internal)?
+        );
+    }
     crate::media::branding::describe(c, &mut result, false)?;
     Ok(result)
 }
@@ -201,7 +211,12 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                 {
                     db::set(c.db, key, text)?
                 }
-                "posts_per_page" | "posts_per_rss" if (1..=100).contains(&d.number(key, 0)?) => {
+                "thread_comments_depth" if (2..=10).contains(&d.number(key, 0)?) => {
+                    db::set(c.db, key, &d.number(key, 0)?.to_string())?
+                }
+                "posts_per_page" | "posts_per_rss" | "comments_per_page"
+                    if (1..=100).contains(&d.number(key, 0)?) =>
+                {
                     db::set(c.db, key, &d.number(key, 0)?.to_string())?
                 }
                 "start_of_week" if (0..=6).contains(&d.number(key, -1)?) => {
@@ -231,7 +246,8 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                     }
                     db::set(c.db, key, &id.to_string())?
                 }
-                "comment_moderation" | "blog_public" | "users_can_register" | "rss_use_excerpt" => {
+                "thread_comments" | "page_comments" | "comment_moderation" | "blog_public"
+                | "users_can_register" | "rss_use_excerpt" => {
                     db::set(c.db, key, if d.flag(key, false)? { "1" } else { "0" })?
                 }
                 "language" if matches!(text, "en_US" | "ja") => db::set(c.db, "WPLANG", text)?,

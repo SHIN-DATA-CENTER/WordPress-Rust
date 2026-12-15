@@ -157,32 +157,174 @@
     return String(s).replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => ({ amp:'&',lt:'<',gt:'>',quot:'"','#39':"'" })[name]);
   }
   const contentKinds = { post:['posts','post','Posts'], page:['pages','page','Pages'], wp_block:['blocks','pattern','Patterns'], wp_navigation:['navigation','menu','Navigation'] };
+  // Never expose permanent deletion in this menu. The endpoint still checks the
+  // session nonce, role and ownership for each selected version independently.
+  function listActions(trash) {
+    if (trash) return new Map([['restore','Restore as draft']]);
+    const actions = new Map([['draft','Change to draft'],['pending','Submit for review']]);
+    if (canPublish) {
+      actions.set('private','Make private');
+      actions.set('publish','Publish');
+    }
+    actions.set('trash','Move to trash');
+    return actions;
+  }
+  function bulkControls(actions) {
+    return `<div class="bulk-controls" role="group" aria-label="Bulk actions">
+      <label class="check"><input type="checkbox" data-bulk-all>Select visible</label>
+      <span role="status" data-bulk-count></span>
+      ${select('bulk_action','Bulk action',[['','Choose an action'],...actions],'')}
+      <button type="button" data-bulk-apply disabled>Apply</button>
+      <button type="button" class="outline" data-bulk-clear disabled>Clear selection</button>
+    </div>`;
+  }
+  function bindBulk(rows, actions, run) {
+    const all = panel.querySelector('[data-bulk-all]');
+    const choice = panel.querySelector('[name="bulk_action"]');
+    const count = panel.querySelector('[data-bulk-count]');
+    const apply = panel.querySelector('[data-bulk-apply]');
+    const clear = panel.querySelector('[data-bulk-clear]');
+    const checks = [...panel.querySelectorAll('[data-bulk-row]')];
+    const selected = () => rows.filter((p,i) => checks[i].checked);
+    function sync() {
+      const n = selected().length;
+      all.checked = n === rows.length;
+      all.indeterminate = n > 0 && n < rows.length;
+      count.textContent = n+' of '+rows.length+' selected';
+      clear.disabled = !n;
+      apply.disabled = !n || !actions.has(choice.value);
+    }
+    function choose(checked) {
+      for (const box of checks) box.checked = checked;
+      sync();
+    }
+    for (const box of checks) box.addEventListener('change',sync);
+    choice.addEventListener('change',sync);
+    all.addEventListener('change',() => choose(all.checked));
+    clear.addEventListener('click',() => { choose(false); all.focus(); });
+    apply.addEventListener('click',() => {
+      const op = choice.value, items = selected();
+      if (items.length && actions.has(op)) act(() => run(op,items,actions.get(op)));
+    });
+    sync();
+  }
   async function posts() {
     const type=page==='custom_posts' ? params.get('post_type') : Object.keys(contentKinds).find(key=>contentKinds[key][0]===page);
     const details=await get('types/'+encodeURIComponent(type));
     const endpoint=details.rest_base;
     const heading=details.name;
     const canView=type!=='wp_navigation' && type!=='wp_block';
+    const managed = page === 'posts' || page === 'pages';
     const status = params.get('post_status') || 'any';
     const search = params.get('s') || '';
-    const { data, count, pages } = await call(url(endpoint, { context: 'edit', per_page: 20, page: params.get('paged') || 1, status, search, _fields: 'id,title,status,modified,link' }));
+    const fields = 'id,title,status,modified,link' + (managed ? ',version,parent' : '');
+    const { data, count, pages } = await call(url(endpoint, { context: 'edit', per_page: 20, page: params.get('paged') || 1, status, search, _fields: fields }));
     const statuses = [['any','All'],['publish','Published'],['draft','Draft'],['pending','Pending review'],['future','Scheduled'],['private','Private'],['trash','Trash']];
-    panel.innerHTML = intro(heading + ' (' + count + ')',(details.archive?link(details.archive,'View archive ↗'):'')+link(editUrl(type),'+ Add new','button')) +
-      `<form class="filter" method="get"><input type="hidden" name="post_type" value="${e(type)}">
-      ${select('post_status','Status',statuses,status)}${input('s','Search',search,'search')}<button class="outline">Filter</button></form>` +
-      table(['Title','Status','Last change',''],data.map(p => row([
-        p.status === 'trash' ? e(p.title.raw) : link(editUrl(type,p.id),p.title.raw || '(untitled)'),
-        pill(p.status),e(shortDate(p.modified)),
-        p.status === 'trash' ? button('restore:'+p.id,'Restore')+' '+button('purge:'+p.id,'Delete permanently','danger') :
-          (canView ? link(p.link,'View')+' ': '')+button('trash:'+p.id,'Trash','danger')
-      ]))) + nav(pages);
-    handle(async (op,id) => {
-      if (op === 'restore') await call(endpoint + '/' + id,{ status:'draft' });
-      if (op === 'purge' || op === 'trash') {
-        if (!confirm(op === 'purge' ? 'Permanently delete this item?' : 'Move this item to the trash?')) return;
-        await call(endpoint + '/' + id + (op === 'purge' ? '?force=true':''),undefined,'DELETE');
+    let busy = false;
+    const removed = new Set();
+    // Keep the original page on partial failure: refreshing after every write
+    // could move the failed rows off screen or silently adopt a newer version.
+    function draw(errors = new Map()) {
+      const rows = data.filter(p => !removed.has(p.id));
+      const bulk = managed && rows.length && rows.every(p => (p.status === 'trash') === (status === 'trash'));
+      const actions = listActions(status === 'trash');
+      const total = count-removed.size;
+      const last = removed.size ? Math.max(1, Math.ceil(total/20)) : pages;
+      const refresh = new URLSearchParams(params);
+      if (Number(params.get('paged')) > last) refresh.set('paged',last);
+      panel.innerHTML = intro(heading + ' (' + total + ')',(details.archive?link(details.archive,'View archive ↗'):'')+link(editUrl(type),'+ Add new','button')) +
+        `<form class="filter" method="get"><input type="hidden" name="post_type" value="${e(type)}">
+        ${select('post_status','Status',statuses,status)}${input('s','Search',search,'search')}<button class="outline">Filter</button></form>` +
+        (removed.size ? `<p>${link(url(admin+'edit.php',refresh),'Refresh the filtered list')}</p>` : '') +
+        (bulk ? bulkControls(actions) : '') +
+        table([...(bulk ? ['Select'] : []),'Title','Status','Last change','Actions'],rows.map(p => {
+          const name = p.title.raw || '(untitled)';
+          const error = errors.get(p.id);
+          const check = `<input type="checkbox" data-bulk-row="${p.id}" aria-label="${e('Select '+name+' (#'+p.id+')')}"${error ? ` checked aria-describedby="bulk-error-${p.id}"` : ''}>`;
+          return row([
+            ...(bulk ? [check] : []),
+            (p.status === 'trash' ? e(name) : link(editUrl(type,p.id),name)) +
+              (error ? `<small id="bulk-error-${p.id}" class="bulk-error">${e(error)}</small>` : ''),
+            pill(p.status),e(shortDate(p.modified)),
+            p.status === 'trash' ? button('restore:'+p.id,'Restore')+' '+button('purge:'+p.id,'Delete permanently','danger') :
+              (canView ? link(p.link,'View')+' ': '')+button('trash:'+p.id,'Trash','danger')
+          ]);
+        })) + (Number(params.get('paged')) > last ? '' : nav(last));
+      if (bulk) bindBulk(rows, actions, batch);
+    }
+    function guard(p) {
+      if (!managed) return {};
+      if (!Number.isSafeInteger(p.id) || p.id < 1 || !Number.isSafeInteger(p.version) || p.version < 1)
+        throw new Error('Missing or invalid item version. Reload this list.');
+      return {version:p.version};
+    }
+    async function change(p,op) {
+      const resource = endpoint+'/'+p.id;
+      const version = guard(p);
+      // Never send autosave_id, content, passwords or local timestamps.
+      if (op === 'trash') return (await call(managed ? url(resource,version) : resource,undefined,'DELETE')).data;
+      return (await call(resource,{status:op==='restore'?'draft':op,...version})).data;
+    }
+    async function batch(op,items,label) {
+      if (busy) return;
+      const object = items.length === 1 ? type : page;
+      if (!confirm(`${label}: ${items.length} selected ${object}?\nThis changes saved versions only. Working copies stay separate.`)) return;
+      busy = true;
+      panel.setAttribute('aria-busy','true');
+      for (const control of panel.querySelectorAll('button, input, select')) control.disabled = true;
+      const failed = new Map();
+      let changed = 0, skipped = 0, scheduled = 0;
+      try {
+        const pending = new Map(items.map(p => [p.id,p]));
+        while (pending.size) {
+          // Restoring a child before a selected parent fails parent validation.
+          const next = pending.values().next().value;
+          const p = op === 'restore' && type === 'page'
+            ? [...pending.values()].find(item => !pending.has(item.parent)) || next : next;
+          pending.delete(p.id);
+          if (op === p.status) { skipped++; continue; }
+          try {
+            const saved = await change(p,op);
+            const expected = op === 'restore' ? 'draft' : op;
+            const future = op === 'publish' && saved?.status === 'future';
+            if (saved?.id !== p.id || !Number.isSafeInteger(saved.version) || saved.version <= p.version ||
+                (saved.status !== expected && !future))
+              throw new Error('Result not confirmed. Refresh before retrying.');
+            if (future) scheduled++;
+            p.version = saved.version;
+            p.status = saved.status;
+            p.modified = saved.modified ?? p.modified;
+            p.link = saved.link ?? p.link;
+            if (op === 'trash' || op === 'restore' || (status !== 'any' && !status.split(',').includes(p.status)))
+              removed.add(p.id);
+            changed++;
+          } catch (err) {
+            failed.set(p.id, err.message || 'Request failed. Refresh before retrying.');
+          }
+        }
+      } finally {
+        busy = false;
+        draw(failed);
+        panel.setAttribute('aria-busy','false');
       }
-      await posts();
+      show(`${changed} updated · ${skipped} already matched · ${failed.size} failed.` +
+        (scheduled ? ` ${scheduled} scheduled for a future date.` : '') +
+        (failed.size ? ' Failed items remain selected. Review the messages below.' : ''), failed.size > 0);
+      (panel.querySelector('[data-bulk-row]:checked') || panel.querySelector('[data-bulk-all]') || panel.querySelector('[name="s"]'))?.focus();
+    }
+    draw();
+    handle(async (op,id) => {
+      const item = data.find(p => String(p.id) === id);
+      if (busy || !item || removed.has(item.id)) return;
+      const allowed = item.status === 'trash' ? ['restore','purge'] : ['trash'];
+      if (!allowed.includes(op)) return;
+      if (op !== 'restore' && !confirm(op === 'purge' ? 'Permanently delete this item?' : 'Move this item to the trash?')) return;
+      busy = true;
+      try {
+        if (op === 'purge') await call(url(endpoint+'/'+id,{force:true,...guard(item)}),undefined,'DELETE');
+        else await change(item,op);
+        await posts();
+      } finally { busy = false; }
     });
   }
   let editorBundle, unmount;
@@ -568,6 +710,10 @@
       ${input('page_on_front',t('Homepage ID (0 = none)'),s.page_on_front,'number','min="0"')}
       ${input('page_for_posts',t('Posts page ID (0 = none)'),s.page_for_posts,'number','min="0"')}
       ${select('default_comment_status',t('Comments on new posts'),[['open',t('Open')],['closed',t('Closed')]],s.default_comment_status)}
+      ${select('thread_comments',t('Threaded comments'),[[true,t('Enable replies')],[false,t('Flat list')]],s.thread_comments)}
+      ${input('thread_comments_depth',t('Maximum levels'),s.thread_comments_depth,'number','min="2" max="10" required')}
+      ${select('page_comments',t('Comment pages'),[[true,t('Custom page size')],[false,t('Up to 100 per page')]],s.page_comments)}
+      ${input('comments_per_page',t('Comments per page'),s.comments_per_page,'number','min="1" max="100" required')}
       ${select('comment_moderation',t('Comment moderation'),[[true,t('Require approval')],[false,t('Publish immediately')]],s.comment_moderation)}
       ${select('users_can_register',t('Subscriber registration'),[[false,t('Registration closed')],[true,t('Open (no email verification)')]],s.users_can_register)}
       ${select('blog_public',t('Search engines'),[[true,t('Allow indexing')],[false,t('Discourage indexing')]],s.blog_public)}
