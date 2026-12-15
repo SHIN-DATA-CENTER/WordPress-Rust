@@ -29,6 +29,20 @@ wordpress-rust export new-site.xml
 - UTF-8 WXR 1.2 only; 64 MiB XML, 1,000,000 XML nodes, no DTD. Image input up to 10 MiB, 16 million pixels, 8192 per side. Archive large sites in tested batches; relationships can only resolve to records already present or in the same batch. The current exporter loads XML into memory. Date defaults, absent parents, unknown types, unresolved media and ID collisions need review.
 - This does not transfer WordPress settings, arbitrary plugin tables, mail queues, executable code, account passwords, revision records or active sessions. For a native clone, prefer the SQLite backup command and a separate verification copy. For rollback, stop the process and use a separate protected data directory with the verified backup as `main.sqlite`; do not overwrite the live SQLite file or mix stale WAL sidecars.
 
+## Recover missing originals
+
+An ordinary import rerun does not repair a missing file. To fill **pending attachment records only** after WXR or SQL import, stop writers, take a verified backup and select the same destination `WP_DATA_DIR` and `WP_SITE`. Use a new private staging directory containing only `uploads/` and the intended originals at their exact `_wp_attached_file` relative paths. No URLs are fetched. Use trusted media, no links or junctions, at most 512 files, 10 MiB per file, 64 MiB total. Do not modify the directory during a run.
+
+```text
+wordpress-rust reconcile-attachments DIR --prepare https://old.example.test
+wordpress-rust reconcile-attachments DIR --dry-run
+wordpress-rust reconcile-attachments DIR --apply MANIFEST_SHA256
+```
+
+Use the exact source identity from the original import. Preparation creates a new `manifest.json`. Review its destination, source and remapped IDs, paths, lengths, MIME and SHA-256 digests. The second command validates the files and rolls the transaction back. If approved, pass the reviewed manifest digest, **not a path**, as the final argument. Hashes pin the reviewed bytes; they do not authenticate their sender. A changed file or mapping, ambiguous pending record or invalid media rejects the batch. A matching prior receipt skips an already recovered private original.
+
+All restored media remain **private**: a missing public file cannot be distinguished from one that was private or protected on the source. No published text, parent links, featured image references or embedded URLs are rewritten by this repair. Only after a separate review of an individual public file, an editor with permission can query `GET /wp-json/wp/v2/media/{local_id}?context=edit` and submit authenticated `POST /wp-json/wp/v2/media/{local_id}` with `{"status":"inherit","version":CURRENT_VERSION}`. This makes that file publicly available **independently of its parent**. Do not do this for protected files.
+
 ## Portable media bundles
 
 Ordinary WordPress [WXR exports](https://developer.wordpress.org/cli/commands/export/) describe attachments, not the files. To move articles **with local originals** between two Rust sites, use the following private directory format. It is not a WordPress ZIP, plugin, or encrypted backup. The XML includes nonpublic text and may include personal data or sensitive post metadata. Keep exports outside document roots and source control, restrict the parent folder to the operator, and use a private transfer channel.

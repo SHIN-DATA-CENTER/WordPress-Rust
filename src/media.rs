@@ -332,7 +332,11 @@ pub fn featured(c: &Ctx, id: i64) -> Result<String> {
     }
     let value =
         c.db.query_row(
-            "SELECT filename,alt_text,width,height FROM media WHERE attachment=? AND width>0 AND height>0",
+            "SELECT m.filename,m.alt_text,m.width,m.height FROM media m
+             JOIN wp_posts p ON p.ID=m.attachment
+             WHERE m.attachment=? AND m.width>0 AND m.height>0
+               AND p.post_type='attachment' AND p.post_status='inherit'
+               AND NOT EXISTS(SELECT 1 FROM post_passwords WHERE post_id=p.ID)",
             [id],
             |row| {
                 Ok((

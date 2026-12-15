@@ -15,6 +15,7 @@ use wordpress_rust::{
 const HELP: &str = "wordpress-rust [serve|install|site-list|network SUBCOMMAND|cron|check|upgrade-db NEW_BACKUP_FILE|user SUBCOMMAND|plugin SUBCOMMAND|theme SUBCOMMAND|backup TARGET|export FILE|export-bundle NEW_DIR|verify-bundle DIR|import-bundle DIR [--dry-run]|import-mysql FILE [--prefix wp_] [--source-url URL] [--uploads DIR] [--settings] [--dry-run]|import FILE [--dry-run] [--uploads DIR]|help]
 Offline: version | package-runtime NEW_DIR | verify-runtime DIR
 Inventory: plugin-inventory wxr FILE | plugin-inventory mysql FILE [--prefix wp_]
+wordpress-rust reconcile-attachments DIR [--prepare SOURCE_URL | --dry-run | --apply MANIFEST_SHA256]
 Configuration: WP_DATA_DIR (var), WP_LISTEN (127.0.0.1:8787), WP_ORIGIN (http://127.0.0.1:8787).
 Installation: set WP_TITLE, WP_ADMIN_USER, WP_ADMIN_EMAIL and WP_ADMIN_PASSWORD.
 Optional: WP_SITE=slug for an isolated /sites/slug/ site, WP_EMPTY=1 for no samples.
@@ -219,6 +220,10 @@ async fn execute() -> Result<()> {
                 serde_json::to_string_pretty(&report).map_err(Fault::internal)?
             );
         }
+        "reconcile-attachments" => wordpress_rust::attachment_recovery::command(
+            &db::open(&path, false)?,
+            &args.collect::<Vec<_>>(),
+        )?,
         "export" => {
             let out = args.next().ok_or_else(|| Fault::bad("Use export FILE."))?;
             if args.next().is_some() {

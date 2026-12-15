@@ -680,7 +680,10 @@ impl Import<'_> {
         if !thumb.is_empty() {
             if let Some(local) = self.mapped("post", &thumb)?
                 && self.db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM media WHERE attachment=? AND width>0 AND height>0)",
+                    "SELECT EXISTS(SELECT 1 FROM media m JOIN wp_posts p ON p.ID=m.attachment
+                       WHERE m.attachment=? AND m.width>0 AND m.height>0
+                         AND p.post_type='attachment' AND p.post_status='inherit'
+                         AND NOT EXISTS(SELECT 1 FROM post_passwords WHERE post_id=p.ID))",
                     [local],
                     |r| r.get::<_, bool>(0),
                 )?

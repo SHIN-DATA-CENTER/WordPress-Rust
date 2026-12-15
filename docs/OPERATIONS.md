@@ -31,8 +31,14 @@ Public subscriber registration is disabled by default. When enabled in Settings,
 See [REST client examples](REST.md) for discovery, filters, paging, linked resources, search, envelopes and method overrides.
 
 - Submit `log` and `pwd` to `/wp-login.php`. The browser uses an opaque HttpOnly cookie. Authenticated REST requests additionally need `X-WP-Nonce`; the admin client gets its nonce from the authenticated shell. REST reads with only the cookie are deliberately treated as anonymous.
-- To connect a trusted REST client, generate an application password in **My profile**. Use HTTP Basic over HTTPS; the application password is shown once and cannot mint additional application passwords. Revoke it from the same screen. Never use the interactive account password in a client script.
+- To connect a trusted REST client, generate a named [application password](https://developer.wordpress.org/rest-api/using-the-rest-api/authentication/#basic-authentication-with-application-passwords) in **My profile**. Use the account username and application password with HTTP Basic over HTTPS. No browser cookie or REST nonce is required for that client. An application password has the account's REST permissions, not its own limited role, so use a dedicated account with the lowest role the client needs. Never use the interactive account password in a client script, or pass any credential in a URL.
 - The server intentionally listens only on a loopback address. Set the exact public origin when testing behind a separately provisioned encrypted reverse proxy. Do not serve the checkout via PHP or as a static folder. This is a development build, not a hardened production deployment.
+
+### Managing application passwords
+
+The owner can create and list credentials in **My profile** or via `POST` and `GET /wp-json/wp/v2/users/me/application-passwords`. Supply a new `name` when creating one. The password is shown only at creation; the server stores a digest. `GET` and `DELETE` on `…/application-passwords/{uuid}` show metadata or revoke one named credential. These operations require the owner's browser session with its REST nonce, not a Basic credential. Other administrators cannot manage that owner's individual application passwords through these routes. Operators can revoke all of a user's credentials with the local `user revoke LOGIN` command; this also ends the user's interactive sessions. Role changes and password resets likewise revoke the user's application passwords.
+
+Treat `last_used` as approximate: it updates after successful authentication, no more than once a day per credential. No source IP is recorded for the credential. Unlike the [upstream API](https://developer.wordpress.org/rest-api/reference/application-passwords/), this port does not yet expose `app_id`, `last_ip`, the introspection and rename endpoints, or bulk REST revocation. Rotate by creating a second named credential, switching the client, then deleting the old one.
 
 ## Timezones and publication dates
 

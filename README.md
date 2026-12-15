@@ -81,6 +81,8 @@ wordpress-rust backup PATH        新規ファイルに DB をバックアップ
 
 MySQL / MariaDB の既存 SQL ダンプは [オフライン移行ガイド](docs/MYSQL-IMPORT.md) の `import-mysql` を利用できます。DB サーバーに直接接続せず、ローカルファイルから読み取り、Rust 版の SQLite に取り込みます。実行前に `--dry-run` で件数・未対応項目を確認してください。
 
+後から入手した添付ファイルは [reconcile-attachments](docs/MIGRATION.md#recover-missing-originals) で照合・ドライラン後に復旧できます。復旧時に自動公開はしません。
+
 Rust 版同士では [WXR と添付ファイルをまとめた移行](docs/MIGRATION.md#portable-media-bundles) ができます。`export-bundle NEW_DIR` → `verify-bundle DIR` → 移行先で `import-bundle DIR --dry-run`。件数と未解決リンクを確認し、問題なければ `--dry-run` を外します。非公開本文や個人情報を含み、暗号化されません。DB の完全な複製には `backup` を使ってください。
 
 WordPress のエクスポート形式 WXR 1.2 を対象とした [ドライラン・移行・再出力手順](docs/MIGRATION.md) を用意しています。既存ユーザーの認証は引き継がず、外部画像は取りに行きません。添付ファイルはローカルコピーを明示してください。画像・一部音声動画・PDF の取り扱いは [メディア運用ガイド](docs/OPERATIONS.md#media-library) を参照。アップロードしたファイル自体は公開されるので、非公開情報は入れないでください。
@@ -92,7 +94,7 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 node --check assets/admin.js
-node --test tests/admin-shortcuts.test.mjs
+node --test tests/admin-shortcuts.test.mjs tests/admin-locale.test.mjs
 node --check assets/editor.js
 ```
 
