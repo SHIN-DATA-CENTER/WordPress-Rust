@@ -1,0 +1,318 @@
+use crate::{
+    comments,
+    data::{Data, Page, esc, iso, positive, rfc2822},
+    error::{Fault, Result},
+    media,
+    posts::{self, Post},
+    terms, users,
+    web::{Ctx, Http, content, html},
+};
+use axum::{http::HeaderValue, response::Response};
+use rusqlite::OptionalExtension;
+use std::fmt::Write as _;
+
+fn public_page(c: &Ctx, title: &str, main: &str) -> Result<Response> {
+    let site = esc(&c.opt("blogname", "WordPress")?);
+    let desc = esc(&c.opt("blogdescription", "")?);
+    let theme = esc(&c.opt("stylesheet", "paper")?);
+    let lang = if c.opt("WPLANG", "en_US")? == "ja" {
+        "ja"
+    } else {
+        "en"
+    };
+    let root = &c.prefix;
+    let mut nav = String::new();
+    let mut q = Data::default();
+    q.set("orderby", "menu_order");
+    q.set("order", "asc");
+    q.set("per_page", 8);
+    q.set("parent", 0);
+    for p in posts::listing(c, "page", &q)?.1 {
+        write!(nav, "<a href=\"{}\">{}</a>", esc(&p.link(c)), esc(&p.title)).unwrap();
+    }
+    let title = if title.is_empty() {
+        site.clone()
+    } else {
+        format!("{} · {site}", esc(title))
+    };
+    let robots = if c.opt("blog_public", "1")? == "0" {
+        "<meta name=robots content=\"noindex,nofollow\">"
+    } else {
+        ""
+    };
+    let page = format!(
+        r##"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title><meta name="description" content="{desc}">{robots}
+<link href="{root}/assets/style.css" rel="stylesheet"><link rel="alternate" type="application/rss+xml" href="{root}/feed/"><link rel="https://api.w.org/" href="{root}/wp-json/">
+</head><body class="site {theme}"><a class="skip" href="#content">Skip to content</a>
+<header class="mast"><a class="wordmark" href="{root}/">{site}</a><nav aria-label="Pages">{nav}<a href="{root}/feed/">RSS ↗</a></nav></header>
+<main id="content">{main}</main>
+<footer class="foot"><div><strong>{site}</strong><p>{desc}</p><a href="{root}/wp-admin/">Site admin</a></div>
+<form method="get" action="{root}/" role="search"><label>Search<input name="s" type="search" placeholder="Find a story" required></label><button>Go</button></form></footer>
+</body></html>"##
+    );
+    let mut resp = html(page);
+    if let Ok(value) = HeaderValue::from_str(&format!(
+        "<{}/wp-json/>; rel=\"https://api.w.org/\"",
+        c.base
+    )) {
+        resp.headers_mut().insert("link", value);
+    }
+    Ok(resp)
+}
+fn tags(c: &Ctx, p: &Post) -> Result<String> {
+    let mut out = String::new();
+    for tax in ["category", "post_tag"] {
+        for id in terms::relationships(c.db, p.id, tax)? {
+            let term = terms::get(c.db, tax, id)?;
+            write!(
+                out,
+                "<a class=\"term\" href=\"{}/{}/{}/\">{}{}</a>",
+                c.prefix,
+                terms::path_name(tax),
+                esc(&term.slug),
+                if tax == "post_tag" { "#" } else { "" },
+                esc(&term.name)
+            )
+            .unwrap();
+        }
+    }
+    Ok(out)
+}
+fn byline(c: &Ctx, p: &Post) -> Result<String> {
+    let author = users::get(c.db, p.author)?;
+    Ok(format!(
+        "<p class=\"byline\"><time datetime=\"{}Z\">{}</time><span>•</span><a href=\"{}/author/{}/\">{}</a></p>",
+        iso(&p.date),
+        esc(p.date.split(' ').next().unwrap_or("")),
+        c.prefix,
+        esc(&author.slug),
+        esc(&author.name)
+    ))
+}
+fn single(c: &Ctx, p: Post) -> Result<Response> {
+    if !p.visible(c) || !matches!(p.kind.as_str(), "page" | "post") || p.status == "trash" {
+        return Err(Fault::not_found());
+    }
+    let title = esc(&p.title);
+    let banner = if p.status != "publish" {
+        "<p class=\"badge\">Private preview</p>"
+    } else {
+        ""
+    };
+    let byline = if p.kind == "post" {
+        byline(c, &p)?
+    } else {
+        String::new()
+    };
+    let replies = if p.status == "publish" {
+        comments::public_html(c, &p)?
+    } else {
+        String::new()
+    };
+    let markup = format!(
+        r#"<article class="single">{banner}<div class="tags">{}</div><h1>{title}</h1>{byline}{}<div class="prose">{}</div>{replies}</article>"#,
+        tags(c, &p)?,
+        media::featured(c, p.featured)?,
+        posts::render(&p.content)
+    );
+    public_page(c, &p.title, &markup)
+}
+fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str) -> Result<Response> {
+    let page = Page::new(q)?;
+    let (total, mut list) = posts::listing(c, kind, q)?;
+    if page.n > 1 && page.n > page.pages(total) {
+        return Err(Fault::not_found());
+    }
+    if path == "/" && !q.has("search") {
+        list.sort_by_key(|p| !p.sticky)
+    }
+    let mut markup = format!(
+        "<header class=\"intro\"><h1>{}</h1><span>{total:02}</span></header><div class=\"stories\">",
+        esc(label)
+    );
+    if list.is_empty() {
+        markup.push_str("<p>Nothing to display yet.</p>")
+    }
+    for p in list {
+        let href = esc(&p.link(c));
+        write!(markup,r#"<article class="story">{}<div><div class="tags">{}</div><h2><a href="{href}">{}</a></h2>{}<div class="summary">{}</div><a class="more" href="{href}">Continue reading <span aria-hidden="true">↗</span></a></div></article>"#,media::featured(c,p.featured)?,tags(c,&p)?,esc(&p.title),byline(c,&p)?,p.summary()).unwrap();
+    }
+    markup.push_str("</div><nav class=\"pagination\" aria-label=\"Pagination\">");
+    for (n, text) in [(page.n - 1, "← Newer"), (page.n + 1, "Older →")] {
+        if n > 0 && n <= page.pages(total) {
+            let mut params = url::form_urlencoded::Serializer::new(String::new());
+            params.append_pair("paged", &n.to_string());
+            if q.has("search") {
+                params.append_pair("s", q.text("search", ""));
+            }
+            write!(
+                markup,
+                "<a href=\"{}{}?{}\">{text}</a>",
+                c.prefix,
+                esc(path),
+                esc(&params.finish())
+            )
+            .unwrap();
+        }
+    }
+    markup.push_str("</nav>");
+    public_page(c, label, &markup)
+}
+fn feeds(c: &Ctx, atom: bool) -> Result<Response> {
+    let site = esc(&c.opt("blogname", "")?);
+    let desc = esc(&c.opt("blogdescription", "")?);
+    let base = esc(&c.base);
+    let mut q = Data::default();
+    q.set("per_page", c.opt("posts_per_rss", "10")?);
+    let posts = posts::listing(c, "post", &q)?.1;
+    let mut text = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
+    if atom {
+        let updated = posts
+            .first()
+            .map(|p| iso(&p.modified))
+            .unwrap_or_else(|| iso(&crate::data::now()));
+        write!(text,r#"<feed xmlns="http://www.w3.org/2005/Atom"><id>{base}/</id><title>{site}</title><link rel="self" href="{base}/feed/atom/"/><link href="{base}/"/><updated>{updated}Z</updated>"#).unwrap();
+    } else {
+        write!(text,r#"<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>{site}</title><description>{desc}</description><link>{base}/</link>"#).unwrap();
+    }
+    for p in posts {
+        let title = esc(&p.title);
+        let url = esc(&p.link(c));
+        let guid = esc(&p.guid);
+        let body = esc(&posts::render(&p.content));
+        if atom {
+            let author = esc(&users::get(c.db, p.author)?.name);
+            write!(text,r#"<entry><title>{title}</title><id>{guid}</id><link href="{url}"/><author><name>{author}</name></author><updated>{}Z</updated><published>{}Z</published><content type="html">{body}</content></entry>"#,iso(&p.modified),iso(&p.date)).unwrap();
+        } else {
+            write!(text,r#"<item><title>{title}</title><link>{url}</link><guid isPermaLink="false">{guid}</guid><pubDate>{}</pubDate><description>{}</description><content:encoded>{body}</content:encoded></item>"#,rfc2822(&p.date)?,esc(&p.summary())).unwrap()
+        }
+    }
+    text.push_str(if atom { "</feed>" } else { "</channel></rss>" });
+    Ok(content(
+        if atom {
+            "application/atom+xml; charset=utf-8"
+        } else {
+            "application/rss+xml; charset=utf-8"
+        },
+        text,
+    ))
+}
+fn sitemap(c: &Ctx) -> Result<Response> {
+    if c.opt("blog_public", "1")? == "0" {
+        return Err(Fault::not_found());
+    }
+    let mut text = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>{}/</loc></url>"#,
+        esc(&c.base)
+    );
+    let mut statement=c.db.prepare("SELECT post_name,post_modified FROM wp_posts WHERE post_status='publish' AND post_type IN ('post','page') ORDER BY ID LIMIT 49999")?;
+    let mut rows = statement.query([])?;
+    while let Some(r) = rows.next()? {
+        write!(
+            text,
+            "<url><loc>{}/{}/</loc><lastmod>{}Z</lastmod></url>",
+            esc(&c.base),
+            esc(&r.get::<_, String>(0)?),
+            iso(&r.get::<_, String>(1)?)
+        )
+        .unwrap()
+    }
+    text.push_str("</urlset>");
+    Ok(content("application/xml; charset=utf-8", text))
+}
+pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
+    let mut q = Data::default();
+    q.set("per_page", c.opt("posts_per_page", "10")?);
+    q.set("page", r.q.number("paged", 1)?);
+    let path = r.path.trim_matches('/');
+    if path.is_empty() {
+        if r.q.has("feed") {
+            return feeds(c, r.q.text("feed", "") == "atom");
+        }
+        if r.q.has("s") {
+            let s = r.q.text("s", "");
+            q.set("search", s);
+            return archive(c, &q, &format!("Search: {s}"), "any", "/");
+        }
+        if r.q.has("p") || r.q.has("page_id") {
+            return single(
+                c,
+                posts::by_id(c.db, r.q.number("p", r.q.number("page_id", 0)?)?)?,
+            );
+        }
+        if r.q.has("attachment_id") {
+            let id = r.q.number("attachment_id", 0)?;
+            let p = posts::get(c.db, "attachment", id)?;
+            if p.status != "inherit" {
+                return Err(Fault::not_found());
+            }
+            return public_page(
+                c,
+                &p.title,
+                &format!(
+                    "<article class=\"single\"><h1>{}</h1>{}{}</article>",
+                    esc(&p.title),
+                    media::featured(c, id)?,
+                    posts::render(&p.excerpt)
+                ),
+            );
+        }
+        if c.opt("show_on_front", "posts")? == "page"
+            && let Ok(id) = positive(&c.opt("page_on_front", "0")?)
+            && let Ok(p) = posts::get(c.db, "page", id)
+            && p.status == "publish"
+        {
+            return single(c, p);
+        }
+        return archive(c, &q, "Latest stories", "post", "/");
+    }
+    let parts: Vec<_> = path.split('/').collect();
+    match parts.as_slice() {
+        ["feed"] | ["feed", "rss2"] | ["rss"] | ["rss2"] => feeds(c, false),
+        ["feed", "atom"] | ["atom"] => feeds(c, true),
+        ["wp-sitemap.xml"] | ["sitemap.xml"] => sitemap(c),
+        ["robots.txt"] => Ok(content(
+            "text/plain; charset=utf-8",
+            if c.opt("blog_public", "1")? == "0" {
+                "User-agent: *\nDisallow: /\n".to_owned()
+            } else {
+                format!(
+                    "User-agent: *\nDisallow: {}/wp-admin/\nSitemap: {}/wp-sitemap.xml\n",
+                    c.prefix, c.base
+                )
+            },
+        )),
+        ["page", number] => {
+            q.set("page", positive(number)?);
+            archive(c, &q, "Latest stories", "post", "/")
+        }
+        [t @ ("category" | "tag"), slug] => {
+            let tax = if *t == "category" {
+                "category"
+            } else {
+                "post_tag"
+            };
+            let id = terms::by_slug(c.db, tax, slug)?.ok_or_else(Fault::not_found)?;
+            let term = terms::get(c.db, tax, id)?;
+            q.set(terms::route_name(tax), id);
+            archive(c, &q, &term.name, "post", &r.path)
+        }
+        ["author", slug] => {
+            let (id,name):(i64,String)=c.db.query_row("SELECT ID,display_name FROM wp_users u WHERE user_nicename=? AND EXISTS(SELECT 1 FROM wp_posts p WHERE p.post_author=u.ID AND p.post_status='publish' AND p.post_type='post')",[slug],|row|Ok((row.get(0)?,row.get(1)?))).optional()?.ok_or_else(Fault::not_found)?;
+            q.set("author", id);
+            archive(c, &q, &name, "post", &r.path)
+        }
+        [name] => {
+            let p = posts::by_slug(c.db, name)?;
+            if p.kind == "page"
+                && c.opt("show_on_front", "posts")? == "page"
+                && c.opt("page_for_posts", "0")? == p.id.to_string()
+            {
+                return archive(c, &q, &p.title, "post", &r.path);
+            }
+            single(c, p)
+        }
+        _ => Err(Fault::not_found()),
+    }
+}

@@ -1,0 +1,287 @@
+use crate::{
+    auth::Role,
+    comments,
+    data::{Page, email},
+    db,
+    error::{Fault, Result},
+    posts, terms, users,
+    web::{Ctx, Http, ok, paged},
+};
+use axum::{http::HeaderValue, response::Response};
+use serde_json::{Value, json};
+
+const ENDPOINTS: &[&str] = &[
+    "posts",
+    "pages",
+    "media",
+    "blocks",
+    "navigation",
+    "users",
+    "comments",
+    "categories",
+    "tags",
+    "settings",
+    "themes",
+    "types",
+    "taxonomies",
+    "statuses",
+    "search",
+];
+fn methods(route: &str) -> Vec<&'static str> {
+    let mut result = vec!["GET"];
+    if !matches!(
+        route,
+        "types" | "taxonomies" | "statuses" | "search" | "themes" | ""
+    ) {
+        result.extend(["POST", "PUT", "PATCH"])
+    }
+    if matches!(
+        route,
+        "posts"
+            | "pages"
+            | "media"
+            | "blocks"
+            | "navigation"
+            | "users"
+            | "comments"
+            | "categories"
+            | "tags"
+    ) {
+        result.push("DELETE")
+    }
+    result
+}
+fn index(c: &Ctx, namespace: bool) -> Result<Value> {
+    let mut routes = json!({});
+    for &ep in ENDPOINTS {
+        let name = format!("/wp/v2/{ep}");
+        routes[&name] = json!({"namespace":"wp/v2","methods":methods(ep).into_iter().filter(|m|*m!="DELETE").collect::<Vec<_>>(),"_links":{"self":[{"href":format!("{}/wp-json{}",c.base,name)}]}});
+        if methods(ep).contains(&"DELETE") {
+            routes[format!("{name}/(?P<id>[\\d]+)")] =
+                json!({"namespace":"wp/v2","methods":methods(ep)})
+        }
+    }
+    if namespace {
+        return Ok(json!({"namespace":"wp/v2","routes":routes}));
+    }
+    Ok(
+        json!({"name":c.opt("blogname","")?,"description":c.opt("blogdescription","")?,"url":c.base,"home":c.base,
+        "gmt_offset":0,"timezone_string":"UTC","namespaces":["wp/v2"],"authentication":{},"routes":routes,
+        "site_icon":0,"site_icon_url":"","_links":{"help":[{"href":"https://developer.wordpress.org/rest-api/"}]}}),
+    )
+}
+pub fn settings(c: &Ctx) -> Result<Value> {
+    c.require(Role::Administrator)?;
+    let mut result = json!({"url":c.base,"timezone":"UTC","language":c.opt("WPLANG","en_US")?,"theme":c.opt("stylesheet","paper")?});
+    for (name, option) in [
+        ("title", "blogname"),
+        ("description", "blogdescription"),
+        ("email", "admin_email"),
+        ("date_format", "date_format"),
+        ("time_format", "time_format"),
+        ("default_comment_status", "default_comment_status"),
+        ("default_ping_status", "default_ping_status"),
+        ("show_on_front", "show_on_front"),
+    ] {
+        result[name] = json!(c.opt(option, "")?)
+    }
+    for name in [
+        "posts_per_page",
+        "start_of_week",
+        "default_category",
+        "page_on_front",
+        "page_for_posts",
+    ] {
+        result[name] = json!(c.opt(name, "0")?.parse::<i64>().map_err(Fault::internal)?)
+    }
+    for name in ["comment_moderation", "blog_public"] {
+        result[name] = json!(c.opt(name, "0")? == "1")
+    }
+    Ok(result)
+}
+fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
+    c.require(Role::Administrator)?;
+    db::atomic(c.db, || {
+        let d = &r.body;
+        for (key, raw) in &d.0 {
+            let text = raw.as_str().unwrap_or("");
+            match key.as_str() {
+                "title" => db::set(c.db, "blogname", d.required(key, 250)?)?,
+                "description" if text.len() <= 512 => db::set(c.db, "blogdescription", text)?,
+                "email" if email(text) => db::set(c.db, "admin_email", text)?,
+                "default_comment_status" | "default_ping_status"
+                    if matches!(text, "open" | "closed") =>
+                {
+                    db::set(c.db, key, text)?
+                }
+                "posts_per_page" if (1..=100).contains(&d.number(key, 0)?) => {
+                    db::set(c.db, key, &d.number(key, 0)?.to_string())?
+                }
+                "start_of_week" if (0..=6).contains(&d.number(key, -1)?) => {
+                    db::set(c.db, key, &d.number(key, -1)?.to_string())?
+                }
+                "default_category" => {
+                    let term = terms::get(c.db, "category", d.number(key, 0)?)?;
+                    db::set(c.db, key, &term.id.to_string())?;
+                }
+                "show_on_front" if matches!(text, "posts" | "page") => db::set(c.db, key, text)?,
+                "page_on_front" | "page_for_posts" => {
+                    let id = d.number(key, 0)?;
+                    if id != 0 && posts::get(c.db, "page", id)?.status != "publish" {
+                        return Err(Fault::bad("Choose a published page."));
+                    }
+                    db::set(c.db, key, &id.to_string())?
+                }
+                "comment_moderation" | "blog_public" => {
+                    db::set(c.db, key, if d.flag(key, false)? { "1" } else { "0" })?
+                }
+                "language" if matches!(text, "en_US" | "ja") => db::set(c.db, "WPLANG", text)?,
+                "date_format" | "time_format" if text.len() <= 40 => db::set(c.db, key, text)?,
+                "theme" if matches!(text, "paper" | "midnight") => {
+                    db::set(c.db, "stylesheet", text)?
+                }
+                "timezone" if text == "UTC" => {}
+                "_wpnonce" => {}
+                _ => {
+                    return Err(Fault::bad(format!(
+                        "Unsupported or invalid setting: {key}."
+                    )));
+                }
+            }
+        }
+        let front = c.opt("page_on_front", "0")?;
+        let blog = c.opt("page_for_posts", "0")?;
+        if c.opt("show_on_front", "posts")? == "page" && (front == "0" || front == blog) {
+            return Err(Fault::bad("Select a distinct published front page."));
+        }
+        Ok(ok(settings(c)?))
+    })
+}
+fn dictionary(c: &Ctx, ep: &str) -> Result<Value> {
+    let mut dict = json!({});
+    match ep {
+        "statuses" => {
+            for (id, label) in [
+                ("publish", "Published"),
+                ("draft", "Draft"),
+                ("pending", "Pending Review"),
+                ("private", "Private"),
+                ("future", "Scheduled"),
+                ("trash", "Trash"),
+                ("inherit", "Inherited"),
+            ] {
+                if id != "publish" && !c.at_least(Role::Contributor) {
+                    continue;
+                }
+                dict[id] = json!({"name":label,"slug":id,"public":id=="publish","private":id=="private","protected":matches!(id,"draft"|"pending"|"future"),"internal":matches!(id,"inherit"|"trash"),"queryable":id=="publish","show_in_list":id!="inherit"})
+            }
+        }
+        "taxonomies" => {
+            for (id, label) in [("category", "Categories"), ("post_tag", "Tags")] {
+                dict[id] = json!({"name":label,"slug":id,"description":"","hierarchical":id=="category","rest_base":terms::route_name(id),"rest_namespace":"wp/v2","types":["post"],"visibility":{"public":true,"show_ui":true}})
+            }
+        }
+        "types" => {
+            for (id, label) in [
+                ("post", "Posts"),
+                ("page", "Pages"),
+                ("attachment", "Media"),
+                ("wp_block", "Patterns"),
+                ("wp_navigation", "Navigation"),
+            ] {
+                if id.starts_with("wp_") && !c.at_least(Role::Editor) {
+                    continue;
+                }
+                dict[id] = json!({"name":label,"slug":id,"description":"","hierarchical":id=="page","rest_base":posts::endpoint(id),"rest_namespace":"wp/v2","taxonomies":if id=="post"{vec!["category","post_tag"]}else{vec![]},"has_archive":false})
+            }
+        }
+        _ => return Err(Fault::not_found()),
+    }
+    Ok(dict)
+}
+fn search(c: &Ctx, r: &Http) -> Result<Response> {
+    if r.q.text("type", "post") != "post" {
+        return Err(Fault::bad("Only post search is available."));
+    }
+    let kind = r.q.only("subtype", &["any", "post", "page"], "any")?;
+    let mut q = r.q.clone();
+    q.set("status", "publish");
+    let (total, list) = posts::listing(c, &kind, &q)?;
+    let data=list.into_iter().map(|p|json!({"id":p.id,"title":p.title,"url":p.link(c),"type":"post","subtype":p.kind,
+        "_links":{"self":[{"href":format!("{}/wp-json/wp/v2/{}/{}",c.base,posts::endpoint(&p.kind),p.id),"embeddable":true}]}})).collect();
+    paged(&r.q, Page::new(&q)?, total, data)
+}
+fn themes(c: &Ctx, key: Option<&str>) -> Result<Response> {
+    c.require(Role::Editor)?;
+    let active = c.opt("stylesheet", "paper")?;
+    let all=[("paper","Paper"),("midnight","Midnight")].into_iter().map(|(id,title)|json!({
+        "stylesheet":id,"template":id,"name":{"raw":title,"rendered":title},"status":if id==active{"active"}else{"inactive"},
+        "version":env!("CARGO_PKG_VERSION"),"is_block_theme":false,"textdomain":id
+    })).collect::<Vec<_>>();
+    if let Some(key) = key {
+        return Ok(ok(all
+            .into_iter()
+            .find(|item| item["stylesheet"] == key)
+            .ok_or_else(Fault::not_found)?));
+    }
+    Ok(ok(json!(all)))
+}
+pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
+    let path = r.path.trim_end_matches('/');
+    if matches!(path, "/wp-json" | "/wp-json/wp/v2") && r.read() {
+        return Ok(ok(r.q.project(index(c, path != "/wp-json")?)?));
+    }
+    let tail = path
+        .strip_prefix("/wp-json/wp/v2/")
+        .ok_or_else(Fault::not_found)?;
+    let parts: Vec<_> = tail.split('/').collect();
+    let ep = parts[0];
+    let rest = &parts[1..];
+    if !ENDPOINTS.contains(&ep) {
+        return Err(Fault::not_found());
+    }
+    if r.method == axum::http::Method::OPTIONS {
+        let m = methods(ep);
+        let mut response = ok(json!({"namespace":"wp/v2","methods":m,"endpoints":[{"methods":m}]}));
+        response.headers_mut().insert(
+            "allow",
+            HeaderValue::from_str(&m.join(", ")).map_err(Fault::internal)?,
+        );
+        return Ok(response);
+    }
+    if !r.read() && !methods(ep).contains(&r.method.as_str()) {
+        return Err(Fault::denied());
+    }
+    if let Some(kind) = posts::type_name(ep) {
+        return posts::route(c, r, kind, rest);
+    }
+    match ep {
+        "categories" | "tags" => terms::route(
+            c,
+            r,
+            if ep == "tags" { "post_tag" } else { "category" },
+            rest,
+        ),
+        "comments" => comments::route(c, r, rest),
+        "users" => users::route(c, r, rest),
+        "settings" if rest.is_empty() => {
+            if r.read() {
+                Ok(ok(r.q.project(settings(c)?)?))
+            } else {
+                change_settings(c, r)
+            }
+        }
+        "search" if rest.is_empty() => search(c, r),
+        "themes" if rest.len() <= 1 => themes(c, rest.first().copied()),
+        "types" | "statuses" | "taxonomies" if rest.len() <= 1 => {
+            let dict = dictionary(c, ep)?;
+            let value = if let Some(name) = rest.first() {
+                dict.get(*name).cloned().ok_or_else(Fault::not_found)?
+            } else {
+                dict
+            };
+            Ok(ok(r.q.project(value)?))
+        }
+        _ => Err(Fault::not_found()),
+    }
+}

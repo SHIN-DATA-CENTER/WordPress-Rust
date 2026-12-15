@@ -1,0 +1,179 @@
+use crate::{
+    auth,
+    data::{Data, email, slug},
+    error::{Fault, Result},
+};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+pub fn site_path(root: &Path, key: &str) -> Result<PathBuf> {
+    if key.is_empty() {
+        return Ok(root.join("main.sqlite"));
+    }
+    if key.len() > 48
+        || key.starts_with('-')
+        || key.ends_with('-')
+        || !key
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    {
+        return Err(Fault::bad(
+            "Use a lowercase site slug with letters, numbers or hyphens.",
+        ));
+    }
+    Ok(root.join(format!("site-{key}.sqlite")))
+}
+pub fn open(path: &Path, create: bool) -> Result<Connection> {
+    if !create && !path.is_file() {
+        return Err(Fault::not_found());
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let db = Connection::open_with_flags(
+        path,
+        if create {
+            flags | OpenFlags::SQLITE_OPEN_CREATE
+        } else {
+            flags
+        },
+    )?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    db.execute_batch("PRAGMA foreign_keys=ON;PRAGMA trusted_schema=OFF;")?;
+    if create {
+        db.pragma_update(None, "journal_mode", "WAL")?
+    }
+    let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version > 1 || (!create && version != 1) {
+        return Err(Fault::conflict(
+            "Unsupported or uninitialized site database.",
+        ));
+    }
+    Ok(db)
+}
+pub fn opt(db: &Connection, k: &str, default: &str) -> Result<String> {
+    Ok(db
+        .query_row(
+            "SELECT option_value FROM wp_options WHERE option_name=?",
+            [k],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or_else(|| default.to_owned()))
+}
+pub fn set(db: &Connection, k: &str, v: &str) -> Result<()> {
+    db.execute("INSERT INTO wp_options(option_name,option_value) VALUES(?,?) ON CONFLICT(option_name) DO UPDATE SET option_value=excluded.option_value",params![k,v])?;
+    Ok(())
+}
+pub fn atomic<T>(db: &Connection, op: impl FnOnce() -> Result<T>) -> Result<T> {
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+    let value = op()?;
+    tx.commit()?;
+    Ok(value)
+}
+pub fn install(path: &Path, site_url: &str, d: &Data, password: &str) -> Result<()> {
+    let title = d.required("title", 250)?;
+    let login = d.required("user", 60)?;
+    let mail = d.required("email", 254)?;
+    if !email(mail) || !auth::valid_login(login) {
+        return Err(Fault::bad("Check administrator email and username."));
+    }
+    let hashed = auth::hash_password(password)?;
+    if let Some(p) = path.parent() {
+        std::fs::create_dir_all(p)?
+    }
+    let db = open(path, true)?;
+    atomic(&db, || {
+        let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version != 0
+            || db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table')",
+                [],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Err(Fault::conflict(
+                "Installation refused: this database is not empty.",
+            ));
+        }
+        db.execute_batch(include_str!("schema.sql"))?;
+        for (name, value) in [
+            ("blogname", title),
+            ("blogdescription", ""),
+            ("home", site_url),
+            ("siteurl", site_url),
+            ("admin_email", mail),
+            ("timezone_string", "UTC"),
+            ("date_format", "F j, Y"),
+            ("time_format", "g:i a"),
+            ("start_of_week", "1"),
+            ("posts_per_page", "10"),
+            ("posts_per_rss", "10"),
+            ("default_category", "1"),
+            ("default_comment_status", "open"),
+            ("default_ping_status", "closed"),
+            ("comment_moderation", "1"),
+            ("show_on_front", "posts"),
+            ("page_on_front", "0"),
+            ("page_for_posts", "0"),
+            ("blog_public", "1"),
+            ("stylesheet", "paper"),
+            ("permalink_structure", "/%postname%/"),
+            ("WPLANG", "en_US"),
+            ("blog_charset", "UTF-8"),
+            ("users_can_register", "0"),
+        ] {
+            set(&db, name, value)?
+        }
+        db.execute("INSERT INTO wp_users(user_login,user_pass,user_nicename,user_email,display_name,role) VALUES(?,?,?,?,?,'administrator')",params![login,hashed,slug(login),mail,login])?;
+        db.execute_batch(
+            "INSERT INTO wp_terms(name,slug) VALUES('Uncategorized','uncategorized');
+            INSERT INTO wp_term_taxonomy(term_id,taxonomy) VALUES(1,'category');",
+        )?;
+        if !d.flag("empty", false)? {
+            db.execute("INSERT INTO wp_posts(post_type,post_author,post_status,post_name,post_title,post_content,guid) VALUES('post',1,'publish','hello-world','Hello world!','<p>Welcome to WordPress. This is your first post. Edit or delete it, then start writing!</p>',?)",[format!("{site_url}/?p=1")])?;
+            db.execute(
+                "INSERT INTO wp_term_relationships(object_id,term_taxonomy_id) VALUES(1,1)",
+                [],
+            )?;
+            db.execute("INSERT INTO wp_posts(post_type,post_author,post_status,post_name,post_title,post_content,guid,comment_status) VALUES('page',1,'publish','sample-page','Sample Page','<p>This is an example page. Make it your own in the page editor.</p>',?,'closed')",[format!("{site_url}/?page_id=2")])?;
+        }
+        Ok(())
+    })
+}
+pub fn cron(db: &Connection) -> Result<usize> {
+    atomic(db, || {
+        db.execute("DELETE FROM sessions WHERE expires<=unixepoch()", [])?;
+        db.execute("DELETE FROM failed_logins WHERE until<=unixepoch()", [])?;
+        Ok(db.execute("UPDATE wp_posts SET post_status='publish', version=version+1, post_modified=CURRENT_TIMESTAMP WHERE post_status='future' AND post_date<=CURRENT_TIMESTAMP",[])?)
+    })
+}
+pub fn all_sites(root: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let mut sites = vec![];
+    if !root.is_dir() {
+        return Ok(sites);
+    }
+    for e in std::fs::read_dir(root)? {
+        let entry = e?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let filename = entry.file_name();
+        let Some(name) = filename.to_str() else {
+            continue;
+        };
+        if name == "main.sqlite" {
+            sites.push((String::new(), entry.path()))
+        } else if let Some(id) = name
+            .strip_prefix("site-")
+            .and_then(|n| n.strip_suffix(".sqlite"))
+            && !id.is_empty()
+            && site_path(root, id).is_ok()
+        {
+            sites.push((id.to_owned(), entry.path()))
+        }
+    }
+    sites.sort();
+    Ok(sites)
+}

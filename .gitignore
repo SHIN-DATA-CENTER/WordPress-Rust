@@ -1,0 +1,9 @@
+/target/
+/var/
+*.sqlite
+*.sqlite-*
+.env
+.env.*
+!/.env.example
+/wp-config.php
+/wp-content/uploads/

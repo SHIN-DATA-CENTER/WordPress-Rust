@@ -1,0 +1,238 @@
+use crate::{
+    auth::{self, Role},
+    data::{Data, Page, email, iso, link, positive, slug},
+    db,
+    error::{Fault, Result},
+    query::{self, Filter},
+    web::{Ctx, Http, created, ok, paged},
+};
+use axum::response::Response;
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde_json::{Value, json};
+
+const COLUMNS: &str =
+    "ID,user_login,user_nicename,user_email,display_name,user_url,description,role,user_registered";
+pub struct User {
+    pub id: i64,
+    pub login: String,
+    pub slug: String,
+    pub email: String,
+    pub name: String,
+    pub url: String,
+    pub description: String,
+    pub role: Role,
+    pub registered: String,
+}
+impl User {
+    fn row(r: &Row) -> rusqlite::Result<Self> {
+        let role: String = r.get(7)?;
+        Ok(Self {
+            id: r.get(0)?,
+            login: r.get(1)?,
+            slug: r.get(2)?,
+            email: r.get(3)?,
+            name: r.get(4)?,
+            url: r.get(5)?,
+            description: r.get(6)?,
+            role: Role::parse(&role).map_err(|_| rusqlite::Error::InvalidQuery)?,
+            registered: r.get(8)?,
+        })
+    }
+    pub fn json(&self, c: &Ctx, edit: bool) -> Value {
+        let api = format!("{}/wp-json/wp/v2/users", c.base);
+        let mut value = json!({"id":self.id,"name":self.name,"slug":self.slug,"url":self.url,"description":self.description,"link":format!("{}/author/{}/",c.base,self.slug),
+            "meta":{},"avatar_urls":{},"_links":{"self":[{"href":format!("{api}/{}",self.id)}],"collection":[{"href":api}]}});
+        if edit {
+            value["username"] = json!(self.login);
+            value["email"] = json!(self.email);
+            value["roles"] = json!([self.role.as_str()]);
+            value["registered_date"] = json!(iso(&self.registered));
+            value["capabilities"] = json!({"read":true,"edit_posts":self.role>=Role::Contributor,"publish_posts":self.role>=Role::Author,"upload_files":self.role>=Role::Author,"edit_others_posts":self.role>=Role::Editor,"manage_options":self.role==Role::Administrator});
+        }
+        value
+    }
+}
+pub fn get(db: &Connection, id: i64) -> Result<User> {
+    db.query_row(
+        &format!("SELECT {COLUMNS} FROM wp_users WHERE ID=?"),
+        [id],
+        User::row,
+    )
+    .optional()?
+    .ok_or_else(Fault::not_found)
+}
+pub fn create(db: &Connection, d: &Data) -> Result<i64> {
+    let username = d.required("username", 60)?;
+    let mail = d.required("email", 254)?;
+    if !auth::valid_login(username) || !email(mail) {
+        return Err(Fault::bad("Invalid username or email."));
+    }
+    let hash = auth::hash_password(d.text("password", ""))?;
+    let name = d.text("name", username);
+    let nick = slug(d.text("slug", username));
+    if nick.is_empty() || name.trim().is_empty() || name.len() > 250 {
+        return Err(Fault::bad("Invalid display name or slug."));
+    }
+    let role = selected_role(d, Role::Subscriber)?;
+    let url = link(d.text("url", ""))?;
+    db.execute("INSERT INTO wp_users(user_login,user_pass,user_email,user_nicename,display_name,user_url,description,role) VALUES(?,?,?,?,?,?,?,?)",params![username,hash,mail,nick,name,url,d.text("description",""),role.as_str()])?;
+    Ok(db.last_insert_rowid())
+}
+fn selected_role(d: &Data, default: Role) -> Result<Role> {
+    if d.has("roles") {
+        let roles = d.list("roles")?;
+        if roles.len() != 1 {
+            return Err(Fault::bad("Supply exactly one role."));
+        }
+        Role::parse(&roles[0])
+    } else {
+        Role::parse(d.text("role", default.as_str()))
+    }
+}
+fn check_last(db: &Connection, user: &User) -> Result<()> {
+    if user.role == Role::Administrator
+        && db.query_row(
+            "SELECT count(*) FROM wp_users WHERE role='administrator'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? <= 1
+    {
+        return Err(Fault::conflict("Keep at least one administrator."));
+    }
+    Ok(())
+}
+fn update(c: &Ctx, u: &User, d: &Data) -> Result<()> {
+    let actor = c.actor()?;
+    if actor.id != u.id {
+        actor.require(Role::Administrator)?;
+    }
+    if d.has("username") && d.text("username", "") != u.login {
+        return Err(Fault::bad("Username cannot be changed."));
+    }
+    let role = selected_role(d, u.role)?;
+    if role != u.role {
+        actor.require(Role::Administrator)?;
+        check_last(c.db, u)?;
+    }
+    let mail = d.text("email", &u.email);
+    let name = d.text("name", &u.name);
+    let nick = slug(d.text("slug", &u.slug));
+    if name.trim().is_empty() || name.len() > 250 || nick.is_empty() || !email(mail) {
+        return Err(Fault::bad("Check name, slug and email."));
+    }
+    if actor.application && (d.has("password") || mail != u.email) {
+        return Err(Fault::denied());
+    }
+    c.db.execute("UPDATE wp_users SET user_email=?,display_name=?,user_nicename=?,user_url=?,description=?,role=? WHERE ID=?",
+        params![mail,name,nick,link(d.text("url",&u.url))?,d.text("description",&u.description),role.as_str(),u.id])?;
+    if d.has("password") {
+        let hash = auth::hash_password(d.text("password", ""))?;
+        c.db.execute(
+            "UPDATE wp_users SET user_pass=? WHERE ID=?",
+            params![hash, u.id],
+        )?;
+    }
+    if d.has("password") || role != u.role {
+        c.db.execute("DELETE FROM sessions WHERE user_id=?", [u.id])?;
+        c.db.execute("DELETE FROM app_passwords WHERE user_id=?", [u.id])?;
+    }
+    Ok(())
+}
+pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
+    let id = match parts.first() {
+        Some(&"me") => Some(c.actor()?.id),
+        Some(s) => Some(positive(s)?),
+        None => None,
+    };
+    if parts.len() > 1 {
+        if parts[1] != "application-passwords" || parts.len() > 3 {
+            return Err(Fault::not_found());
+        }
+        return auth::application_passwords(
+            c,
+            r,
+            id.ok_or_else(Fault::not_found)?,
+            parts.get(2).copied(),
+        );
+    }
+    if r.read() {
+        let edit = r.q.text("context", "view") == "edit";
+        let admin = c.at_least(Role::Administrator);
+        if let Some(id) = id {
+            let user = get(c.db, id)?;
+            let owner = c.user.as_ref().is_some_and(|u| u.id == id);
+            if !admin && !owner {
+                if edit {
+                    return Err(Fault::denied());
+                }
+                if !c.db.query_row("SELECT EXISTS(SELECT 1 FROM wp_posts WHERE post_author=? AND post_type IN ('post','page') AND post_status='publish')",[id],|row|row.get::<_,bool>(0))?{return Err(Fault::not_found())}
+            }
+            return Ok(ok(r.q.project(user.json(c, edit))?));
+        }
+        if (edit || r.q.has("roles")) && !admin {
+            return Err(Fault::denied());
+        }
+        let mut f = Filter::default();
+        if !admin {
+            f.clause("EXISTS(SELECT 1 FROM wp_posts p WHERE p.post_author=wp_users.ID AND p.post_type IN ('post','page') AND p.post_status='publish')")
+        }
+        f.ids(&r.q, "ID")?;
+        f.any("role IN ({})", r.q.list("roles")?);
+        f.any("user_nicename IN ({})", r.q.list("slug")?);
+        f.search(r.q.text("search", ""), &["display_name", "user_nicename"])?;
+        let order = match r.q.text("orderby", "name") {
+            "id" => "ID",
+            "name" => "display_name",
+            "slug" => "user_nicename",
+            "registered_date" => "user_registered",
+            _ => return Err(Fault::bad("Invalid orderby.")),
+        };
+        let page = Page::new(&r.q)?;
+        let (total, items) = f.page(
+            c.db,
+            COLUMNS,
+            "wp_users",
+            &format!("{order} {},ID", query::direction(&r.q, "asc")?),
+            page,
+            User::row,
+        )?;
+        return paged(
+            &r.q,
+            page,
+            total,
+            items.iter().map(|u| u.json(c, edit)).collect(),
+        );
+    }
+    db::atomic(c.db, || {
+        if r.is_delete() {
+            let actor = c.require(Role::Administrator)?;
+            let user = get(c.db, id.ok_or_else(Fault::not_found)?)?;
+            if actor.id == user.id || !r.q.flag("force", false)? {
+                return Err(Fault::denied());
+            }
+            check_last(c.db, &user)?;
+            let to = get(c.db, r.q.number("reassign", 0)?)?;
+            if to.id == user.id || to.role < Role::Author {
+                return Err(Fault::bad("Reassign content to a different author."));
+            }
+            c.db.execute(
+                "UPDATE wp_posts SET post_author=? WHERE post_author=?",
+                params![to.id, user.id],
+            )?;
+            c.db.execute(
+                "UPDATE revisions SET author=? WHERE author=?",
+                params![to.id, user.id],
+            )?;
+            c.db.execute("DELETE FROM wp_users WHERE ID=?", [user.id])?;
+            Ok(ok(json!({"deleted":true,"previous":user.json(c,true)})))
+        } else if let Some(id) = id {
+            let user = get(c.db, id)?;
+            update(c, &user, &r.body)?;
+            Ok(ok(get(c.db, id)?.json(c, true)))
+        } else {
+            c.require(Role::Administrator)?;
+            let id = create(c.db, &r.body)?;
+            Ok(created(get(c.db, id)?.json(c, true)))
+        }
+    })
+}

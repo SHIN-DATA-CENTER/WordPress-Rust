@@ -1,0 +1,746 @@
+use crate::{
+    auth::{Actor, Role},
+    data::{Data, Page, date, esc, iso, now, plain_html, positive, slug},
+    db,
+    error::{Fault, Result},
+    media,
+    query::{self, Filter},
+    terms,
+    web::{Ctx, Http, created, ok, paged},
+};
+use axum::response::Response;
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde_json::{Value, json};
+
+const COLUMNS: &str = "ID,post_type,post_status,post_author,post_date,post_modified,post_name,post_title,post_content,post_excerpt,post_parent,menu_order,comment_status,ping_status,guid,featured_media,sticky,version,template,post_format,post_mime_type";
+const STATUSES: &[&str] = &[
+    "publish", "draft", "pending", "future", "private", "trash", "inherit",
+];
+
+#[derive(Clone, Default)]
+pub struct Post {
+    pub id: i64,
+    pub kind: String,
+    pub status: String,
+    pub author: i64,
+    pub date: String,
+    pub modified: String,
+    pub slug: String,
+    pub title: String,
+    pub content: String,
+    pub excerpt: String,
+    pub parent: i64,
+    pub menu_order: i64,
+    pub comments: String,
+    pub pings: String,
+    pub guid: String,
+    pub featured: i64,
+    pub sticky: bool,
+    pub version: i64,
+    pub template: String,
+    pub format: String,
+    pub mime: String,
+}
+pub fn endpoint(kind: &str) -> &'static str {
+    match kind {
+        "post" => "posts",
+        "page" => "pages",
+        "attachment" => "media",
+        "wp_block" => "blocks",
+        "wp_navigation" => "navigation",
+        _ => "posts",
+    }
+}
+pub fn type_name(endpoint: &str) -> Option<&'static str> {
+    Some(match endpoint {
+        "posts" => "post",
+        "pages" => "page",
+        "media" => "attachment",
+        "blocks" => "wp_block",
+        "navigation" => "wp_navigation",
+        _ => return None,
+    })
+}
+fn editable_kind(kind: &str) -> Role {
+    match kind {
+        "page" | "wp_block" | "wp_navigation" => Role::Editor,
+        "attachment" => Role::Author,
+        _ => Role::Contributor,
+    }
+}
+pub fn render(value: &str) -> String {
+    let safe = ammonia::Builder::new()
+        .add_generic_attributes(["class"])
+        .clean(value)
+        .to_string();
+    if safe.is_empty()
+        || safe.contains("<p>")
+        || safe.contains("<p ")
+        || safe.contains("<div")
+        || safe.contains("<h")
+        || safe.contains("<ul")
+        || safe.contains("<figure")
+    {
+        return safe;
+    }
+    safe.split("\n\n")
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| format!("<p>{}</p>", s.replace('\n', "<br>\n")))
+        .collect()
+}
+impl Post {
+    pub fn row(r: &Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: r.get(0)?,
+            kind: r.get(1)?,
+            status: r.get(2)?,
+            author: r.get(3)?,
+            date: r.get(4)?,
+            modified: r.get(5)?,
+            slug: r.get(6)?,
+            title: r.get(7)?,
+            content: r.get(8)?,
+            excerpt: r.get(9)?,
+            parent: r.get(10)?,
+            menu_order: r.get(11)?,
+            comments: r.get(12)?,
+            pings: r.get(13)?,
+            guid: r.get(14)?,
+            featured: r.get(15)?,
+            sticky: r.get(16)?,
+            version: r.get(17)?,
+            template: r.get(18)?,
+            format: r.get(19)?,
+            mime: r.get(20)?,
+        })
+    }
+    pub fn link(&self, c: &Ctx) -> String {
+        if self.kind == "attachment" {
+            return format!("{}/?attachment_id={}", c.base, self.id);
+        }
+        if self.status == "publish" && !self.slug.is_empty() {
+            return format!("{}/{}/", c.base, self.slug);
+        }
+        format!(
+            "{}/?{}={}",
+            c.base,
+            if self.kind == "page" { "page_id" } else { "p" },
+            self.id
+        )
+    }
+    pub fn editable(&self, user: &Actor) -> bool {
+        user.role >= editable_kind(&self.kind) && user.can_edit(self.author, &self.status)
+    }
+    pub fn visible(&self, c: &Ctx) -> bool {
+        if matches!(self.kind.as_str(), "wp_block" | "wp_navigation") {
+            return c.at_least(Role::Editor);
+        }
+        (self.status == "publish" || self.kind == "attachment" && self.status == "inherit")
+            || c.user.as_ref().is_some_and(|actor| self.editable(actor))
+    }
+    pub fn summary(&self) -> String {
+        if !self.excerpt.trim().is_empty() {
+            return render(&self.excerpt);
+        }
+        let text = plain_html(&self.content);
+        let mut chars = text.chars();
+        let mut excerpt = chars.by_ref().take(280).collect::<String>();
+        if chars.next().is_some() {
+            excerpt.push('…')
+        }
+        render(&excerpt)
+    }
+    pub fn json(&self, c: &Ctx, edit: bool, embed: bool) -> Result<Value> {
+        if !self.visible(c) {
+            return Err(Fault::not_found());
+        }
+        if edit && !self.editable(c.actor()?) {
+            return Err(Fault::denied());
+        }
+        let route = endpoint(&self.kind);
+        let api = format!("{}/wp-json/wp/v2", c.base);
+        let collection = format!("{api}/{route}");
+        let item = format!("{collection}/{}", self.id);
+        let mut v = json!({
+            "id":self.id,"date":iso(&self.date),"date_gmt":iso(&self.date),"modified":iso(&self.modified),"modified_gmt":iso(&self.modified),
+            "guid":{"rendered":esc(&self.guid)},"slug":self.slug,"status":self.status,"type":self.kind,"link":self.link(c),
+            "title":{"rendered":esc(&self.title)},"content":{"rendered":render(&self.content),"protected":false},
+            "excerpt":{"rendered":self.summary(),"protected":false},"author":self.author,"featured_media":self.featured,
+            "comment_status":self.comments,"ping_status":self.pings,"template":self.template,"meta":{},
+            "_links":{"self":[{"href":item}],"collection":[{"href":collection}],"about":[{"href":format!("{api}/types/{}",self.kind)}],
+                "author":[{"embeddable":true,"href":format!("{api}/users/{}",self.author)}],"replies":[{"embeddable":true,"href":format!("{api}/comments?post={}",self.id)}],
+                "version-history":[{"href":format!("{item}/revisions")}]}});
+        if edit {
+            v["title"]["raw"] = json!(self.title);
+            v["content"]["raw"] = json!(self.content);
+            v["excerpt"]["raw"] = json!(self.excerpt);
+            v["guid"]["raw"] = json!(self.guid);
+            v["version"] = json!(self.version);
+            v["permalink_template"] = json!(format!("{}/%postname%/", c.base));
+            v["generated_slug"] = json!(slug(&self.title));
+        }
+        if self.kind == "post" {
+            v["sticky"] = json!(self.sticky);
+            v["format"] = json!(self.format);
+            v["categories"] = json!(terms::relationships(c.db, self.id, "category")?);
+            v["tags"] = json!(terms::relationships(c.db, self.id, "post_tag")?);
+            v["_links"]["wp:term"] = json!([{"taxonomy":"category","embeddable":true,"href":format!("{api}/categories?post={}",self.id)},{"taxonomy":"post_tag","embeddable":true,"href":format!("{api}/tags?post={}",self.id)}]);
+        } else {
+            v["parent"] = json!(self.parent);
+            v["menu_order"] = json!(self.menu_order)
+        }
+        if self.kind == "attachment" {
+            media::add_fields(c, self, &mut v, edit)?
+        }
+        if self.featured > 0 {
+            v["_links"]["wp:featuredmedia"] =
+                json!([{"embeddable":true,"href":format!("{api}/media/{}",self.featured)}])
+        }
+        if embed {
+            let author = crate::users::get(c.db, self.author)?;
+            v["_embedded"]["author"] = json!([author.json(c, false)]);
+            if self.kind == "post" {
+                let mut groups = vec![];
+                for tax in ["category", "post_tag"] {
+                    let mut group = vec![];
+                    for term_id in terms::relationships(c.db, self.id, tax)? {
+                        group.push(terms::get(c.db, tax, term_id)?.json(c))
+                    }
+                    groups.push(group)
+                }
+                v["_embedded"]["wp:term"] = json!(groups);
+            }
+            if self.featured > 0
+                && let Ok(p) = get(c.db, "attachment", self.featured)
+                && p.visible(c)
+            {
+                v["_embedded"]["wp:featuredmedia"] = json!([p.json(c, false, false)?])
+            }
+        }
+        Ok(v)
+    }
+}
+pub fn get(db: &Connection, kind: &str, id: i64) -> Result<Post> {
+    db.query_row(
+        &format!("SELECT {COLUMNS} FROM wp_posts WHERE ID=? AND post_type=?"),
+        params![id, kind],
+        Post::row,
+    )
+    .optional()?
+    .ok_or_else(Fault::not_found)
+}
+pub fn by_id(db: &Connection, id: i64) -> Result<Post> {
+    db.query_row(
+        &format!("SELECT {COLUMNS} FROM wp_posts WHERE ID=?"),
+        [id],
+        Post::row,
+    )
+    .optional()?
+    .ok_or_else(Fault::not_found)
+}
+pub fn by_slug(db: &Connection, name: &str) -> Result<Post> {
+    db.query_row(&format!("SELECT {COLUMNS} FROM wp_posts WHERE post_name=? AND post_type IN ('post','page') AND post_status='publish'"),[name],Post::row).optional()?.ok_or_else(Fault::not_found)
+}
+pub fn unique_slug(db: &Connection, desired: &str, id: i64) -> Result<String> {
+    let mut root = slug(desired);
+    if root.is_empty() {
+        root = "untitled".into()
+    }
+    let reserved = [
+        "wp-json",
+        "wp-admin",
+        "sites",
+        "assets",
+        "feed",
+        "category",
+        "tag",
+        "comments",
+        "author",
+        "page",
+        "search",
+        "healthz",
+        "wp-content",
+    ];
+    for i in 1..=10000 {
+        let s = if i == 1 {
+            root.clone()
+        } else {
+            format!("{root}-{i}")
+        };
+        if reserved.contains(&s.as_str()) {
+            continue;
+        }
+        if !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM wp_posts WHERE post_name=? AND ID<>?)",
+            params![s, id],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Ok(s);
+        }
+    }
+    Err(Fault::conflict("Could not allocate a unique slug."))
+}
+pub fn listing(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec<Post>)> {
+    let mut f = Filter::default();
+    if kind == "any" {
+        f.clause("post_type IN ('post','page')")
+    } else {
+        f.one("post_type=?", kind.to_owned())
+    }
+    if matches!(kind, "wp_block" | "wp_navigation") {
+        c.require(Role::Editor)?;
+    }
+    let mut statuses = q.list("status")?;
+    if statuses.is_empty() {
+        statuses.push(if kind == "attachment" {
+            "inherit".into()
+        } else {
+            "publish".into()
+        })
+    }
+    if statuses
+        .iter()
+        .any(|v| !matches!(v.as_str(), "publish") && !(v == "inherit" && kind == "attachment"))
+    {
+        let a = c.require(editable_kind(kind))?;
+        if a.role < Role::Editor {
+            f.one("(post_status='publish' OR post_author=?)", a.id)
+        }
+        if statuses == ["any"] {
+            statuses = STATUSES
+                .iter()
+                .filter(|x| **x != "trash")
+                .map(|s| s.to_string())
+                .collect()
+        }
+    }
+    if statuses.iter().any(|x| !STATUSES.contains(&x.as_str())) {
+        return Err(Fault::bad("Invalid post status."));
+    }
+    f.any("post_status IN ({})", statuses);
+    if q.text("context", "view") == "edit" {
+        let a = c.require(editable_kind(kind))?;
+        if a.role < Role::Editor {
+            f.one("post_author=?", a.id)
+        }
+        if a.role == Role::Contributor {
+            f.clause("post_status IN ('draft','pending','trash')")
+        }
+    }
+    f.ids(q, "ID")?;
+    f.any("post_name IN ({})", q.list("slug")?);
+    f.any("post_author IN ({})", q.ids("author")?);
+    f.any("post_author NOT IN ({})", q.ids("author_exclude")?);
+    if q.has("parent") {
+        f.one("post_parent=?", q.number("parent", 0)?)
+    }
+    if q.has("sticky") {
+        f.one("sticky=?", q.flag("sticky", false)? as i64)
+    }
+    if q.has("menu_order") {
+        f.one("menu_order=?", q.number("menu_order", 0)?)
+    }
+    if q.has("mime_type") {
+        f.one("post_mime_type=?", q.text("mime_type", "").to_owned())
+    }
+    for (key, sql) in [
+        ("after", "post_date>?"),
+        ("before", "post_date<?"),
+        ("modified_after", "post_modified>?"),
+        ("modified_before", "post_modified<?"),
+    ] {
+        if q.has(key) {
+            f.one(sql, date(q.text(key, ""))?)
+        }
+    }
+    f.search(
+        q.text("search", ""),
+        &["post_title", "post_content", "post_excerpt"],
+    )?;
+    for (k, tax) in [("categories", "category"), ("tags", "post_tag")] {
+        for (key, neg) in [(k.to_owned(), ""), (format!("{k}_exclude"), "NOT ")] {
+            let ids = q.ids(&key)?;
+            f.any(&format!("{neg}EXISTS(SELECT 1 FROM wp_term_relationships r JOIN wp_term_taxonomy x USING(term_taxonomy_id) WHERE r.object_id=wp_posts.ID AND x.taxonomy='{tax}' AND x.term_id IN ({{}}))"),ids)
+        }
+    }
+    let order = match q.text("orderby", "date") {
+        "date" => "post_date",
+        "modified" => "post_modified",
+        "id" => "ID",
+        "title" => "post_title COLLATE NOCASE",
+        "slug" => "post_name",
+        "author" => "post_author",
+        "menu_order" => "menu_order",
+        "parent" => "post_parent",
+        "relevance" => "post_date",
+        _ => return Err(Fault::bad("Invalid orderby.")),
+    };
+    let dir = query::direction(q, "desc")?;
+    f.page(
+        c.db,
+        COLUMNS,
+        "wp_posts",
+        &format!("{order} {dir},ID {dir}"),
+        Page::new(q)?,
+        Post::row,
+    )
+}
+pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
+    let actor = c.require(editable_kind(kind))?;
+    if d.has("password") && !d.text("password", "").is_empty() {
+        return Err(Fault::bad(
+            "Password-protected posts are not supported; use private visibility.",
+        ));
+    }
+    if d.has("meta") && d.0["meta"].as_object().is_none_or(|m| !m.is_empty()) {
+        return Err(Fault::bad("No writable custom fields registered."));
+    }
+    let prior = id.map(|id| get(c.db, kind, id)).transpose()?;
+    if let Some(old) = &prior {
+        if !old.editable(actor) {
+            return Err(Fault::denied());
+        }
+        if d.number("version", old.version)? != old.version {
+            return Err(Fault::conflict(
+                "This post has changed. Reload before saving.",
+            ));
+        }
+        if old.status == "trash" && d.text("status", "trash") == "trash" {
+            return Err(Fault::bad("Restore this post before editing."));
+        }
+    }
+    let mut p = prior.clone().unwrap_or_else(|| Post {
+        status: if kind == "attachment" {
+            "inherit"
+        } else {
+            "draft"
+        }
+        .into(),
+        author: actor.id,
+        date: now(),
+        kind: kind.into(),
+        format: "standard".into(),
+        comments: if kind == "post" {
+            c.opt("default_comment_status", "open")
+                .unwrap_or_else(|_| "closed".into())
+        } else {
+            "closed".into()
+        },
+        pings: "closed".into(),
+        ..Post::default()
+    });
+    p.author = d.number("author", p.author)?;
+    if p.author != actor.id {
+        actor.require(Role::Editor)?;
+        let user = crate::users::get(c.db, p.author)?;
+        if user.role < editable_kind(kind) {
+            return Err(Fault::bad(
+                "The selected author cannot edit this post type.",
+            ));
+        }
+    }
+    p.status = d.only("status", STATUSES, &p.status)?;
+    if p.status == "trash" || p.status == "inherit" && kind != "attachment" {
+        return Err(Fault::bad("Use DELETE to move to trash."));
+    }
+    if kind == "attachment" && p.status != "inherit" {
+        return Err(Fault::bad("Attachments use inherit status."));
+    }
+    if matches!(p.status.as_str(), "publish" | "private" | "future") {
+        actor.require(Role::Author)?;
+    }
+    p.title = d.text("title", &p.title).trim().to_owned();
+    p.content = d
+        .text("content", d.text("description", &p.content))
+        .to_owned();
+    p.excerpt = d.text("excerpt", d.text("caption", &p.excerpt)).to_owned();
+    if p.title.is_empty() && p.content.is_empty() && p.excerpt.is_empty() {
+        return Err(Fault::bad("Title, content and excerpt are empty."));
+    }
+    if p.title.len() > 4096 || p.content.len() > 4 * 1024 * 1024 || p.excerpt.len() > 100_000 {
+        return Err(Fault::bad("Post is too large."));
+    }
+    let requested = d.text("slug", &p.slug);
+    p.slug = unique_slug(
+        c.db,
+        if requested.is_empty() {
+            &p.title
+        } else {
+            requested
+        },
+        p.id,
+    )?;
+    if d.has("date_gmt") || d.has("date") {
+        p.date = date(d.text("date_gmt", d.text("date", "")))?
+    } else if p.status == "publish"
+        && prior
+            .as_ref()
+            .is_some_and(|old| matches!(old.status.as_str(), "draft" | "pending"))
+    {
+        p.date = now()
+    }
+    if p.status == "publish" && p.date > now() {
+        p.status = "future".into()
+    }
+    if p.status == "future" && p.date <= now() {
+        return Err(Fault::bad("Scheduled posts need a future date."));
+    }
+    p.comments = d.only("comment_status", &["open", "closed"], &p.comments)?;
+    p.pings = d.only("ping_status", &["open", "closed"], &p.pings)?;
+    p.template = d.text("template", &p.template).to_owned();
+    if p.template.len() > 100 {
+        return Err(Fault::bad("Invalid template."));
+    }
+    if kind == "post" {
+        let sticky = d.flag("sticky", p.sticky)?;
+        if sticky != p.sticky {
+            actor.require(Role::Editor)?;
+        }
+        p.sticky = sticky;
+        p.format = d.only(
+            "format",
+            &[
+                "standard", "aside", "gallery", "link", "image", "quote", "status", "video",
+                "audio", "chat",
+            ],
+            &p.format,
+        )?;
+    }
+    if matches!(kind, "page" | "attachment") {
+        p.parent = d.number(
+            if kind == "attachment" {
+                "post"
+            } else {
+                "parent"
+            },
+            p.parent,
+        )?;
+        p.menu_order = d.number("menu_order", p.menu_order)?;
+        let mut cursor = p.parent;
+        for _ in 0..64 {
+            if cursor == 0 {
+                break;
+            }
+            if cursor == p.id {
+                return Err(Fault::bad("Parent cycle."));
+            }
+            let parent = by_id(c.db, cursor)?;
+            if !parent.visible(c)
+                || parent.status == "trash"
+                || kind == "page" && parent.kind != "page"
+                || kind == "attachment" && !matches!(parent.kind.as_str(), "page" | "post")
+            {
+                return Err(Fault::bad("Invalid parent."));
+            }
+            cursor = parent.parent;
+        }
+        if cursor != 0 {
+            return Err(Fault::bad("Hierarchy too deep."));
+        }
+    }
+    p.featured = d.number("featured_media", p.featured)?;
+    if p.featured != 0 && !get(c.db, "attachment", p.featured)?.visible(c) {
+        return Err(Fault::bad("Invalid featured media."));
+    }
+    if let Some(old) = prior {
+        if old.title != p.title || old.content != p.content || old.excerpt != p.excerpt {
+            revision(c.db, &old, actor.id, false)?;
+        }
+    } else {
+        c.db.execute(
+            "INSERT INTO wp_posts(post_type,post_author,post_name) VALUES(?,?,?)",
+            params![kind, p.author, p.slug],
+        )?;
+        p.id = c.db.last_insert_rowid();
+        p.guid = format!(
+            "{}/?{}={}",
+            c.base,
+            match kind {
+                "page" => "page_id",
+                "attachment" => "attachment_id",
+                _ => "p",
+            },
+            p.id
+        )
+    }
+    c.db.execute("UPDATE wp_posts SET post_author=?,post_name=?,post_status=?,post_title=?,post_content=?,post_excerpt=?,post_date=?,post_modified=CURRENT_TIMESTAMP,post_parent=?,menu_order=?,comment_status=?,ping_status=?,featured_media=?,sticky=?,template=?,post_format=?,guid=?,version=?,before_trash=NULL WHERE ID=?",
+        params![p.author,p.slug,p.status,p.title,p.content,p.excerpt,p.date,p.parent,p.menu_order,p.comments,p.pings,p.featured,p.sticky,p.template,p.format,p.guid,p.version+1,p.id])?;
+    if kind == "post" {
+        for (key, tax) in [("categories", "category"), ("tags", "post_tag")] {
+            if d.has(key) || id.is_none() {
+                let mut ids = d.ids(key)?;
+                if tax == "category" && ids.is_empty() {
+                    ids.push(positive(&c.opt("default_category", "1")?)?)
+                }
+                terms::assign(c.db, p.id, tax, &ids)?;
+            }
+        }
+    } else if kind == "attachment" && d.has("alt_text") {
+        c.db.execute(
+            "UPDATE media SET alt_text=? WHERE attachment=?",
+            params![d.text("alt_text", ""), p.id],
+        )?;
+    }
+    get(c.db, kind, p.id)
+}
+pub fn remove(c: &Ctx, kind: &str, id: i64, force: bool) -> Result<Value> {
+    let p = get(c.db, kind, id)?;
+    let actor = c.actor()?;
+    if !p.editable(actor) {
+        return Err(Fault::denied());
+    }
+    let previous = p.json(c, true, false)?;
+    if force {
+        c.db.execute(
+            "UPDATE wp_posts SET post_parent=? WHERE post_parent=?",
+            params![p.parent, id],
+        )?;
+        c.db.execute(
+            "UPDATE wp_posts SET featured_media=0 WHERE featured_media=?",
+            [id],
+        )?;
+        c.db.execute("DELETE FROM wp_posts WHERE ID=?", [id])?;
+        return Ok(json!({"deleted":true,"previous":previous}));
+    }
+    if p.status == "trash" {
+        return Err(Fault::conflict("Post is already in trash."));
+    }
+    if kind == "attachment" {
+        return Err(Fault::bad("Deleting media requires force=true."));
+    }
+    c.db.execute("UPDATE wp_posts SET before_trash=post_status,post_status='trash',post_modified=CURRENT_TIMESTAMP,version=version+1 WHERE ID=?",[id])?;
+    get(c.db, kind, id)?.json(c, true, false)
+}
+fn revision(db: &Connection, p: &Post, actor: i64, autosave: bool) -> Result<i64> {
+    if autosave {
+        db.execute(
+            "DELETE FROM revisions WHERE post_id=? AND author=? AND autosave=1",
+            params![p.id, actor],
+        )?;
+    }
+    db.execute(
+        "INSERT INTO revisions(post_id,author,title,content,excerpt,autosave) VALUES(?,?,?,?,?,?)",
+        params![p.id, actor, p.title, p.content, p.excerpt, autosave],
+    )?;
+    Ok(db.last_insert_rowid())
+}
+const REV_FIELDS: &str = "id,post_id,author,date,title,content,excerpt,autosave";
+fn rev_json(r: &Row) -> rusqlite::Result<Value> {
+    let dt = iso(&r.get::<_, String>(3)?);
+    let id = r.get::<_, i64>(0)?;
+    let post = r.get::<_, i64>(1)?;
+    let title = r.get::<_, String>(4)?;
+    let body = r.get::<_, String>(5)?;
+    let excerpt = r.get::<_, String>(6)?;
+    Ok(
+        json!({"id":id,"parent":post,"author":r.get::<_,i64>(2)?,"date":dt,"date_gmt":dt,"modified":dt,"modified_gmt":dt,"slug":format!("{post}-revision-v1"),
+        "title":{"raw":title,"rendered":esc(&title)},"content":{"raw":body,"rendered":render(&body)},"excerpt":{"raw":excerpt,"rendered":render(&excerpt)}}),
+    )
+}
+fn revisions(c: &Ctx, r: &Http, p: Post, parts: &[&str]) -> Result<Response> {
+    let actor = c.actor()?;
+    if !p.editable(actor) {
+        return Err(Fault::denied());
+    }
+    let auto = parts[0] == "autosaves";
+    if parts.len() > 2 && !matches!(parts, [_, _, "restore"]) {
+        return Err(Fault::not_found());
+    }
+    let id = parts.get(1).map(|s| positive(s)).transpose()?;
+    if r.read() && id.is_none() {
+        let mut f = Filter::default();
+        f.one("post_id=?", p.id);
+        f.one("autosave=?", auto as i64);
+        if auto {
+            f.one("author=?", actor.id)
+        }
+        let page = Page::new(&r.q)?;
+        let (total, list) = f.page(c.db, REV_FIELDS, "revisions", "id DESC", page, rev_json)?;
+        return paged(&r.q, page, total, list);
+    }
+    let load = |id: i64| -> Result<Value> {
+        c.db.query_row(&format!("SELECT {REV_FIELDS} FROM revisions WHERE id=?1 AND post_id=?2 AND autosave=?3 AND (NOT ?3 OR author=?4)"),params![id,p.id,auto,actor.id],rev_json).optional()?.ok_or_else(Fault::not_found)
+    };
+    if let Some(id) = id {
+        let record = load(id)?;
+        if r.read() {
+            return Ok(ok(r.q.project(record)?));
+        }
+        if r.is_delete() {
+            c.db.execute("DELETE FROM revisions WHERE id=?", [id])?;
+            return Ok(ok(json!({"deleted":true,"previous":record})));
+        }
+        if parts.get(2) == Some(&"restore") {
+            let mut input = Data::default();
+            for field in ["title", "content", "excerpt"] {
+                input.set(field, record[field]["raw"].clone())
+            }
+            return Ok(ok(
+                save(c, &p.kind, Some(p.id), &input)?.json(c, true, false)?
+            ));
+        }
+    } else if auto && !r.is_delete() {
+        let mut snapshot = p.clone();
+        snapshot.title = r.body.text("title", &snapshot.title).into();
+        snapshot.content = r.body.text("content", &snapshot.content).into();
+        snapshot.excerpt = r.body.text("excerpt", &snapshot.excerpt).into();
+        let new = revision(c.db, &snapshot, actor.id, true)?;
+        return Ok(created(load(new)?));
+    }
+    Err(Fault::not_found())
+}
+pub fn route(c: &Ctx, r: &Http, kind: &str, parts: &[&str]) -> Result<Response> {
+    let id = parts.first().map(|x| positive(x)).transpose()?;
+    if parts.len() >= 2 {
+        if !matches!(parts[1], "revisions" | "autosaves") {
+            return Err(Fault::not_found());
+        }
+        let handle = || {
+            revisions(
+                c,
+                r,
+                get(c.db, kind, id.ok_or_else(Fault::not_found)?)?,
+                &parts[1..],
+            )
+        };
+        return if r.read() {
+            handle()
+        } else {
+            db::atomic(c.db, handle)
+        };
+    }
+    if r.read() {
+        let edit = r.q.only("context", &["view", "embed", "edit"], "view")? == "edit";
+        let embed = r.q.has("_embed");
+        if let Some(id) = id {
+            return Ok(ok(r
+                .q
+                .project(get(c.db, kind, id)?.json(c, edit, embed)?)?));
+        }
+        let (total, list) = listing(c, kind, &r.q)?;
+        let values = list
+            .iter()
+            .map(|p| p.json(c, edit, embed))
+            .collect::<Result<Vec<_>>>()?;
+        return paged(&r.q, Page::new(&r.q)?, total, values);
+    }
+    if kind == "attachment" && id.is_none() && !r.is_delete() {
+        return media::upload(c, r);
+    }
+    db::atomic(c.db, || {
+        if r.is_delete() {
+            return Ok(ok(remove(
+                c,
+                kind,
+                id.ok_or_else(Fault::not_found)?,
+                r.q.flag("force", false)?,
+            )?));
+        }
+        let value = save(c, kind, id, &r.body)?.json(c, true, false)?;
+        Ok(if id.is_some() {
+            ok(value)
+        } else {
+            created(value)
+        })
+    })
+}

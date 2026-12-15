@@ -1,0 +1,149 @@
+use std::{
+    env,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use wordpress_rust::{
+    data::Data,
+    db,
+    error::{Fault, Result},
+    web::App,
+};
+
+const HELP: &str = "wordpress-rust [serve|install|site-list|cron|check|backup TARGET|help]
+Configuration: WP_DATA_DIR (var), WP_LISTEN (127.0.0.1:8787), WP_ORIGIN (http://127.0.0.1:8787).
+Installation: set WP_TITLE, WP_ADMIN_USER, WP_ADMIN_EMAIL and WP_ADMIN_PASSWORD.
+Optional: WP_SITE=slug for an isolated /sites/slug/ site, WP_EMPTY=1 for no samples.
+A first-install form is available only when WP_SETUP_KEY is set (minimum 32 bytes).";
+fn var(k: &str, default: &str) -> String {
+    env::var(k).unwrap_or_else(|_| default.to_owned())
+}
+fn site_url(origin: &str, key: &str) -> String {
+    if key.is_empty() {
+        origin.to_owned()
+    } else {
+        format!("{origin}/sites/{key}")
+    }
+}
+fn check(path: &Path) -> Result<()> {
+    let db = db::open(path, false)?;
+    let answer: String = db.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+    if answer != "ok" || db.prepare("PRAGMA foreign_key_check")?.exists([])? {
+        return Err(Fault::conflict("Database consistency check failed."));
+    }
+    println!("Database OK");
+    Ok(())
+}
+fn backup(source: &Path, target: &Path) -> Result<()> {
+    let db = db::open(source, false)?;
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)?;
+    drop(file);
+    db.backup(rusqlite::MAIN_DB, target, None)?;
+    check(target)?;
+    println!("Backup saved.");
+    Ok(())
+}
+async fn serve(app: App, listen: SocketAddr) -> Result<()> {
+    if !listen.ip().is_loopback() {
+        return Err(Fault::bad(
+            "Only loopback listeners are supported. Use a separately configured reverse proxy.",
+        ));
+    }
+    let socket = tokio::net::TcpListener::bind(listen).await?;
+    let root = app.root.clone();
+    let run = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(30));
+        loop {
+            interval.tick().await;
+            let root = root.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let Ok(sites) = db::all_sites(&root) else {
+                    return;
+                };
+                for (_, p) in sites {
+                    if let Err(e) = db::open(&p, false).and_then(|db| db::cron(&db)) {
+                        eprintln!("Scheduled job: {e}")
+                    }
+                }
+            })
+            .await;
+        }
+    });
+    println!(
+        "Listening on http://{}; public origin {}",
+        socket.local_addr()?,
+        app.origin
+    );
+    axum::serve(socket, app.router())
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    run.abort();
+    Ok(())
+}
+async fn execute() -> Result<()> {
+    let mut args = env::args().skip(1);
+    let command = args.next().unwrap_or_else(|| "serve".into());
+    if matches!(command.as_str(), "help" | "-h" | "--help") {
+        println!("{HELP}");
+        return Ok(());
+    }
+    let root = PathBuf::from(var("WP_DATA_DIR", "var"));
+    let listen: SocketAddr = var("WP_LISTEN", "127.0.0.1:8787")
+        .parse()
+        .map_err(|_| Fault::bad("Invalid WP_LISTEN."))?;
+    let origin = var("WP_ORIGIN", &format!("http://{listen}"));
+    let app = App::new(root.clone(), &origin, env::var("WP_SETUP_KEY").ok())?;
+    let key = var("WP_SITE", "");
+    let path = db::site_path(&root, &key)?;
+    let url = site_url(&app.origin, &key);
+    match command.as_str() {
+        "serve" => serve(app, listen).await?,
+        "install" => {
+            let mut d = Data::default();
+            d.set("title", var("WP_TITLE", "My site"));
+            d.set("user", var("WP_ADMIN_USER", "admin"));
+            d.set("email", var("WP_ADMIN_EMAIL", ""));
+            d.set("empty", var("WP_EMPTY", "0"));
+            db::install(&path, &url, &d, &var("WP_ADMIN_PASSWORD", ""))?;
+            println!("Installed {url}/")
+        }
+        "site-list" => {
+            for (name, path) in db::all_sites(&root)? {
+                let db = db::open(&path, false)?;
+                println!(
+                    "{}\t{}",
+                    site_url(&app.origin, &name),
+                    db::opt(&db, "blogname", "")?
+                )
+            }
+        }
+        "cron" => println!(
+            "Published {} scheduled posts.",
+            db::cron(&db::open(&path, false)?)?
+        ),
+        "check" => check(&path)?,
+        "backup" => backup(
+            &path,
+            Path::new(
+                &args
+                    .next()
+                    .ok_or_else(|| Fault::bad("Specify a new backup filename."))?,
+            ),
+        )?,
+        _ => return Err(Fault::bad(HELP)),
+    }
+    Ok(())
+}
+#[tokio::main(worker_threads = 2)]
+async fn main() {
+    if let Err(e) = execute().await {
+        eprintln!("{e}");
+        std::process::exit(1)
+    }
+}

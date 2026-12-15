@@ -1,0 +1,57 @@
+# WordPress-Rust
+
+**WordPress 7.2 の PHP サーバー処理を Rust で再実装する独立した開発ブランチです。** 公式プロジェクトでも、完全互換版でもありません。実データ・本番環境への導入前に [対応表](docs/COMPATIBILITY.md) を確認してください。
+
+- [main](https://github.com/SHIN-DATA-CENTER/WordPress-Rust/tree/main) は公式配布版の変更なしのコピーです。原本の Git ツリーは `ff2ff148b22ff7b3e3d28541e3f8a466d958a3fc`。
+- [WordPress/WordPress 7.2](https://github.com/WordPress/WordPress/commit/911ec97ba04253128a0d7c90a0dad65341a33ca4) を基準とし、著作権表示と [GPL ライセンス](license.txt) を保持しています。
+- `port/wordpress-rust` は原本を比較用に残し、`src/`、`assets/`、`tests/` に Rust 実装とブラウザ用資材を追加します。Rust バイナリは PHP・Apache・Node.js を実行せず、作業ツリーも配信しません。**このリポジトリ全体を PHP 対応の Web ルートに配置しないでください。**
+
+## ローカル起動
+
+Rust stable、C コンパイラ、リンカが必要です（SQLite はビルドに同梱）。以下は PowerShell 7 の例です。新規検証用ディレクトリを使い、管理者パスワードや実サイトの秘密情報は Git に入れないでください。
+
+```powershell
+git clone --branch port/wordpress-rust https://github.com/SHIN-DATA-CENTER/WordPress-Rust.git
+cd WordPress-Rust
+cargo build --locked
+$env:WP_TITLE = 'My journal'
+$env:WP_ADMIN_USER = 'editor'
+$env:WP_ADMIN_EMAIL = 'editor@example.test'
+$env:WP_ADMIN_PASSWORD = Read-Host -MaskInput 'New password (12+ characters)'
+try { cargo run --locked -- install } finally { Remove-Item Env:WP_ADMIN_PASSWORD }
+cargo run --locked -- serve
+```
+
+- 公開画面: <http://127.0.0.1:8787/>
+- 管理画面: <http://127.0.0.1:8787/wp-admin/>
+- REST: <http://127.0.0.1:8787/wp-json/wp/v2/posts>
+- 停止: Ctrl+C。既存 DB は再初期化せず `serve` で再利用します。初回サンプルが不要ならインストール時のみ `WP_EMPTY=1` を指定してください。
+
+CLI の代わりに初回セットアップ画面を使う場合は、空の作業ディレクトリで 32 バイト以上のランダムな `WP_SETUP_KEY` を環境変数に設定して起動し、`/wp-admin/install.php` で入力します。設定後はプロセスを止め、キーを環境から外して再起動します。通常は CLI を推奨します。
+
+| 環境変数 | 既定値 | 用途 |
+|---|---|---|
+| WP_DATA_DIR | `var` | DB・画像の保存先。公開ディレクトリ外の自分専用フォルダを指定 |
+| WP_LISTEN | `127.0.0.1:8787` | ループバック限定の待受アドレス |
+| WP_ORIGIN | 待受アドレスの HTTP URL | リンク・同一オリジン判定。外部ホストは HTTPS 必須 |
+| WP_SITE | 未指定 | CLI で対象にする独立サイトの英小文字スラッグ。例: `journal` → `/sites/journal/` |
+
+```text
+wordpress-rust site-list          独立サイト一覧
+wordpress-rust check              SQLite 整合性と外部キーの検査
+wordpress-rust cron               期限到来分の予約公開・セッション整理
+wordpress-rust backup PATH        新規ファイルに DB をバックアップし再検査
+```
+
+バックアップには認証情報・セッション・非公開記事・画像も含まれます。Git や公開サーバーへ置かず、厳格にアクセスを制限してください。
+
+## 検証
+
+```text
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+node --check assets/admin.js
+```
+
+`tests/live.rs` は本物の実行ファイルを一時ディレクトリと OS が選んだループバックポートで起動し、初期化・ログイン・公開・再起動・バックアップを検証します。WordPress 本家とのデータ互換性や、サーバー公開の安全性を証明するものではありません。

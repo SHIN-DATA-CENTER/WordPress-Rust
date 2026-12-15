@@ -1,0 +1,108 @@
+use crate::{
+    auth::Role,
+    data::esc,
+    error::{Fault, Result},
+    web::{Ctx, Http, content, html, redirect},
+};
+use axum::response::Response;
+
+pub fn setup() -> Response {
+    html(r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Set up your site</title><link rel="stylesheet" href="/assets/style.css"></head>
+<body class="access"><main><span class="mark">W</span><h1>Set up your site</h1>
+<form method="post" action="/wp-admin/install.php">
+<label>Setup key<input type="password" name="setup_key" minlength="32" autocomplete="off" required></label>
+<label>Site title<input name="title" maxlength="250" required></label><label>Administrator<input name="user" autocomplete="username" required></label>
+<label>Email<input type="email" name="email" required></label><label>Password<input type="password" name="password" minlength="12" autocomplete="new-password" required></label>
+<button>Create site</button></form></main></body></html>"##.to_owned())
+}
+pub fn login(c: &Ctx) -> Result<Response> {
+    if c.user.is_some() {
+        return redirect(&format!("{}/wp-admin/", c.prefix));
+    }
+    let root = &c.prefix;
+    let title = esc(&c.opt("blogname", "")?);
+    Ok(html(format!(
+        r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Log in · {title}</title><link rel="stylesheet" href="{root}/assets/style.css"></head>
+<body class="access"><main><span class="mark">W</span><p class="eyebrow">{title}</p><h1>Welcome back</h1>
+<form method="post" action="{root}/wp-login.php"><label>Username or email<input name="log" autocomplete="username" required></label>
+<label>Password<input name="pwd" type="password" autocomplete="current-password" required></label>
+<label class="check"><input type="checkbox" name="rememberme" value="forever">Remember me</label><button>Log in</button></form>
+<a href="{root}/">← Back to {title}</a></main></body></html>"##
+    )))
+}
+pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
+    if !r.read() {
+        return Err(Fault::not_found());
+    }
+    let Some(a) = c.user.as_ref() else {
+        return redirect(&format!("{}/wp-login.php", c.prefix));
+    };
+    if r.path == "/wp-admin/admin-ajax.php" && r.q.text("action", "") == "rest-nonce" {
+        return Ok(content("text/plain; charset=utf-8", a.nonce.clone()));
+    }
+    let section = match r.path.as_str() {
+        "/wp-admin/" | "/wp-admin" | "/wp-admin/index.php" => "dashboard",
+        "/wp-admin/edit.php" if r.q.text("post_type", "") == "page" => "pages",
+        "/wp-admin/edit.php" => "posts",
+        "/wp-admin/post.php" | "/wp-admin/post-new.php" => "editor",
+        "/wp-admin/upload.php" => "media",
+        "/wp-admin/edit-tags.php" if r.q.text("taxonomy", "") == "post_tag" => "tags",
+        "/wp-admin/edit-tags.php" => "categories",
+        "/wp-admin/edit-comments.php" => "comments",
+        "/wp-admin/users.php" => "users",
+        "/wp-admin/profile.php" => "profile",
+        "/wp-admin/options-general.php" => "settings",
+        "/wp-admin/themes.php" => "themes",
+        _ => return Err(Fault::not_found()),
+    };
+    let root = &c.prefix;
+    let title = esc(&c.opt("blogname", "")?);
+    let mut nav = String::new();
+    for (id, href, label, min) in [
+        ("dashboard", "", "Overview", Role::Subscriber),
+        ("posts", "edit.php", "Posts", Role::Contributor),
+        ("pages", "edit.php?post_type=page", "Pages", Role::Editor),
+        ("media", "upload.php", "Media", Role::Author),
+        ("categories", "edit-tags.php", "Categories", Role::Editor),
+        (
+            "tags",
+            "edit-tags.php?taxonomy=post_tag",
+            "Tags",
+            Role::Editor,
+        ),
+        ("comments", "edit-comments.php", "Comments", Role::Editor),
+        ("themes", "themes.php", "Appearance", Role::Administrator),
+        ("users", "users.php", "Users", Role::Administrator),
+        (
+            "settings",
+            "options-general.php",
+            "Settings",
+            Role::Administrator,
+        ),
+        ("profile", "profile.php", "My profile", Role::Subscriber),
+    ] {
+        if a.role < min {
+            continue;
+        }
+        let current = if section == id {
+            " aria-current=\"page\""
+        } else {
+            ""
+        };
+        nav.push_str(&format!(
+            "<a href=\"{root}/wp-admin/{href}\"{current}>{label}</a>"
+        ))
+    }
+    let name = esc(&a.name);
+    let nonce = esc(&a.nonce);
+    let role = a.role.as_str();
+    Ok(html(format!(
+        r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · Administration</title>
+<link rel="stylesheet" href="{root}/assets/style.css"><script src="{root}/assets/admin.js" defer></script></head>
+<body class="admin" data-page="{section}" data-root="{root}" data-role="{role}" data-nonce="{nonce}">
+<a class="skip" href="#workspace">Skip to content</a><aside><a class="brand" href="{root}/wp-admin/"><span class="mark">W</span><strong>{title}</strong></a><nav aria-label="Administration">{nav}</nav>
+<form method="post" action="{root}/wp-login.php?action=logout"><input type="hidden" name="_wpnonce" value="{nonce}"><button class="quiet">Log out</button></form></aside>
+<div class="workspace"><header><a href="{root}/">View site ↗</a><span>{name}</span></header>
+<main id="workspace"><div id="notice" role="status" aria-live="polite"></div><section id="panel" aria-busy="true"><p>Loading…</p></section><noscript>JavaScript is required for the editor. The REST API is also available.</noscript></main></div></body></html>"##
+    )))
+}
