@@ -274,7 +274,7 @@ impl Post {
         }
         if select.relation("author") {
             let author = crate::users::get(c.db, self.author)?;
-            v["_embedded"]["author"] = json!([embedded("user", author.json(c, false))]);
+            v["_embedded"]["author"] = json!([embedded("user", author.json(c, false)?)]);
         }
         if select.relation("replies")
             && !locked

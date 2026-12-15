@@ -83,3 +83,61 @@ test('site identity preserves older image IDs and limits icon suggestions to eli
   assert.doesNotMatch(choices('site_icon'),/Wide|Small/);
   assert.match(panel.innerHTML,/href="\/test\/wp-admin\/upload\.php\?media_type=image"/);
 });
+
+async function userPanel(view, next, ok=true) {
+  const notice={},writes=[];
+  const profile=Object.assign(new EventTarget(),{dataset:{}});
+  const other=Object.assign(new EventTarget(),{dataset:{}});
+  const panel={lang:'ja',querySelector:sel=>sel==='#profile'?profile:other,setAttribute(){}};
+  const location={search:'',reloads:0,reload(){this.reloads++;}};
+  const dictionary={
+    profile:{'My profile':'プロフィール',Language:'管理画面の言語','Site default':'サイトのデフォルト','Profile saved.':'保存済み','Application passwords':'アプリケーションパスワード'},
+    dashboard:{Overview:'ダッシュボード','Recently published':'最近公開した投稿','Published posts':'公開済みの投稿'},
+    users:{Users:'ユーザー',Role:'権限グループ',editor:'編集者'}
+  };
+  const document={
+    body:{dataset:{page:view,role:'administrator',root:'/test',nonce:'fixture',
+      [view+'Catalog']:JSON.stringify(dictionary[view])}},
+    querySelector:sel=>sel==='#panel'?panel:notice
+  };
+  class FormData extends Map { constructor(){super([['locale',next],['nickname','りん'],['password','']]);} }
+  async function fetch(url,request){
+    const route=url.slice('/test/wp-json/wp/v2/'.length);
+    if(request.method==='POST') writes.push({route,body:JSON.parse(request.body)});
+    const success=request.method==='GET'||ok;
+    return {ok:success,headers:{get:()=>null},json:async()=>!success ? {message:'Invalid profile.'} :
+      route==='users/me?context=edit'?{locale:'ja',wpr_locale_preference:'',name:'Byline',first_name:'A & B',last_name:'Last',nickname:'りん'}:
+      route.startsWith('users?')?[{id:2,name:'Ann',email:'ann@example.test',roles:['editor']}]:
+      route.startsWith('posts?')?[{title:{rendered:'Not translated'},date:'2026-10-18',link:'/story/'}]:[]};
+  }
+  script.runInNewContext({document,location,fetch,URLSearchParams,File:class {},FormData});
+  await flush();
+  const save=async()=>{profile.dispatchEvent(new Event('submit',{cancelable:true}));await flush();};
+  return {panel,location,writes,notice,save};
+}
+
+test('profile distinguishes a site default from an explicit matching locale and reloads only after successful changes',async()=>{
+  for (const [choice,ok,reloads] of [['',true,0],['ja',true,1],['en_US',true,1],['en_US',false,0]]){
+    const {panel,location,writes,notice,save}=await userPanel('profile',choice,ok);
+    assert.match(panel.innerHTML,/管理画面の言語<select name="locale">[\s\S]*value="" selected>サイトのデフォルト/);
+    assert.match(panel.innerHTML,/value="A &amp; B"/);
+    assert.match(panel.innerHTML,/<h2>アプリケーションパスワード<\/h2>/);
+    await save();
+    assert.equal(location.reloads,reloads);
+    assert.deepEqual(writes,[{route:'users/me',body:{locale:choice,nickname:'りん'}}]);
+    if(!ok){assert.equal(notice.textContent,'Invalid profile.');assert.equal(notice.lang,'en');}
+    if(ok&&!choice){assert.equal(notice.textContent,'保存済み');assert.equal(notice.lang,'ja');}
+  }
+});
+
+test('dashboard and users use their own dictionaries without translating titles or role values',async()=>{
+  const dashboard=await userPanel('dashboard');
+  assert.match(dashboard.panel.innerHTML,/ダッシュボード/);
+  assert.match(dashboard.panel.innerHTML,/最近公開した投稿/);
+  assert.match(dashboard.panel.innerHTML,/Not translated/);
+  const users=await userPanel('users');
+  assert.match(users.panel.innerHTML,/権限グループ/);
+  assert.match(users.panel.innerHTML,/value="editor" >編集者/);
+  assert.doesNotMatch(users.panel.innerHTML,/value="編集者"/);
+  assert.deepEqual(users.writes,[]);
+});

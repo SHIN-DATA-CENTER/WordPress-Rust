@@ -2,6 +2,8 @@
 (() => {
   const { page, root, role, nonce } = document.body.dataset;
   const panel = document.querySelector('#panel');
+  const strings=JSON.parse(document.body.dataset[page+'Catalog'] || '{}');
+  const t=message=>Object.hasOwn(strings,message) ? strings[message] : message;
   const notification = document.querySelector('#notice');
   const params = new URLSearchParams(location.search);
   const admin = root + '/wp-admin/';
@@ -30,7 +32,7 @@
   const intro = (name, actions = '') => `<div class="topline">${title(name)}<div class="actions">${actions}</div></div>`;
   const table = (headings, rows) => `<div class="table-scroll"><table><thead><tr>
     ${headings.map(h => `<th scope="col">${e(h)}</th>`).join('')}</tr></thead><tbody>
-    ${rows.length ? rows.join('') : `<tr><td colspan="${headings.length}">No items found.</td></tr>`}</tbody></table></div>`;
+    ${rows.length ? rows.join('') : `<tr><td colspan="${headings.length}">${e(t('No items found.'))}</td></tr>`}</tbody></table></div>`;
   const row = cells => `<tr>${cells.map(cell => `<td>${cell}</td>`).join('')}</tr>`;
   function show(message = '', fail = false, lang = 'en') {
     notification.lang = lang;
@@ -148,10 +150,10 @@
       call('comments?per_page=1&_fields=id')
     ]);
     const stats = [[posts.count,'Published posts'],[pages.count,'Pages'],[comments.count,'Comments']];
-    panel.innerHTML = intro('Overview', canWrite ? link(editUrl('post'), '+ New post', 'button') : '') +
-      `<div class="stats">${stats.map(([n,label]) => `<article><span>${label}</span><strong>${n}</strong></article>`).join('')}</div>
-      <h2>Recently published</h2>` + table(['Title','Published',''], posts.data.map(post =>
-        row([link(post.link, decode(post.title.rendered) || '(no title)'),e(shortDate(post.date)),link(post.link,'View ↗')])));
+    panel.innerHTML = intro(t('Overview'), canWrite ? link(editUrl('post'), t('+ New post'), 'button') : '') +
+      `<div class="stats">${stats.map(([n,label]) => `<article><span>${e(t(label))}</span><strong>${n}</strong></article>`).join('')}</div>
+      <h2>${e(t('Recently published'))}</h2>` + table([t('Title'),t('Published'),''], posts.data.map(post =>
+        row([link(post.link, decode(post.title.rendered) || t('(no title)')),e(shortDate(post.date)),link(post.link,t('View ↗'))])));
   }
   function decode(s) {
     return String(s).replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => ({ amp:'&',lt:'<',gt:'>',quot:'"','#39':"'" })[name]);
@@ -718,47 +720,57 @@
     ])))+nav(pages);
     handle(async (status,id)=>{await call('comments/'+id,{status});await comments();});
   }
-  const roles = ['subscriber','contributor','author','editor','administrator'].map(v=>[v,v]);
+  const roles = ['subscriber','contributor','author','editor','administrator'].map(v=>[v,t(v)]);
   async function users(){
     const {data,pages}=await call(url('users',{context:'edit',per_page:30,page:params.get('paged')||1}));
-    panel.innerHTML = intro('Users')+
-      table(['Name','Email','Role',''],data.map(u=>row([e(u.name),e(u.email),pill(u.roles[0]),button('role:'+u.id,'Change role')])))+
-      nav(pages)+`<h2>Add user</h2><form id="new-user" class="card narrow">
-      ${input('username','Username','','text','required') }${input('email','Email','','email','required')}
-      ${input('password','Password','','password','required minlength="12" autocomplete="new-password"')}
-      ${select('role','Role',roles,'subscriber')}<button>Add user</button></form>`;
-    submit('#new-user',async d=>{await call('users',d);await users();show('Account created.');});
+    panel.innerHTML = intro(t('Users'))+
+      table([t('Name'),t('Email'),t('Role'),''],data.map(u=>row([e(u.name),e(u.email),pill(t(u.roles[0])),button('role:'+u.id,t('Change role'))])))+
+      nav(pages)+`<h2>${e(t('Add user'))}</h2><form id="new-user" class="card narrow">
+      ${input('username',t('Username'),'','text','required') }${input('email',t('Email'),'','email','required')}
+      ${input('password',t('Password'),'','password','required minlength="12" autocomplete="new-password"')}
+      ${select('role',t('Role'),roles,'subscriber')}<button>${e(t('Add user'))}</button></form>`;
+    submit('#new-user',async d=>{await call('users',d);await users();show(t('Account created.'),false,panel.lang);});
     handle(async (_,id)=>{
-      const v=prompt('Role: '+roles.map(([key])=>key).join(', '),data.find(u=>u.id===Number(id)).roles[0]);
-      if(v&&confirm('Change this user’s role and revoke their sessions?')){await call('users/'+id,{role:v});await users();}
+      const v=prompt(t('Role: ')+roles.map(([key])=>key).join(', '),data.find(u=>u.id===Number(id)).roles[0]);
+      if(v&&confirm(t('Change this user’s role and revoke their sessions?'))){await call('users/'+id,{role:v});await users();}
     });
   }
   async function profile(){
     const [me,keys]=await Promise.all([get('users/me?context=edit'),get('users/me/application-passwords')]);
-    panel.innerHTML = intro('My profile')+`<form id="profile" class="card narrow">${input('name','Display name',me.name,'text','required')}
-      ${input('email','Email',me.email,'email','required') }${input('url','Website',me.url,'url')}
-      ${textarea('description','Biography',me.description)} ${input('current_password','Current password (required for email or password changes)','','password','autocomplete="current-password"')}
-      ${input('password','New password (optional)','','password','minlength="12" autocomplete="new-password"')}
-      <button>Save changes</button></form>
-      <h2>Application passwords</h2><p>Each password grants your current REST permissions. Use a different password per client.</p>
-      <form class="inline card" id="new-key">${input('name','Application name','','text','required')}<button>Generate</button></form>
-      <div id="one-time"></div>`+table(['Name','Created',''],keys.map(k=>row([e(k.name),e(shortDate(k.created)),button('revoke:'+k.uuid,'Revoke','danger')])));
-    submit('#profile',async d=>{if(!d.password)delete d.password;await call('users/me',d);if(d.password)location.assign(root+'/wp-login.php');else show('Profile saved.');});
+    const preference=me.wpr_locale_preference??'';
+    panel.innerHTML = intro(t('My profile'))+`<form id="profile" class="card narrow">
+      ${select('locale',t('Language'),[['',t('Site default')],['en_US','English'],['ja','日本語']],preference)}
+      ${input('first_name',t('First name'),me.first_name,'text','maxlength="250" autocomplete="given-name"')}
+      ${input('last_name',t('Last name'),me.last_name,'text','maxlength="250" autocomplete="family-name"')}
+      ${input('nickname',t('Nickname'),me.nickname,'text','required maxlength="250" autocomplete="nickname"')}
+      ${input('name',t('Display name'),me.name,'text','required maxlength="250"')}
+      ${input('email',t('Email'),me.email,'email','required') }${input('url',t('Website'),me.url,'url')}
+      ${textarea('description',t('Biography'),me.description)} ${input('current_password',t('Current password (required for email or password changes)'),'','password','autocomplete="current-password"')}
+      ${input('password',t('New password (optional)'),'','password','minlength="12" autocomplete="new-password"')}
+      <button>${e(t('Save changes'))}</button></form>
+      <h2>${e(t('Application passwords'))}</h2><p>${e(t('Each password grants your current REST permissions. Use a different password per client.'))}</p>
+      <form class="inline card" id="new-key">${input('name',t('Application name'),'','text','required')}<button>${e(t('Generate'))}</button></form>
+      <div id="one-time"></div>`+table([t('Name'),t('Created'),''],keys.map(k=>row([e(k.name),e(shortDate(k.created)),button('revoke:'+k.uuid,t('Revoke'),'danger')])));
+    submit('#profile',async d=>{
+      if(!d.password)delete d.password;
+      await call('users/me',d);
+      if(d.password)location.assign(root+'/wp-login.php');
+      else if(d.locale!==preference)location.reload();
+      else show(t('Profile saved.'),false,panel.lang);
+    });
     submit('#new-key',async d=>{
       const key=(await call('users/me/application-passwords',d)).data;
       await profile();
       const area=panel.querySelector('#one-time');
-      area.innerHTML='<p>Copy this password now. It is displayed only once.</p><input readonly aria-label="New application password">';
+      area.innerHTML=`<p>${e(t('Copy this password now. It is displayed only once.'))}</p><input readonly aria-label="${e(t('New application password'))}">`;
       area.querySelector('input').value=key.password;
       area.querySelector('input').select();
     });
-    handle(async (_,uuid)=>{if(confirm('Revoke this application password?')){await call('users/me/application-passwords/'+uuid,undefined,'DELETE');await profile();}});
+    handle(async (_,uuid)=>{if(confirm(t('Revoke this application password?'))){await call('users/me/application-passwords/'+uuid,undefined,'DELETE');await profile();}});
   }
   async function settings(){
     const [s,menus,images]=await Promise.all([get('settings'),get('navigation?status=publish&per_page=100&_fields=id,title'),
       get('media?media_type=image&per_page=100&_fields=id,title,media_details')]);
-    const strings=JSON.parse(document.body.dataset.settingsCatalog || '{}');
-    const t=message=>Object.hasOwn(strings,message) ? strings[message] : message;
     const imageField=(key,label)=>{
       const choices=images.filter(({media_details: d}) => d?.width>0 && d.height>0 &&
         (key!=='site_icon' || d.width===d.height && d.width>=512));

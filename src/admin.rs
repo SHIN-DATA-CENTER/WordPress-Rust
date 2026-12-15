@@ -38,6 +38,55 @@ pub fn login(c: &Ctx) -> Result<Response> {
 <p>{signup}<a href="{root}/wp-login.php?action=lostpassword">Lost your password?</a></p><p><a href="{root}/">← Back to {title}</a></p></main></body></html>"##
     )))
 }
+const DESTINATIONS: &[(&str, &str, &str, Role)] = &[
+    ("dashboard", "", "Overview", Role::Subscriber),
+    ("posts", "edit.php", "Posts", Role::Contributor),
+    ("pages", "edit.php?post_type=page", "Pages", Role::Editor),
+    (
+        "blocks",
+        "edit.php?post_type=wp_block",
+        "Patterns",
+        Role::Editor,
+    ),
+    (
+        "navigation",
+        "edit.php?post_type=wp_navigation",
+        "Navigation",
+        Role::Editor,
+    ),
+    ("media", "upload.php", "Media", Role::Author),
+    ("categories", "edit-tags.php", "Categories", Role::Editor),
+    (
+        "tags",
+        "edit-tags.php?taxonomy=post_tag",
+        "Tags",
+        Role::Editor,
+    ),
+    ("comments", "edit-comments.php", "Comments", Role::Editor),
+    ("themes", "themes.php", "Appearance", Role::Administrator),
+    (
+        "site_editor",
+        "site-editor.php",
+        "Site editor",
+        Role::Administrator,
+    ),
+    ("plugins", "plugins.php", "Plugins", Role::Administrator),
+    ("users", "users.php", "Users", Role::Administrator),
+    (
+        "settings",
+        "options-general.php",
+        "Settings",
+        Role::Administrator,
+    ),
+    (
+        "network",
+        "network/sites.php",
+        "Network sites",
+        Role::Administrator,
+    ),
+    ("profile", "profile.php", "My profile", Role::Subscriber),
+];
+
 pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     if !r.read() {
         return Err(Fault::not_found());
@@ -111,12 +160,15 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         "/wp-admin/themes.php" => "themes",
         _ => return Err(Fault::not_found()),
     };
-    if matches!(section, "blocks" | "navigation" | "pages")
-        || section == "editor"
-            && matches!(
-                r.q.text("post_type", ""),
-                "wp_navigation" | "wp_block" | "page"
-            )
+    // Keep direct navigation and visible menu destinations on the same role policy.
+    if let Some((_, _, _, min)) = DESTINATIONS.iter().find(|(id, _, _, _)| *id == section) {
+        c.require(*min)?;
+    }
+    if section == "editor"
+        && matches!(
+            r.q.text("post_type", ""),
+            "wp_navigation" | "wp_block" | "page"
+        )
     {
         c.require(Role::Editor)?;
     } else if section == "editor" {
@@ -126,25 +178,26 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     if section == "network" && !operator {
         return Err(Fault::denied());
     }
-    if matches!(section, "plugins" | "site_editor") {
-        c.require(Role::Administrator)?;
-    }
     if matches!(section, "custom_posts" | "custom_terms") || section == "editor" && custom {
         c.require(Role::Editor)?;
     }
     let root = &c.prefix;
     let title = esc(&c.opt("blogname", "")?);
-    let locale = Locale::from_site(&c.opt("WPLANG", "en_US")?);
+    let locale = Locale::from_site(&crate::users::locale(c.db, a.id)?);
     let lang = locale.html_lang();
     // English-only views identify their content language for assistive
     // technology even when the surrounding dashboard chrome is Japanese.
-    let panel_lang = if section == "settings" { lang } else { "en" };
-    let settings_catalog = if panel_lang == "ja" {
+    let panel_lang = if matches!(section, "settings" | "profile" | "dashboard" | "users") {
+        lang
+    } else {
+        "en"
+    };
+    let section_catalog = if panel_lang == "ja" {
         let messages = locale
-            .messages("settings")
+            .messages(section)
             .collect::<std::collections::BTreeMap<_, _>>();
         let json = serde_json::to_string(&messages).map_err(Fault::internal)?;
-        format!(r#" data-settings-catalog="{}""#, esc(&json))
+        format!(r#" data-{section}-catalog="{}""#, esc(&json))
     } else {
         String::new()
     };
@@ -159,54 +212,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         "JavaScript is required for the editor. The REST API is also available.",
     ));
     let mut nav = String::new();
-    for (id, href, label, min) in [
-        ("dashboard", "", "Overview", Role::Subscriber),
-        ("posts", "edit.php", "Posts", Role::Contributor),
-        ("pages", "edit.php?post_type=page", "Pages", Role::Editor),
-        (
-            "blocks",
-            "edit.php?post_type=wp_block",
-            "Patterns",
-            Role::Editor,
-        ),
-        (
-            "navigation",
-            "edit.php?post_type=wp_navigation",
-            "Navigation",
-            Role::Editor,
-        ),
-        ("media", "upload.php", "Media", Role::Author),
-        ("categories", "edit-tags.php", "Categories", Role::Editor),
-        (
-            "tags",
-            "edit-tags.php?taxonomy=post_tag",
-            "Tags",
-            Role::Editor,
-        ),
-        ("comments", "edit-comments.php", "Comments", Role::Editor),
-        ("themes", "themes.php", "Appearance", Role::Administrator),
-        (
-            "site_editor",
-            "site-editor.php",
-            "Site editor",
-            Role::Administrator,
-        ),
-        ("plugins", "plugins.php", "Plugins", Role::Administrator),
-        ("users", "users.php", "Users", Role::Administrator),
-        (
-            "settings",
-            "options-general.php",
-            "Settings",
-            Role::Administrator,
-        ),
-        (
-            "network",
-            "network/sites.php",
-            "Network sites",
-            Role::Administrator,
-        ),
-        ("profile", "profile.php", "My profile", Role::Subscriber),
-    ] {
+    for &(id, href, label, min) in DESTINATIONS {
         if a.role < min || id == "network" && !operator {
             continue;
         }
@@ -252,7 +258,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     let mut response = html(format!(
         r##"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · {admin_title}</title>{icons}
 <link rel="stylesheet" href="{root}/assets/style.css"><script src="{root}/assets/admin.js" defer></script></head>
-<body class="admin" data-page="{section}" data-root="{root}" data-role="{role}" data-timezone="{zone}" data-nonce="{nonce}"{settings_catalog}>
+<body class="admin" data-page="{section}" data-root="{root}" data-role="{role}" data-timezone="{zone}" data-nonce="{nonce}"{section_catalog}>
 <a class="skip" href="#workspace">{skip}</a><aside><a class="brand" href="{root}/wp-admin/"><span class="mark">W</span><strong>{title}</strong></a><nav aria-label="{admin_menu}">{nav}</nav>
 <form method="post" action="{root}/wp-login.php?action=logout"><input type="hidden" name="_wpnonce" value="{nonce}"><button class="quiet">{logout}</button></form></aside>
 <div class="workspace"><header><a href="{root}/">{view_site} ↗</a><span>{name}</span></header>

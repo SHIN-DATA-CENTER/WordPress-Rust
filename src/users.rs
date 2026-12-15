@@ -1,3 +1,4 @@
+mod profile;
 use crate::{
     auth::{self, Role},
     data::{Data, Page, email, iso, link, positive, slug},
@@ -7,6 +8,8 @@ use crate::{
     web::{Ctx, Http, created, ok, paged},
 };
 use axum::response::Response;
+use profile::Profile;
+pub(crate) use profile::locale;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 
@@ -38,18 +41,19 @@ impl User {
             registered: r.get(8)?,
         })
     }
-    pub fn json(&self, c: &Ctx, edit: bool) -> Value {
+    pub fn json(&self, c: &Ctx, edit: bool) -> Result<Value> {
         let api = format!("{}/wp-json/wp/v2/users", c.base);
         let mut value = json!({"id":self.id,"name":self.name,"slug":self.slug,"url":self.url,"description":self.description,"link":format!("{}/author/{}/",c.base,self.slug),
             "meta":{},"avatar_urls":{},"_links":{"self":[{"href":format!("{api}/{}",self.id)}],"collection":[{"href":api}]}});
         if edit {
+            Profile::read(c.db, self.id)?.add(c.db, &self.login, &mut value)?;
             value["username"] = json!(self.login);
             value["email"] = json!(self.email);
             value["roles"] = json!([self.role.as_str()]);
             value["registered_date"] = json!(iso(&self.registered));
             value["capabilities"] = json!({"read":true,"edit_posts":self.role>=Role::Contributor,"publish_posts":self.role>=Role::Author,"upload_files":self.role>=Role::Author,"edit_others_posts":self.role>=Role::Editor,"manage_options":self.role==Role::Administrator});
         }
-        value
+        Ok(value)
     }
 }
 pub fn get(db: &Connection, id: i64) -> Result<User> {
@@ -67,6 +71,7 @@ pub fn create(db: &Connection, d: &Data) -> Result<i64> {
     if !auth::valid_login(username) || !email(mail) {
         return Err(Fault::bad("Invalid username or email."));
     }
+    let profile = Profile::default().merge(d)?;
     let hash = auth::hash_password(d.text("password", ""))?;
     let name = d.text("name", username);
     let nick = slug(d.text("slug", username));
@@ -76,7 +81,11 @@ pub fn create(db: &Connection, d: &Data) -> Result<i64> {
     let role = selected_role(d, Role::Subscriber)?;
     let url = link(d.text("url", ""))?;
     db.execute("INSERT INTO wp_users(user_login,user_pass,user_email,user_nicename,display_name,user_url,description,role) VALUES(?,?,?,?,?,?,?,?)",params![username,hash,mail,nick,name,url,d.text("description",""),role.as_str()])?;
-    Ok(db.last_insert_rowid())
+    let user_id = db.last_insert_rowid();
+    if profile::changed(d) {
+        profile.write(db, user_id)?;
+    }
+    Ok(user_id)
 }
 fn selected_role(d: &Data, default: Role) -> Result<Role> {
     if d.has("roles") {
@@ -137,6 +146,9 @@ fn update(c: &Ctx, u: &User, d: &Data) -> Result<()> {
             ));
         }
     }
+    if profile::changed(d) {
+        Profile::read(c.db, u.id)?.merge(d)?.write(c.db, u.id)?;
+    }
     c.db.execute("UPDATE wp_users SET user_email=?,display_name=?,user_nicename=?,user_url=?,description=?,role=? WHERE ID=?",
         params![mail,name,nick,link(d.text("url",&u.url))?,d.text("description",&u.description),role.as_str(),u.id])?;
     if d.has("password") {
@@ -189,7 +201,7 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
             return Ok(ok(r.q.project(crate::rest::contextual(
                 &r.q,
                 "user",
-                user.json(c, edit),
+                user.json(c, edit)?,
             ))?));
         }
         if (edit || r.q.has("roles")) && !admin {
@@ -225,8 +237,8 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
             total,
             items
                 .iter()
-                .map(|u| crate::rest::contextual(&r.q, "user", u.json(c, edit)))
-                .collect(),
+                .map(|u| Ok(crate::rest::contextual(&r.q, "user", u.json(c, edit)?)))
+                .collect::<Result<Vec<_>>>()?,
         );
     }
     db::atomic(c.db, || {
@@ -252,16 +264,18 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
                 "UPDATE revisions SET author=? WHERE author=?",
                 params![to.id, user.id],
             )?;
+            let previous = user.json(c, true)?;
+            profile::remove(c.db, user.id)?;
             c.db.execute("DELETE FROM wp_users WHERE ID=?", [user.id])?;
-            Ok(ok(json!({"deleted":true,"previous":user.json(c,true)})))
+            Ok(ok(json!({"deleted":true,"previous":previous})))
         } else if let Some(id) = id {
             let user = get(c.db, id)?;
             update(c, &user, &r.body)?;
-            Ok(ok(get(c.db, id)?.json(c, true)))
+            Ok(ok(get(c.db, id)?.json(c, true)?))
         } else {
             c.require(Role::Administrator)?;
             let id = create(c.db, &r.body)?;
-            Ok(created(get(c.db, id)?.json(c, true)))
+            Ok(created(get(c.db, id)?.json(c, true)?))
         }
     })
 }
