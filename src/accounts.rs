@@ -1,4 +1,5 @@
 //! Account recovery is local-operator initiated. No email, webhook or external service is contacted.
+mod imported;
 use crate::{
     auth::{self, Role},
     data::{Data, esc},
@@ -154,6 +155,12 @@ pub fn login(c: &Ctx, r: &Http) -> Result<Response> {
     }
 }
 pub fn command(db: &Connection, base: &str, args: &[String]) -> Result<()> {
+    if args
+        .first()
+        .is_some_and(|v| matches!(v.as_str(), "imported-authors" | "reassign-import"))
+    {
+        return imported::command(db, base, args);
+    }
     let secret = || {
         std::env::var("WP_USER_PASSWORD")
             .map_err(|_| Fault::bad("Set WP_USER_PASSWORD for this process only."))
@@ -199,9 +206,10 @@ pub fn command(db: &Connection, base: &str, args: &[String]) -> Result<()> {
             println!("Sessions, reset links and application passwords revoked.")
         }
         _ => {
-            return Err(Fault::bad(
-                "user list | create LOGIN EMAIL ROLE | set-password LOGIN | reset-link LOGIN | revoke LOGIN",
-            ));
+            return Err(Fault::bad(format!(
+                "user list | create LOGIN EMAIL ROLE | set-password LOGIN | reset-link LOGIN | revoke LOGIN | {}",
+                imported::HELP
+            )));
         }
     }
     Ok(())

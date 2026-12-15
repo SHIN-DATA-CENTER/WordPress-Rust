@@ -81,6 +81,8 @@ wordpress-rust backup PATH        新規ファイルに DB をバックアップ
 
 MySQL / MariaDB の既存 SQL ダンプは [オフライン移行ガイド](docs/MYSQL-IMPORT.md) の `import-mysql` を利用できます。DB サーバーに直接接続せず、ローカルファイルから読み取り、Rust 版の SQLite に取り込みます。実行前に `--dry-run` で件数・未対応項目を確認してください。
 
+著者の対応付けは [user imported-authors / reassign-import](docs/MIGRATION.md#reassign-reviewed-bylines) で、検証済みローカルアカウントに移管する記事を確認し、承認した範囲のみ反映できます。公開済みのものが既定で、非公開分は別途確認します。パスワード・権限・次回の取り込み先は変更しません。
+
 後から入手した添付ファイルは [reconcile-attachments](docs/MIGRATION.md#recover-missing-originals) で照合・ドライラン後に復旧できます。復旧時に自動公開はしません。
 
 Rust 版同士では [WXR と添付ファイルをまとめた移行](docs/MIGRATION.md#portable-media-bundles) ができます。`export-bundle NEW_DIR` → `verify-bundle DIR` → 移行先で `import-bundle DIR --dry-run`。件数と未解決リンクを確認し、問題なければ `--dry-run` を外します。非公開本文や個人情報を含み、暗号化されません。DB の完全な複製には `backup` を使ってください。

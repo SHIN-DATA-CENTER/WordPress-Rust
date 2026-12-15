@@ -28,6 +28,8 @@ wordpress-rust user reset-link LOGIN
 
 Public subscriber registration is disabled by default. When enabled in Settings, only subscriber accounts may self-register. No email ownership check is available, so use this in disposable testing only. WXR author placeholders are intentionally uncredentialed. A display name or a migrated email is not proof of account ownership.
 
+To move imported bylines, [review the source, destination and plan digest](MIGRATION.md#reassign-reviewed-bylines). Do not sign in as, reset or grant permissions to a placeholder.
+
 ## HTTP and REST
 
 See [REST client examples](REST.md) for discovery, filters, paging, linked resources, search, envelopes and method overrides.

@@ -29,6 +29,25 @@ wordpress-rust export new-site.xml
 - UTF-8 WXR 1.2 only; 64 MiB XML, 1,000,000 XML nodes, no DTD. Image input up to 10 MiB, 16 million pixels, 8192 per side. Archive large sites in tested batches; relationships can only resolve to records already present or in the same batch. The current exporter loads XML into memory. Date defaults, absent parents, unknown types, unresolved media and ID collisions need review.
 - This does not transfer WordPress settings, arbitrary plugin tables, mail queues, executable code, account passwords, revision records or active sessions. For a native clone, prefer the SQLite backup command and a separate verification copy. For rollback, stop the process and use a separate protected data directory with the verified backup as `main.sqlite`; do not overwrite the live SQLite file or mix stale WAL sidecars.
 
+## Reassign reviewed bylines
+
+WordPress [WP-CLI import](https://developer.wordpress.org/cli/commands/import/) offers author mapping. This port instead preserves untrusted identities as disabled subscribers and makes each transfer **after** import a separate local decision. Matching an email address or display name never grants a login or links a privileged account.
+
+Stop writers and make a verified backup. Set the same `WP_DATA_DIR`, `WP_SITE` and `WP_ORIGIN` for the review and application below. Independently verify who owns the destination account, its role and which entries the person may control. Use the source home URL from the original import and **local**, not WordPress source, numeric user IDs.
+
+```text
+wordpress-rust user imported-authors https://old.example.test
+wordpress-rust user list
+wordpress-rust user reassign-import https://old.example.test FROM_ID TO_ID --dry-run
+wordpress-rust user reassign-import https://old.example.test FROM_ID TO_ID --apply PLAN_SHA256
+```
+
+Without flags the command is a dry run. Review every entry ID, type, state and decision plus the destination and target slug. To include drafts, scheduled entries, private or protected material, **review again** with `--include-nonpublic` before `--dry-run`. Only if explicitly authorized, repeat that same flag before `--apply` with the new `plan_sha256`. Transferring ownership can give a user access to confidential text or media. The digest binds a reviewed batch to the local DB, site, target identity and entry snapshot; it is not proof that the target owns the source identity. Never share identity reports or put them in a public web root.
+
+- The source must be an uncredentialed placeholder from this import, not an unattributed fallback, active user or pending reset. The target must be a different, verified native author, editor or administrator. Pages, shared blocks, menus and registered custom types require at least an editor. The command skips unmapped or ambiguous records, trash, unregistered types and missing media. Recover attachments separately before reassignment.
+- Only eligible entries change their `post_author` and version. Publication state, timestamps, IDs, historical revision actors, comment users, passwords, sessions, roles and import mappings do not change. Public post permalinks that contain `%author%` receive a redirect from the old path; the old author archive is not redirected. A changed plan or failed update aborts the full transaction.
+- A rerun of the same import keeps already moved entries. New entries from the same untrusted source are still assigned to the disabled placeholder and require a new review. Keep that placeholder; do not give it credentials, promote or delete it. This is **not** an account merge or persistent author trust rule.
+
 ## Recover missing originals
 
 An ordinary import rerun does not repair a missing file. To fill **pending attachment records only** after WXR or SQL import, stop writers, take a verified backup and select the same destination `WP_DATA_DIR` and `WP_SITE`. Use a new private staging directory containing only `uploads/` and the intended originals at their exact `_wp_attached_file` relative paths. No URLs are fetched. Use trusted media, no links or junctions, at most 512 files, 10 MiB per file, 64 MiB total. Do not modify the directory during a run.
