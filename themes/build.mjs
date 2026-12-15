@@ -13,7 +13,7 @@ const config = {
   skipLibCheck: true, removeComments: true, noResolve: true, newLine: ts.NewLineKind.LineFeed
 };
 
-function literal(node) {
+export function literal(node) {
   if (ts.isSatisfiesExpression(node) || ts.isAsExpression(node) || ts.isParenthesizedExpression(node)) {
     return literal(node.expression);
   }
@@ -27,14 +27,14 @@ function literal(node) {
       if (!ts.isPropertyAssignment(prop) ||
           !(ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))) throw new Error('Use literal named properties only.');
       const name = prop.name.text;
-      if (['__proto__', 'constructor', 'prototype'].includes(name) || Object.hasOwn(result, name)) throw new Error('Invalid or repeated theme property.');
+      if (['__proto__', 'constructor', 'prototype'].includes(name) || Object.hasOwn(result, name)) throw new Error('Invalid or repeated package property.');
       result[name] = literal(prop.initializer);
     }
     return result;
   }
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
   if (ts.isNumericLiteral(node)) return Number(node.text);
-  throw new Error('The SSR theme definition must contain only literal objects, arrays, booleans, numbers and strings.');
+  throw new Error('The package definition must contain only literal objects, arrays, booleans, numbers and strings.');
 }
 
 export function build(file, output) {

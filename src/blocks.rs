@@ -195,6 +195,7 @@ struct Renderer<'a, 'b> {
     refs: Vec<i64>,
     remaining: usize,
     operations: usize,
+    shortcode_budget: usize,
     pages: query_loop::Request,
     forms: controls::Forms,
     overrides: bindings::Overrides,
@@ -208,6 +209,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
             refs: vec![],
             remaining: 6 * 1024 * 1024,
             operations: 512,
+            shortcode_budget: crate::extensions::shortcode::LIMIT,
             pages: query_loop::Request::default(),
             forms: controls::Forms::default(),
             overrides: bindings::Overrides::default(),
@@ -243,7 +245,17 @@ impl<'a, 'b> Renderer<'a, 'b> {
         }
         for item in list {
             match item {
-                Block::Text(raw) => self.add(raw)?,
+                Block::Text(raw) => {
+                    // Expand against this row before losing its context to a
+                    // containing pattern or Query Loop. Never scan generated HTML.
+                    let text = crate::extensions::shortcode::expand(
+                        self.c,
+                        post,
+                        raw,
+                        &mut self.shortcode_budget,
+                    )?;
+                    self.add(&text)?;
+                }
                 Block::Part { kind, attrs, inner }
                     if matches!(
                         kind.as_str(),
@@ -556,7 +568,9 @@ pub fn content(c: &Ctx, p: &Post) -> Result<String> {
 }
 pub(crate) fn requested_content(c: &Ctx, p: &Post, input: &Data) -> Result<String> {
     if !p.content.contains("wp:") {
-        return crate::shortcodes::render(c, p, &p.content);
+        let mut remaining = crate::extensions::shortcode::LIMIT;
+        let source = crate::extensions::shortcode::expand(c, p, &p.content, &mut remaining)?;
+        return crate::shortcodes::render(c, p, &source);
     }
     let Ok(nodes) = tree(&p.content) else {
         return Ok(posts::render(&p.content));

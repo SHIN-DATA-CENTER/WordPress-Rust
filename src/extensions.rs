@@ -1,5 +1,6 @@
 //! A local, declarative extension registry. Never loads PHP, libraries, JS or
 //! arbitrary callbacks. Each site owns its own registrations and activation.
+pub(crate) mod shortcode;
 use crate::{
     auth::Role,
     data::{Data, esc},
@@ -40,6 +41,8 @@ struct Manifest {
     taxonomies: Map<String, Taxonomy>,
     #[serde(default)]
     fields: Map<String, Fields>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    shortcodes: Map<String, shortcode::Definition>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,6 +76,7 @@ pub struct Registry {
     pub types: Map<String, String>,
     pub taxonomies: Map<String, Taxonomy>,
     fields: Map<String, Fields>,
+    shortcodes: Map<String, shortcode::Compiled>,
     reserved: Set<String>,
 }
 pub(crate) fn id_ok(s: &str, max: usize) -> bool {
@@ -200,6 +204,7 @@ impl Registry {
     fn parse(entries: &[Installed]) -> Result<Self> {
         let mut result = Registry::default();
         let mut plugins = Set::new();
+        let mut shortcodes = Set::new();
         let mut names = Set::new();
         for entry in entries {
             let m = &entry.manifest;
@@ -208,7 +213,10 @@ impl Registry {
                 || !label(&m.name)
                 || !label(&m.version)
                 || !plugins.insert(&m.id)
-                || m.post_types.is_empty() && m.taxonomies.is_empty() && m.fields.is_empty()
+                || m.post_types.is_empty()
+                    && m.taxonomies.is_empty()
+                    && m.fields.is_empty()
+                    && m.shortcodes.is_empty()
             {
                 return Err(Fault::bad(
                     "Invalid, empty, duplicate or unsupported extension manifest.",
@@ -236,6 +244,17 @@ impl Registry {
                 }
                 if entry.active {
                     result.taxonomies.insert(id.clone(), tax.clone());
+                }
+            }
+            for (name, def) in &m.shortcodes {
+                if !shortcodes.insert(name) || shortcodes.len() > 64 {
+                    return Err(Fault::bad(
+                        "Duplicate tag or too many shortcode registrations.",
+                    ));
+                }
+                let compiled = def.compile(m, name)?;
+                if entry.active {
+                    result.shortcodes.insert(name.clone(), compiled);
                 }
             }
             for (kind, fields) in &m.fields {
@@ -497,7 +516,7 @@ pub fn install(db: &Connection, raw: &[u8]) -> Result<()> {
     })
 }
 fn describe(p: &Installed) -> Value {
-    json!({"plugin":p.manifest.id,"name":p.manifest.name,"version":p.manifest.version,"status":if p.active{"active"}else{"inactive"},"post_types":p.manifest.post_types,"taxonomies":p.manifest.taxonomies,"fields":p.manifest.fields})
+    json!({"plugin":p.manifest.id,"name":p.manifest.name,"version":p.manifest.version,"status":if p.active{"active"}else{"inactive"},"post_types":p.manifest.post_types,"taxonomies":p.manifest.taxonomies,"fields":p.manifest.fields,"shortcodes":p.manifest.shortcodes})
 }
 fn toggle(db: &Connection, id: &str, active: bool) -> Result<Value> {
     db::atomic(db, || {
