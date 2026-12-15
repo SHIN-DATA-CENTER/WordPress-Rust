@@ -7,6 +7,7 @@ use crate::{
 use axum::response::Response;
 
 mod locale;
+mod tools;
 use locale::Locale;
 
 pub fn setup() -> Response {
@@ -76,6 +77,7 @@ const DESTINATIONS: &[(&str, &str, &str, Role)] = &[
     ),
     ("plugins", "plugins.php", "Plugins", Role::Administrator),
     ("users", "users.php", "Users", Role::Administrator),
+    ("tools", "tools.php", "Tools", Role::Administrator),
     (
         "settings",
         "options-general.php",
@@ -93,6 +95,12 @@ const DESTINATIONS: &[(&str, &str, &str, Role)] = &[
 
 pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     if !r.read() {
+        if matches!(
+            r.path.as_str(),
+            "/wp-admin/import.php" | "/wp-admin/export.php"
+        ) {
+            return tools::route(c, r);
+        }
         return Err(Fault::not_found());
     }
     let Some(a) = c.user.as_ref() else {
@@ -159,6 +167,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         "/wp-admin/site-editor.php" => "site_editor",
         "/wp-admin/edit-comments.php" => "comments",
         "/wp-admin/users.php" => "users",
+        "/wp-admin/tools.php" | "/wp-admin/export.php" | "/wp-admin/import.php" => "tools",
         "/wp-admin/profile.php" => "profile",
         "/wp-admin/options-general.php" => "settings",
         "/wp-admin/themes.php" => "themes",
@@ -191,7 +200,10 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     let lang = locale.html_lang();
     // English-only views identify their content language for assistive
     // technology even when the surrounding dashboard chrome is Japanese.
-    let panel_lang = if matches!(section, "settings" | "profile" | "dashboard" | "users") {
+    let panel_lang = if matches!(
+        section,
+        "settings" | "profile" | "dashboard" | "users" | "tools"
+    ) {
         lang
     } else {
         "en"

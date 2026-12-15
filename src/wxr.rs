@@ -33,6 +33,8 @@ type Element<'a> = Node<'a, 'a>;
 pub struct Report {
     pub dry_run: bool,
     pub created: usize,
+    pub publish_status: usize,
+    pub future_status: usize,
     pub skipped_existing: usize,
     pub authors_disabled: usize,
     pub terms_created: usize,
@@ -643,6 +645,8 @@ impl Import<'_> {
         }
         self.comments(node, id)?;
         self.report.created += 1;
+        self.report.publish_status += usize::from(status == "publish");
+        self.report.future_status += usize::from(status == "future");
         Ok(())
     }
     // Index both new and previously imported public items before reconciling
@@ -1074,7 +1078,7 @@ pub fn export(db: &Connection, base: &str) -> Result<String> {
     tx.commit()?;
     Ok(content)
 }
-fn export_body(db: &Connection, base: &str) -> Result<String> {
+pub(crate) fn export_body(db: &Connection, base: &str) -> Result<String> {
     let ctx = crate::web::Ctx {
         root: Path::new("."),
         db,

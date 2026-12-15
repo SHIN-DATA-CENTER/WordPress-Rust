@@ -984,9 +984,146 @@
     }
     if(Object.keys(changes).length) d.meta=changes;
   }
-  const views={network,site_editor:siteEditor,plugins,custom_posts:posts,custom_terms:taxonomy,dashboard,posts,pages:posts,blocks:posts,navigation:posts,editor,media,categories:taxonomy,tags:taxonomy,comments,users,profile,settings,themes};
+  // The import and export screens use admin-only POST endpoints, not REST
+  // application passwords. Never put file contents or passwords in a URL.
+  async function tools() {
+    const exporting = location.pathname.endsWith('/export.php');
+    const error = 'Check the file, sign-in and password, then try again.';
+    const interrupted = 'Connection interrupted. Check the site before retrying.';
+    const tell = (message, fail = false) => show(t(message), fail, panel.lang);
+    const explanation = key => `<p>${e(t(key))}</p>`;
+    const confirmation = (warning, label) => `<label><input type="checkbox" required name="acknowledge"> ${e(t(warning))}</label>
+      ${input('current_password', t('Current password'), '', 'password', 'required autocomplete="current-password" maxlength="1024"')}
+      <button type="submit">${e(t(label))}</button>`;
+    const transfer = async (route, body) => {
+      let response;
+      try {
+        response = await fetch(admin + route, {
+          method: 'POST', mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+          headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': nonce }, body: JSON.stringify(body)
+        });
+      } catch { tell(interrupted, true); return; }
+      if (!response.ok) {
+        tell(response.status === 409 ? 'This preview is no longer current. Preview again.' : error, true);
+        return;
+      }
+      return response;
+    };
+    const approval = (data, form) => {
+      form.elements.current_password.value = '';
+      if (!data.current_password || data.acknowledge !== 'on') {
+        tell('Review the confirmation and enter your current password.', true);
+        return;
+      }
+      return { acknowledge:true, current_password:data.current_password };
+    };
+    if (exporting) {
+      panel.innerHTML = intro(t('Export WordPress content'), link(admin+'import.php', t('Import'))) +
+        `<form id="wxr-download" method="post" class="card">
+          ${explanation('This WXR file includes private content, comments and metadata. Store it privately. It is not a full backup and excludes media files.')}
+          ${confirmation('I understand this download contains private information.', 'Download WXR')}</form>`;
+      submit('#wxr-download', async (data, form) => {
+        const auth = approval(data, form);
+        if (!auth) return;
+        const response = await transfer('export.php', { intent:'download', ...auth });
+        if (!response) return;
+        if (response.headers.get('content-type')?.split(';')[0] !== 'application/xml') {
+          tell(error,true);
+          return;
+        }
+        try {
+          const anchor = document.createElement('a');
+          const url = URL.createObjectURL(await response.blob());
+          try {
+            anchor.download = 'wordpress-export.xml';
+            anchor.href = url;
+            anchor.hidden = true;
+            document.body.append(anchor);
+            anchor.click();
+          } finally {
+            anchor.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 30000);
+          }
+          form.reset();
+          tell('Download started.');
+        } catch { tell(interrupted, true); }
+      });
+      return;
+    }
+    panel.innerHTML = intro(t('Import WordPress content'), link(admin+'export.php',t('Export'))) +
+      `<form id="wxr-review" method="post" class="card">
+        ${explanation('Choose a trusted UTF-8 WXR file (up to 1 MiB). Preview rolls back all changes.')}
+        ${explanation('Back up this site first. Media files are not downloaded. Use the offline importer for larger files or local uploads.')}
+        <label>${e(t('WordPress export (.xml)'))}<input type="file" name="file" accept=".xml,application/xml,text/xml" required></label>
+        <button type="submit">${e(t('Preview import'))}</button>
+      </form><div id="wxr-summary" tabindex="-1"></div>`;
+    const summary = panel.querySelector('#wxr-summary');
+    const review = panel.querySelector('#wxr-review');
+    const fileInput = review.elements.file;
+    const lock = value => {
+      fileInput.disabled = value;
+      review.querySelector('button').disabled = value;
+    };
+    fileInput.addEventListener('change', () => { summary.replaceChildren(); show(); });
+    const details = ({counts, sha256}) => {
+      const fields = [
+        ['created','New records'],['publish_status','Published status'],['future_status','Scheduled status'],
+        ['skipped_existing','Previously imported'],['authors_disabled','Disabled authors'],
+        ['comments_created','Comments'],['terms_created','New terms'],['pending_attachments','Missing media'],
+        ['protected_made_private','Protected items made private'],['unsupported_types_private','Unsupported types made private'],
+        ['slug_changes','Slug changes'],['missing_parents','Missing parents']
+      ];
+      return `<dl>${fields.map(([key,label]) => `<dt>${e(t(label))}</dt><dd>${e(counts[key])}</dd>`).join('')}
+        <dt>SHA-256</dt><dd><code class="digest">${e(sha256)}</code></dd></dl>`;
+    };
+    submit('#wxr-review', async ({file}) => {
+      if (fileInput.disabled) return;
+      lock(true);
+      summary.replaceChildren();
+      try {
+        let xml;
+        try {
+          if (!file?.size || file.size > 1024 * 1024) throw new Error();
+          xml = new TextDecoder('utf-8', { fatal:true, ignoreBOM:true }).decode(await file.arrayBuffer());
+        } catch {
+          tell('Select a UTF-8 WXR file of at most 1 MiB.', true);
+          return;
+        }
+        const response = await transfer('import.php', { intent:'review', xml });
+        if (!response) return;
+        const result = await response.json();
+        if (result.applied !== false || !result.receipt) { tell(error,true); return; }
+        summary.innerHTML = `<form id="wxr-apply" method="post" class="card">
+          <h2>${e(t('Review import'))}</h2>${details(result)}
+          ${explanation('Check the results and approve within ten minutes. A different file needs a new preview.')}
+          ${confirmation('I have reviewed the preview. Published content may go live immediately, and scheduled items may publish later.', 'Apply import')}
+          </form>`;
+        submit('#wxr-apply', async (data, form) => {
+          const auth = approval(data, form);
+          if (!auth || fileInput.disabled) return;
+          lock(true);
+          summary.replaceChildren();
+          try {
+            const commit = await transfer('import.php', {intent:'apply', receipt:result.receipt, xml, ...auth});
+            if (!commit) return;
+            const done = await commit.json();
+            if (done.applied !== true || done.sha256 !== result.sha256) { tell(interrupted, true); return; }
+            review.reset();
+            summary.innerHTML = `<div class="card"><h2>${e(t('Import complete.'))}</h2>${details(done)}</div>`;
+            summary.focus();
+            tell('Import complete.');
+          } catch { tell(interrupted, true); }
+          finally { lock(false); }
+        });
+        summary.focus();
+        tell('Preview ready. No records were saved.');
+      } catch { tell(interrupted,true); }
+      finally { lock(false); }
+    });
+  }
+  const views={tools,network,site_editor:siteEditor,plugins,custom_posts:posts,custom_terms:taxonomy,dashboard,posts,pages:posts,blocks:posts,navigation:posts,editor,media,categories:taxonomy,tags:taxonomy,comments,users,profile,settings,themes};
   const view=views[page];
-  if(!canWrite && ['posts','editor'].includes(page)||!canEdit&&['custom_posts','custom_terms','pages','blocks','navigation','categories','tags','comments'].includes(page)||!isAdmin&&['network','site_editor','plugins','themes','users','settings'].includes(page)){
+  if(!canWrite && ['posts','editor'].includes(page)||!canEdit&&['custom_posts','custom_terms','pages','blocks','navigation','categories','tags','comments'].includes(page)||!isAdmin&&['network','site_editor','plugins','themes','users','settings','tools'].includes(page)){
     panel.textContent='This page is not available to your account.';
   }else{
     view().catch(err=>{panel.textContent='';show(err.message,true);}).finally(()=>panel.setAttribute('aria-busy','false'));

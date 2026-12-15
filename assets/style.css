@@ -153,6 +153,13 @@ legend {font-weight:600;font-size:.9rem}
 .stats strong {display:block;font-size:2.25rem;line-height:1.3}
 .stats span {color:var(--muted);font-size:.94rem}
 .card:not(.inline) {display:grid;gap:1.25rem;align-content:start}
+#wxr-summary:not(:empty) {margin-top:1rem}
+#wxr-summary h2 {margin:0}
+#wxr-summary dl {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.6rem 1rem;margin:0}
+#wxr-summary dd {margin:0;font-variant-numeric:tabular-nums}
+#wxr-summary dt:last-of-type,#wxr-summary dd:last-child {grid-column:1/-1}
+#wxr-summary .digest {overflow-wrap:anywhere}
+#wxr-review input[type=file] {min-width:0;max-width:100%}
 .narrow {max-width:42rem}
 .narrow button {justify-self:start}
 .table-scroll {overflow-x:auto;padding:0}
