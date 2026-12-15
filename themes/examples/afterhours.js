@@ -3,9 +3,17 @@ export const theme = {
   apiVersion: 1,
   slug: 'afterhours',
   name: 'After Hours',
-  version: '1.1.0',
+  version: '1.2.0',
   author: 'WordPress-Rust',
   description: 'A nocturnal magazine with a one-click print layout.',
+  patterns: [{
+    slug: 'late-notes', title: 'Late notes',
+    blocks: [
+      { type: 'heading', level: 2, text: 'After dark' },
+      { type: 'paragraph', text: 'A short dispatch from the city after sundown.' },
+      { type: 'separator' }
+    ]
+  }],
   templates: {
     index: `<div class="night"><div class="night-strip">AFTER HOURS · {{year}}</div>{{header}}<div class="wpr-site-frame"><main id="content">{{content}}</main>{{sidebar}}</div>{{footer}}</div>`,
     single: `<div class="night"><div class="night-strip">LONG READ · {{year}}</div>{{header}}<div class="wpr-site-frame"><main id="content">{{content}}</main>{{sidebar}}</div>{{footer}}</div>`

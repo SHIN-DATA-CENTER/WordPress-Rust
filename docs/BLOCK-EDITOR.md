@@ -241,7 +241,9 @@ The local [block patterns](https://developer.wordpress.org/rest-api/reference/bl
 
 Imported pages may retain a named reference such as `<!-- wp:pattern {"slug":"core/query-standard-posts"} /-->`. Known names resolve through the same local registry and the native Query Loop. Unknown references render nothing and stay in the saved source for review. The insertion menu deliberately makes a copy instead of a reference. Runtime HTML still uses the normal sanitization and public visibility rules: layouts and inline styles can differ from WordPress. Navigation overlays, third-party patterns, the remote pattern directory and dynamic PHP callbacks are not included here.
 
-Run `cargo test --test pattern_catalog` and `node --test tests/admin-shortcuts.test.mjs`.
+The active TS or JS theme can add [plain text starters](THEMES.md#local-starter-patterns) to the same menu. Fieldnotes includes **Field report**; After Hours includes **Late notes**. Inserting a copy preserves the blocks through a theme switch. A named reference, for example `<!-- wp:pattern {"slug":"fieldnotes/field-report"} /-->`, instead shows the current theme's version when available. Switching themes does not rewrite the saved source.
+
+Run `cargo test --test pattern_catalog --test theme_starters` and `node --test tests/admin-shortcuts.test.mjs`.
 
 ### Per-instance pattern text and assets
 

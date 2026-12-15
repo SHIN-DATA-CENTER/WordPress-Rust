@@ -6,6 +6,7 @@ mod inheritance;
 mod parts;
 mod patterns;
 mod presets;
+mod starters;
 mod style;
 use crate::{
     auth,
@@ -67,6 +68,8 @@ pub struct Report {
     pub block_template_parts: BTreeMap<String, String>,
     pub inline_template_parts: BTreeSet<String>,
     pub legacy_array_patterns: BTreeSet<String>,
+    pub starter_patterns: BTreeMap<String, String>,
+    pub excluded_starter_patterns: BTreeMap<String, String>,
     pub converted_assets: BTreeMap<String, String>,
     pub resolved_template_parts: BTreeSet<String>,
     pub unresolved_template_parts: BTreeSet<String>,
@@ -91,6 +94,7 @@ pub struct Options {
     pub dry_run: bool,
     pub allow_partial: bool,
     pub javascript: bool,
+    pub starter_patterns: bool,
 }
 pub struct Conversion {
     pub report: Report,
@@ -724,6 +728,11 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
         BTreeMap::new()
     };
     let choices = state.custom_templates(block)?;
+    let starters = if opts.starter_patterns {
+        state.starters()?
+    } else {
+        Vec::new()
+    };
     let mapped = state.style_tokens(opts)?;
     let inherited = if let Some(parent) = parent_css.as_deref() {
         state.css(parent, true)
@@ -746,6 +755,9 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
         "version":short(&fallback(header(&css,"Version"),"1.0.0"),20),
         "templates":layouts,"style":format!("/* WordPress-Rust conversion: {id} */\n{stylesheet}\n{mapped}"),"notice":notice
     });
+    if !starters.is_empty() {
+        spec["patterns"] = json!(starters);
+    }
     if !choices.is_empty() {
         spec["customTemplates"] = json!(choices);
     }
@@ -780,6 +792,7 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
     let mut report = state.report;
     report.partial = !report.excluded_templates.is_empty()
         || !report.excluded_custom_templates.is_empty()
+        || !report.excluded_starter_patterns.is_empty()
         || !report.php_hooks.is_empty()
         || !report.unresolved_template_parts.is_empty()
         || !report.unsupported_blocks.is_empty()
@@ -846,7 +859,7 @@ impl Conversion {
     }
 }
 pub fn command(args: &[String]) -> Result<()> {
-    let usage = "theme convert SOURCE [NEW_DIRECTORY] [--parent DIR] [--variation NAME] [--dry-run] [--allow-partial] [--slug NAME] [--js]";
+    let usage = "theme convert SOURCE [NEW_DIRECTORY] [--parent DIR] [--variation NAME] [--starter-patterns] [--dry-run] [--allow-partial] [--slug NAME] [--js]";
     let mut iter = args.iter();
     let input = iter.next().ok_or_else(|| Fault::bad(usage))?;
     let mut output = None;
@@ -856,6 +869,7 @@ pub fn command(args: &[String]) -> Result<()> {
             "--dry-run" => opts.dry_run = true,
             "--allow-partial" => opts.allow_partial = true,
             "--js" => opts.javascript = true,
+            "--starter-patterns" => opts.starter_patterns = true,
             "--parent" if opts.parent.is_none() => {
                 opts.parent = Some(PathBuf::from(iter.next().ok_or_else(|| Fault::bad(usage))?))
             }

@@ -130,6 +130,28 @@ A part must have displayable text or a site slot. Package parts are leaves: no `
 
 This is real Rust-side template composition plus browser enhancement, **not** server-side JS rendering, a PHP interpreter or complete WordPress template hierarchy. CSS follows the base stylesheet, with a slug class on the public body. Keep styles scoped. The optional `assets` map holds base64-encoded PNG, JPEG, WebP or WOFF2 files under simple lowercase filenames such as `body-font.woff2`; use relative CSS URLs. Optional `notice` text travels with the bundle. The package limit is 1 MiB, with a 256 KiB stylesheet, 512 KiB script, 64 KiB per view and up to 48 slot references per view.
 
+## Local starter patterns
+
+Add optional `patterns` to the exported theme object in either TypeScript or JavaScript. See [Fieldnotes](../themes/examples/fieldnotes.ts) or [After Hours](../themes/examples/afterhours.js). For example:
+
+```ts
+patterns: [{
+  slug: 'brief',
+  title: 'Brief',
+  blocks: [
+    { type: 'heading', level: 2, text: 'What changed?' },
+    { type: 'paragraph', text: 'Summarize the change in one sentence.' },
+    { type: 'separator' }
+  ]
+}]
+```
+
+Only the active package contributes to the editor’s **Starter pattern** menu and authenticated block-patterns REST collection. Selecting **Insert copy** creates ordinary editable Gutenberg source, independent of that package. A named `wp:pattern` reference to `theme-slug/brief` resolves dynamically and becomes empty while the theme is inactive. No network directory or PHP registration hooks are consulted.
+
+- Use distinct single-segment slugs following the theme slug rules. The `core` namespace is reserved. Up to 24 patterns, 1–32 blocks each, with at least one heading or paragraph. The combined generated block markup must fit 96 KiB and the package still has its usual size limit.
+- Titles (180 UTF-8 bytes), heading text (512 bytes; level 1–6) and paragraph text (2,048 bytes) are plain nonempty text. No control characters, angle/square brackets, or double-brace placeholders. Arbitrary HTML, bindings, dynamic data, callbacks and shortcodes are not accepted. The Rust renderer handles escaping and block serialization.
+- [Offline conversion](THEME-CONVERSION.md) can opt into extracting a limited text subset from local WordPress pattern files. Review the report before using a converted package.
+
 ## Trust boundary
 
 **Install only trusted, reviewed packages.** Browser JS has same-origin privileges and can act with a logged-in visitor's authority. The format check checks structure and bounded inputs, not the behavior of JS or CSS. Installation is local CLI only; the administrator REST control activates known packages and does not accept code. The renderer never reads arbitrary paths from a theme, evaluates PHP, executes npm commands, or fetches external theme files. The browser CSP restricts scripts, styles, and API connections to the same origin. Use isolated sites for different trust domains, not path-based tenants on one origin.

@@ -29,10 +29,20 @@ for(const name of fixtures) {
       for(const extension of ['ts','js']){
         const source=join(root,'wp-content','themes',name);
         const output=join(temp.path,extension);
-        const report=JSON.parse(invoke('convert',source,output,'--allow-partial',...(extension==='js'?['--js']:[])));
+        const starter={'twentytwentyfour':'text-faq','twentytwentyfive':'text-faqs'}[name];
+        const report=JSON.parse(invoke('convert',source,output,'--allow-partial',
+          ...(starter?['--starter-patterns']:[]),...(extension==='js'?['--js']:[])));
         assert.ok(report.installable && report.partial);
         assert.match(report.slug,/^[a-z0-9-]+$/);
         const original=JSON.parse(readFileSync(join(output,report.slug+'.wpr.json'),'utf8'));
+        if (starter) {
+          assert.equal(report.starter_patterns[name+'/'+starter],report.slug+'/'+starter);
+          assert.ok(original.patterns.find(p=>p.slug===starter).blocks.some(b=>b.type==='paragraph'));
+          assert.ok(Object.keys(report.excluded_starter_patterns).length>0);
+        } else {
+          assert.deepEqual(report.starter_patterns,{});
+          assert.equal(original.patterns,undefined);
+        }
         if (report.source_kind === 'block') {
           assert.equal(report.block_template_parts.header, 'parts/header.html');
           assert.equal(report.block_template_parts.footer, 'parts/footer.html');

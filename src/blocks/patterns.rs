@@ -35,8 +35,35 @@ const QUERY: &[Pattern] = &[
     local!("large-title", "大きなタイトル"),
     local!("offset", "オフセット"),
 ];
-pub(super) fn source(name: &str) -> Option<&'static str> {
-    QUERY.iter().find(|p| p.name == name).map(|p| p.body)
+#[derive(Default)]
+pub(super) struct ThemeCache(Option<std::collections::BTreeMap<String, String>>);
+impl ThemeCache {
+    pub(super) fn source(&mut self, c: &Ctx, name: &str) -> Result<Option<&str>> {
+        let Some((prefix, slug)) = name.split_once('/') else {
+            return Ok(None);
+        };
+        if prefix == "core" {
+            return Ok(QUERY.iter().find(|p| p.name == name).map(|p| p.body));
+        }
+        if !crate::themes::valid_slug(prefix) || !crate::themes::valid_slug(slug) {
+            return Ok(None);
+        }
+        if self.0.is_none() {
+            let theme = crate::themes::active(c.db)?;
+            self.0 = Some(
+                theme
+                    .starters()
+                    .iter()
+                    .map(|entry| (format!("{}/{}", theme.slug, entry.slug), entry.body()))
+                    .collect(),
+            );
+        }
+        Ok(self
+            .0
+            .as_ref()
+            .and_then(|entries| entries.get(name))
+            .map(String::as_str))
+    }
 }
 
 fn descriptor(kind: &str, help: bool) -> Value {
@@ -91,7 +118,7 @@ pub(crate) fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
     c.require(Role::Contributor)?;
     r.q.only("context", &["view", "edit", "embed"], "view")?;
     let ja = c.clock.japanese;
-    let entries = if *kind == "categories" {
+    let mut entries = if *kind == "categories" {
         json!([{"name":"query","label":if ja{"投稿"}else{"Posts"},"description":if ja{"最新の投稿を一覧やグリッドで表示します。"}else{"Display recent posts in a list or grid."}}])
     } else {
         Value::Array(QUERY.iter().map(|p|json!({
@@ -100,5 +127,19 @@ pub(crate) fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
             "keywords":[],"post_types":[],"template_types":[],"inserter":true,"description":""
         })).collect())
     };
+    let theme = crate::themes::active(c.db)?;
+    if let Value::Array(list) = &mut entries
+        && !theme.starters().is_empty()
+    {
+        if *kind == "categories" {
+            list.push(json!({"name":"text","label":if ja{"テキスト"}else{"Text"},"description":if ja{"有効なテーマの本文パターン。"}else{"Text starters from the active theme."}}));
+        } else {
+            list.extend(theme.starters().iter().map(|item|json!({
+                "name":format!("{}/{}",theme.slug,item.slug),"title":item.title,"content":item.body(),
+                "source":"theme","categories":["text"],"block_types":[],"keywords":[],
+                "post_types":[],"template_types":[],"inserter":true,"description":""
+            })));
+        }
+    }
     Ok(ok(r.q.project(entries)?))
 }

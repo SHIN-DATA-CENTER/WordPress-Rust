@@ -1,0 +1,290 @@
+mod common;
+use common::Site;
+use serde_json::{Value, json};
+use std::{fs, path::Path};
+use wordpress_rust::{
+    theme_convert::{Options, analyze},
+    themes::{self, Package},
+};
+
+const TS: &str = include_str!("../themes/dist/fieldnotes.wpr.json");
+const JS: &str = include_str!("../themes/dist/afterhours.wpr.json");
+const LIST: &str = "block-patterns/patterns";
+const GROUPS: &str = "block-patterns/categories";
+
+fn install(site: &Site, raw: &str) {
+    let p = Package::parse(raw).unwrap();
+    p.install(&site.db(), false).unwrap();
+    themes::activate(&site.db(), &p.slug).unwrap();
+}
+fn content(site: &Site, body: &str) {
+    assert_eq!(site.db().execute("UPDATE wp_posts SET post_content=? WHERE post_name='hello-world' AND post_type='post'",[body]).unwrap(),1);
+}
+fn reference(name: &str) -> String {
+    format!(r#"<!-- wp:pattern {{"slug":"{name}"}} /-->"#)
+}
+
+#[tokio::test]
+async fn references_follow_the_active_theme_but_inserted_copies_survive_switches() {
+    let mut site = Site::new(false);
+    let admin = site.admin().await;
+    install(&site, TS);
+    site.reset_server();
+    let entries = site
+        .api(&admin, "GET", LIST, Value::Null)
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(entries.as_array().unwrap().len(), 7);
+    let field = &entries[6];
+    assert_eq!(field["name"], "fieldnotes/field-report");
+    assert_eq!(field["source"], "theme");
+    assert_eq!(field["categories"], json!(["text"]));
+    assert_eq!(
+        site.api(&admin, "GET", GROUPS, Value::Null)
+            .await
+            .expect(200)
+            .json()[1]["name"],
+        "text"
+    );
+    let copy = field["content"].as_str().unwrap();
+    assert!(copy.contains("<!-- wp:paragraph -->") && copy.contains("<!-- wp:separator -->"));
+    let refs = format!(
+        "{}\n{}",
+        reference("fieldnotes/field-report"),
+        reference("afterhours/late-notes")
+    );
+    content(&site, &refs);
+    let text = site.visit("/hello-world/").await.expect(200).text();
+    assert!(text.contains("Observation") && !text.contains("After dark"));
+    install(&site, JS);
+    let text = site.visit("/hello-world/").await.expect(200).text();
+    assert!(!text.contains("Observation") && text.contains("After dark"));
+    let projected = site
+        .api(
+            &admin,
+            "GET",
+            "block-patterns/patterns?_fields=name",
+            Value::Null,
+        )
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(projected[6], json!({"name":"afterhours/late-notes"}));
+    themes::activate(&site.db(), "paper").unwrap();
+    assert_eq!(
+        site.api(&admin, "GET", GROUPS, Value::Null)
+            .await
+            .expect(200)
+            .json()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let text = site.visit("/hello-world/").await.expect(200).text();
+    assert!(!text.contains("Observation") && !text.contains("After dark"));
+    content(&site, copy);
+    assert!(
+        site.visit("/hello-world/")
+            .await
+            .expect(200)
+            .text()
+            .contains("Observation")
+    );
+}
+
+#[test]
+fn theme_starters_allow_only_bounded_typed_plain_text() {
+    let base: Value = serde_json::from_str(TS).unwrap();
+    let mut spec = base.clone();
+    let example = &base["patterns"][0];
+    for entries in [
+        json!([example, example]),
+        json!(vec![example; 25]),
+        json!([{"slug":"bad/slug","title":"Test","blocks":example["blocks"]}]),
+        json!([{"slug":"brief","title":"Test","blocks":[]}]),
+    ] {
+        spec["patterns"] = entries;
+        assert!(Package::parse(&spec.to_string()).is_err());
+    }
+    spec = base.clone();
+    spec["slug"] = json!("core");
+    assert!(Package::parse(&spec.to_string()).is_err());
+    spec = base.clone();
+    for invalid in [
+        json!([{"type":"heading","level":0,"text":"Test"}]),
+        json!([{"type":"heading","level":7,"text":"Test"}]),
+        json!([{"type":"separator"}]),
+        json!([{"type":"paragraph","text":"<b>no</b>"}]),
+        json!([{"type":"paragraph","text":"[gallery]"}]),
+        json!([{"type":"paragraph","text":"{{siteTitle}}"}]),
+        json!([{"type":"paragraph","text":"ok","html":"other"}]),
+        json!([{"type":"paragraph","text":"a".repeat(2049)}]),
+        json!([{"type":"html","text":"A"}]),
+        json!(vec![json!({"type":"paragraph","text":"A"}); 33]),
+        json!(vec![
+            json!({"type":"paragraph","text":"&".repeat(2048)});
+            12
+        ]),
+    ] {
+        spec["patterns"][0]["blocks"] = invalid;
+        assert!(Package::parse(&spec.to_string()).is_err());
+    }
+    spec["patterns"][0]["blocks"] = json!([{"type":"heading","level":3,"text":"日本語 & English"}]);
+    Package::parse(&spec.to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn official_faq_patterns_turn_into_editable_blocks_in_the_converted_themes() {
+    let site = Site::new(false);
+    let admin = site.admin().await;
+    for (name, slug, headline, javascript) in [
+        ("twentytwentyfour", "text-faq", "FAQs", false),
+        (
+            "twentytwentyfive",
+            "text-faqs",
+            "Frequently Asked Questions",
+            true,
+        ),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("wp-content/themes")
+            .join(name);
+        let result = analyze(
+            &path,
+            &Options {
+                starter_patterns: true,
+                javascript,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(result.report.installable && result.report.partial);
+        let registered = format!("{}/{slug}", result.report.slug);
+        assert_eq!(
+            result
+                .report
+                .starter_patterns
+                .get(&format!("{name}/{slug}")),
+            Some(&registered),
+            "{:?}",
+            result
+                .report
+                .excluded_starter_patterns
+                .get(&format!("patterns/{slug}.php"))
+        );
+        assert!(!result.report.excluded_starter_patterns.is_empty());
+        assert!(!result.source.contains("<?php") && !result.package.contains("<?php"));
+        install(&site, &result.package);
+        let entries = site
+            .api(&admin, "GET", LIST, Value::Null)
+            .await
+            .expect(200)
+            .json();
+        let item = entries
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"] == registered)
+            .unwrap();
+        let body = item["content"].as_str().unwrap();
+        assert!(body.contains(headline) && body.contains("<!-- wp:paragraph -->"));
+        if !javascript {
+            assert!(body.contains("like to get to meet fellow architects"));
+        }
+        content(&site, &reference(&registered));
+        let html = site.visit("/hello-world/").await.expect(200).text();
+        assert!(html.contains(headline) && !html.contains("esc_html_x("));
+    }
+}
+
+#[test]
+fn conversion_is_opt_in_and_excludes_restricted_or_unrepresentable_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("templates")).unwrap();
+    fs::create_dir(root.join("patterns")).unwrap();
+    fs::write(
+        root.join("templates/index.html"),
+        "<!-- wp:post-content /-->",
+    )
+    .unwrap();
+    fs::write(
+        root.join("style.css"),
+        "/*\nTheme Name: Press\nText Domain: press\nLicense: GPL-2.0-or-later\n*/",
+    )
+    .unwrap();
+    for (name, header, body) in [
+        (
+            "intro",
+            "",
+            "<!-- wp:heading --><h3>A &amp; B</h3><!-- /wp:heading --><!-- wp:paragraph --><p><?php esc_html_e( 'An observer\\'s log', 'press' ); ?></p><!-- /wp:paragraph -->",
+        ),
+        (
+            "hidden",
+            "Inserter: no",
+            "<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->",
+        ),
+        (
+            "limited",
+            "Post Types: page",
+            "<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->",
+        ),
+        (
+            "callback",
+            "",
+            "<!-- wp:paragraph --><p><?php echo get_the_title(); ?></p><!-- /wp:paragraph -->",
+        ),
+        (
+            "widget",
+            "",
+            "<!-- wp:paragraph --><p><a href=\"/other/\">Elsewhere</a></p><!-- /wp:paragraph -->",
+        ),
+        (
+            "bound",
+            "",
+            r#"<!-- wp:paragraph {"metadata":{"bindings":{"content":{"source":"core/post-meta"}}}} --><p>Value</p><!-- /wp:paragraph -->"#,
+        ),
+        (
+            "empty",
+            "",
+            "<!-- wp:paragraph --><p> </p><!-- /wp:paragraph -->",
+        ),
+    ] {
+        let file = root.join("patterns").join(format!("{name}.php"));
+        fs::write(
+            file,
+            format!(
+                "<?php\n/**\n * Title: Title\n * Slug: press/{name}\n * {header}\n */\n?>\n{body}"
+            ),
+        )
+        .unwrap();
+    }
+    let previous = analyze(root, &Options::default()).unwrap();
+    assert!(previous.report.starter_patterns.is_empty());
+    assert!(previous.report.excluded_starter_patterns.is_empty());
+    let result = analyze(
+        root,
+        &Options {
+            starter_patterns: true,
+            dry_run: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(result.report.dry_run && result.report.partial && result.report.installable);
+    assert_eq!(result.report.starter_patterns.len(), 1);
+    let skipped = result.report.excluded_starter_patterns;
+    assert_eq!(skipped.len(), 6);
+    assert_eq!(skipped["patterns/hidden.php"], "hidden pattern");
+    assert_eq!(skipped["patterns/limited.php"], "restricted pattern");
+    assert_eq!(skipped["patterns/callback.php"], "dynamic PHP or binding");
+    assert_eq!(skipped["patterns/bound.php"], "dynamic PHP or binding");
+    let spec: Value = serde_json::from_str(&result.package).unwrap();
+    assert_eq!(
+        spec["patterns"][0]["blocks"],
+        json!([{"type":"heading","level":3,"text":"A & B"},{"type":"paragraph","text":"An observer's log"}])
+    );
+    assert_eq!(fs::read_dir(root).unwrap().count(), 3);
+}

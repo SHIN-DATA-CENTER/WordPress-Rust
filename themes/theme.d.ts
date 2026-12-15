@@ -22,6 +22,16 @@ interface WprTheme {
     /** Page only. Replaces visible body; stored editor text is never deleted. */
     body?: { type: 'recentPosts'; count: number } | { type: 'contributors' } | { type: 'missingPage' };
   }[];
+  /** Local insertable block patterns. Plain text only, never callbacks or HTML. */
+  patterns?: readonly {
+    slug: string;
+    title: string;
+    blocks: readonly (
+      | { type: 'heading'; level: 1 | 2 | 3 | 4 | 5 | 6; text: string }
+      | { type: 'paragraph'; text: string }
+      | { type: 'separator' }
+    )[];
+  }[];
   /** Shared structural fragments. Site-editor overrides take precedence. */
   parts?: Partial<Record<'header' | 'footer', string>>;
   style: string;

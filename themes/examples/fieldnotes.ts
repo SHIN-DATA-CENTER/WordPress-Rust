@@ -3,9 +3,17 @@ export const theme = {
   apiVersion: 1,
   slug: 'fieldnotes',
   name: 'Fieldnotes',
-  version: '1.1.0',
+  version: '1.2.0',
   author: 'WordPress-Rust',
   description: 'An airy journal in moss and ink, with a reading-width toggle.',
+  patterns: [{
+    slug: 'field-report', title: 'Field report',
+    blocks: [
+      { type: 'heading', level: 2, text: 'Observation' },
+      { type: 'paragraph', text: 'Where did you find it? Describe the light, weather and surroundings.' },
+      { type: 'separator' }
+    ]
+  }],
   templates: {
     index: `<div class="fieldnotes"><header class="field-mast"><div>{{siteLink}}</div><nav>{{navigation}}</nav></header>
       <div class="wpr-site-frame"><main id="content"><div class="field-label">THE JOURNAL · {{year}}</div>{{content}}</main>{{sidebar}}</div>{{footer}}</div>`,

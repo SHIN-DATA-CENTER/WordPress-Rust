@@ -220,6 +220,7 @@ struct Renderer<'a, 'b> {
     note_lists: std::collections::HashSet<i64>,
     forms: controls::Forms,
     comments: Option<conversation::Slots>,
+    starters: patterns::ThemeCache,
     overrides: bindings::Overrides,
     inside_row: bool,
     term_scope: Option<term_query::Scope>,
@@ -238,6 +239,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
             note_lists: std::collections::HashSet::new(),
             forms: controls::Forms::default(),
             comments: None,
+            starters: patterns::ThemeCache::default(),
             overrides: bindings::Overrides::default(),
             inside_row: false,
             term_scope: None,
@@ -366,7 +368,8 @@ impl<'a, 'b> Renderer<'a, 'b> {
         let mut s = String::new();
         match k {
             "pattern" => {
-                if let Some(body) = a["slug"].as_str().and_then(patterns::source) {
+                let name = a["slug"].as_str().unwrap_or_default();
+                if let Some(body) = self.starters.source(c, name)? {
                     let nodes = tree(body)?;
                     self.pages.discover(&nodes);
                     return self.render(&nodes, p, rows, depth + 1);

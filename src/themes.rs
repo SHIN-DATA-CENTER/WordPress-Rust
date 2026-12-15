@@ -2,6 +2,7 @@
 //! is executed or extracted by this server. Installation is a local CLI action.
 pub(crate) mod assigned;
 pub(crate) mod generated;
+pub(crate) mod starters;
 use crate::{
     auth,
     data::esc,
@@ -61,6 +62,8 @@ pub struct Package {
     templates: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     custom_templates: Vec<assigned::Assignment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    patterns: Vec<starters::Starter>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     parts: BTreeMap<String, String>,
     style: String,
@@ -242,6 +245,10 @@ impl Package {
             return Err(Fault::bad("Provide an index template and supported views."));
         }
         assigned::prepare(&mut p.custom_templates)?;
+        if !p.patterns.is_empty() && p.slug == "core" {
+            return Err(Fault::bad("The core pattern namespace is reserved."));
+        }
+        starters::validate(&p.patterns)?;
         for layout in p.templates.values_mut() {
             *layout = clean_layout(layout)?
         }
@@ -395,6 +402,9 @@ pub fn catalog(db: &Connection) -> Result<Vec<Value>> {
     Ok(all)
 }
 impl Active {
+    pub(crate) fn starters(&self) -> &[starters::Starter] {
+        self.source.as_ref().map_or(&[], |p| p.patterns.as_slice())
+    }
     pub(crate) fn wordpress_hierarchy(&self) -> bool {
         self.source.as_ref().is_none_or(|p| p.hierarchy.is_some())
     }

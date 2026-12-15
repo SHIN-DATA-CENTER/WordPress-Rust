@@ -12,6 +12,7 @@ for(const name of ['fieldnotes.ts','afterhours.js']){
     const pkg=build(resolve(here,'../examples/',name));
     assert.equal(pkg.replaceAll('\r','').trim(),readFileSync(dist,'utf8').replaceAll('\r','').trim());
     const input=JSON.parse(pkg);
+    assert.deepEqual(input.patterns[0].blocks.map(b=>b.type),['heading','paragraph','separator']);
     for(const layout of Object.values(input.templates)){
       assert.equal(layout.split('{{sidebar}}').length,2);
       assert.ok(layout.indexOf('{{sidebar}}')>layout.indexOf('{{content}}'));

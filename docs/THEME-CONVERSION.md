@@ -43,6 +43,18 @@ wordpress-rust theme convert LOCAL_CHILD NEW_DIR --parent wp-content/themes/ipsu
 - `preset_classes` に生成したクラス、`mapped_style_properties` に反映した設定へのパス、`unresolved_style_properties` に対象だが変換できなかったパス、`ignored_style_presets` に未対応・不正・上限超過のプリセット数を出します。対象は最大 112 種類、値は 320 バイトまで。すべてのテーマ設定、CSS の優先順位、可変フォントの全軸、画面サイズによる変化や元サイトの見た目の一致は保証しません。
 - `cargo test --locked --test theme_presets -- --nocapture` で、同梱 5 ブロックテーマ、TS / JS 両モードの合成テーマ、上限と URL の除外を確認できます。クラス名、生成 CSS、フォント配信と実際の HTTP レスポンスを検証し、ブラウザーでの画素比較は行いません。
 
+## テキストパターンの取り込み（任意）
+
+```sh
+wordpress-rust theme convert wp-content/themes/twentytwentyfive --dry-run --starter-patterns
+wordpress-rust theme convert wp-content/themes/twentytwentyfive out/faq --starter-patterns --allow-partial
+```
+
+`--starter-patterns` は直下の `patterns/*.php` から、一般の挿入メニュー向けの見出し・段落・区切りだけを抽出します。PHP は一切実行せず、一部の固定翻訳文字列を原文で読み取ります。グループやカラムは文書順に平坦化し、装飾・余白は引き継ぎません。これは部分変換です。挿入対象を限定したもの、非表示、動的な処理、リンク・画像・未対応ブロックを含むものは登録されません。
+
+- `starter_patterns` は元のスラッグと変換後の登録名の対応表、`excluded_starter_patterns` は除外ファイルと理由です。最大256件・合計2 MiB（1ファイル64 KiB以下）を対象に、[テーマ仕様](THEMES.md#local-starter-patterns)に収まる最大24件を登録します。指定なしなら登録しません。
+- 変換後のテーマを有効化すると管理画面でコピー挿入できます。たとえば Twenty Twenty-Five の `twentytwentyfive/text-faqs` は通常 `wp-twentytwentyfive/text-faqs` になります。既存記事の参照名を自動で書き換えません。コピーはテーマ変更後も残りますが、名前参照は対象テーマの有効時のみ表示されます。変換後の TS/JS の両方で確認してください。
+
 ## 2. 新規ディレクトリへ出力
 
 レポートの差分を確認したうえで、許容できる場合だけ `--allow-partial` を付けてください。入力元の内部、既存の出力先、リンク・再解析ポイントは使えません。出力先の親ディレクトリをあらかじめ用意します。テーマ更新ごとに新しい出力先を使ってください。
