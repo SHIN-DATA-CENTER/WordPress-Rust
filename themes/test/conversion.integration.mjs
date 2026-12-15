@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { dirname, resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { mkdtempDisposableSync, readFileSync } from 'node:fs';
+import { mkdtempDisposableSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { build } from '../build.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -48,3 +48,36 @@ for(const name of fixtures) {
     }
   });
 }
+
+test('explicit Ipsum child and selected parent variations survive the TS and JS toolchains',()=>{
+  const temp=mkdtempDisposableSync(join(tmpdir(),'wpr-child-'));
+  try {
+    const parent=join(root,'wp-content','themes','ipsum');
+    const child=join(temp.path,'coast');
+    mkdirSync(join(child,'templates'),{recursive:true});
+    writeFileSync(join(child,'style.css'),'/*\nTheme Name: Coast\nTemplate: ipsum\nText Domain: coast\nLicense: GPL-2.0-or-later\n*/\n.child-article {color:#172845}');
+    writeFileSync(join(child,'templates','single.html'),'<section class="child-article"><!-- wp:post-content /--></section>');
+    const invoke=(...args)=>execFileSync(program,['theme',...args],{
+      cwd:temp.path,encoding:'utf8',windowsHide:true,timeout:30000,
+      env:{...process.env,WP_DATA_DIR:join(temp.path,'not-installed')}
+    });
+    for(const extension of ['ts','js']){
+      const output=join(temp.path,extension);
+      const report=JSON.parse(invoke('convert',child,output,'--parent',parent,'--variation','colors/01-blue-hour','--variation','typography/archivo','--allow-partial',...(extension==='js'?['--js']:[])));
+      assert.equal(report.parent_theme.directory,'ipsum');
+      assert.deepEqual(report.selected_variations,['colors/01-blue-hour','typography/archivo']);
+      assert.ok(report.child_overrides.includes('templates/single.html'));
+      const generated=JSON.parse(readFileSync(join(output,report.slug+'.wpr.json'),'utf8'));
+      const file=join(output,'rebuilt.wpr.json');
+      const compiled=JSON.parse(build(join(output,report.slug+'.'+extension),file));
+      assert.deepEqual(compiled.templates,generated.templates);
+      assert.equal(compiled.style,generated.style);
+      assert.match(compiled.style,/#ecf7fe/);
+      assert.match(compiled.templates.single,/child-article/);
+      assert.match(compiled.notice,/Inherited from parent Ipsum/);
+      assert.ok(invoke('check',file).includes(report.slug));
+    }
+  } finally {
+    temp.remove();
+  }
+});

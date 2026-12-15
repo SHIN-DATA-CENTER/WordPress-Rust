@@ -1,6 +1,7 @@
 //! Offline, intentionally bounded migration of WordPress theme *data*.
 //! No PHP engine, Node process, package-manager hooks, downloads or executable source loading.
 mod classic;
+mod inheritance;
 mod style;
 use crate::{
     auth,
@@ -11,6 +12,7 @@ use crate::{
     themes::{self, Package},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+pub use inheritance::ParentTheme;
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -18,7 +20,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
@@ -43,6 +45,12 @@ static URL: LazyLock<Regex> =
 pub struct Report {
     pub source_theme: String,
     pub source_kind: String,
+    pub parent_theme: Option<ParentTheme>,
+    pub parent_style_imports: usize,
+    pub inherited_templates: BTreeSet<String>,
+    pub child_overrides: BTreeSet<String>,
+    pub available_variations: BTreeSet<String>,
+    pub selected_variations: Vec<String>,
     pub slug: String,
     pub author: String,
     pub license: String,
@@ -66,6 +74,8 @@ pub struct Report {
 #[derive(Default)]
 pub struct Options {
     pub requested_slug: Option<String>,
+    pub parent: Option<PathBuf>,
+    pub variations: Vec<String>,
     pub dry_run: bool,
     pub allow_partial: bool,
     pub javascript: bool,
@@ -75,13 +85,14 @@ pub struct Conversion {
     pub package: String,
     pub source: String,
     pub notice: String,
-    root: PathBuf,
+    roots: Vec<PathBuf>,
     js: bool,
 }
 
 struct Source {
     root: PathBuf,
     files: BTreeMap<String, PathBuf>,
+    parent: Option<Box<Source>>,
 }
 impl Source {
     fn new(input: &Path) -> Result<Self> {
@@ -92,6 +103,7 @@ impl Source {
         let mut s = Self {
             root: root.clone(),
             files: BTreeMap::new(),
+            parent: None,
         };
         let mut remaining = MAX_FILES;
         s.scan(&root, 0, &mut remaining)?;
@@ -141,6 +153,11 @@ impl Source {
             .files
             .get(name)
             .ok_or_else(|| Fault::bad("Missing referenced theme file."))?;
+        if !self.owns(name)
+            && let Some(parent) = &self.parent
+        {
+            return parent.bytes(name, max);
+        }
         let current = ordinary(path)?;
         if !current.starts_with(&self.root) || !current.is_file() {
             return Err(Fault::bad("File leaves theme directory."));
@@ -465,7 +482,7 @@ impl Analyzer {
         }
         maps
     }
-    fn asset(&mut self, input: &str) -> Result<String> {
+    fn asset(&mut self, input: &str, parent: bool) -> Result<String> {
         let name = input
             .trim()
             .trim_start_matches("file:")
@@ -477,28 +494,35 @@ impl Analyzer {
         {
             return Err(Fault::bad("Nonlocal or ambiguous CSS asset."));
         }
-        if let Some(key) = self.report.converted_assets.get(name) {
+        let origin = if parent {
+            format!("parent:{name}")
+        } else {
+            name.to_owned()
+        };
+        if let Some(key) = self.report.converted_assets.get(&origin) {
             return Ok(key.clone());
         }
         let ext = name
             .rsplit_once('.')
             .map(|(_, ext)| ext.to_ascii_lowercase())
             .unwrap_or_default();
-        let bytes = self.src.bytes(name, 480 * 1024)?;
+        let bytes = self.src.asset_file(name, parent)?;
+        let encoded = STANDARD.encode(&bytes);
+        let key = format!("asset-{}.{}", &auth::digest(&encoded)[..20], ext);
+        if self.assets.get(&key) == Some(&encoded) {
+            self.report.converted_assets.insert(origin, key.clone());
+            return Ok(key);
+        }
         if self.assets.len() >= 32 || self.asset_bytes + bytes.len() > MAX_ASSETS {
             return Err(Fault::bad("Bundled media limit reached."));
         }
-        let encoded = STANDARD.encode(&bytes);
-        let key = format!("asset-{}.{}", &auth::digest(&encoded)[..20], ext);
         themes::asset_mime(&key, &bytes)?;
         self.asset_bytes += bytes.len();
         self.assets.insert(key.clone(), encoded);
-        self.report
-            .converted_assets
-            .insert(name.into(), key.clone());
+        self.report.converted_assets.insert(origin, key.clone());
         Ok(key)
     }
-    fn css(&mut self, input: &str) -> String {
+    fn css(&mut self, input: &str, parent: bool) -> String {
         let lower = input.to_ascii_lowercase();
         if lower.contains("@import")
             || lower.contains("expression(")
@@ -513,7 +537,7 @@ impl Analyzer {
             return self.recover_style(input);
         }
         let rewritten=URL.replace_all(input,|cap:&regex::Captures|{
-            match self.asset(cap[1].trim()){
+            match self.asset(cap[1].trim(),parent){
                 Ok(key)=>format!("url(\"{key}\")"),
                 Err(_)=>{self.limit("Some CSS URLs were remote, missing, unsafe or over the asset limit; removed.");"none".into()}
             }
@@ -524,12 +548,11 @@ impl Analyzer {
         }
         rewritten.into_owned()
     }
-    fn style_tokens(&mut self) -> Result<String> {
-        if !self.src.files.contains_key("theme.json") {
+    fn style_tokens(&mut self, opts: &Options) -> Result<String> {
+        let Some(layer) = self.src.style_layers(opts, &mut self.report)? else {
             return Ok(String::new());
-        }
-        let theme: Value = serde_json::from_str(&self.src.read("theme.json")?)
-            .map_err(|_| Fault::bad("Unexpected theme.json format."))?;
+        };
+        let theme = layer.data;
         let mut root = String::new();
         let mut css = String::new();
         let safe = |value: &str| {
@@ -622,7 +645,7 @@ impl Analyzer {
                             && safe(name)
                             && safe(weight)
                             && safe(style)
-                            && let Ok(asset) = self.asset(src)
+                            && let Ok(asset) = self.asset(src, layer.parent_fonts)
                         {
                             writeln!(css,"@font-face{{font-family:{name};font-weight:{weight};font-style:{style};font-display:swap;src:url(\"{asset}\") format(\"woff2\")}}").unwrap()
                         } else {
@@ -632,35 +655,52 @@ impl Analyzer {
                 }
             }
         }
-        self.limit("theme.json mapping covers palette, layout widths, basic sizes and the primary typeface; no style variations or global style engine.");
+        for (path, key) in [
+            ("/styles/color/background", "paper"),
+            ("/styles/color/text", "ink"),
+        ] {
+            if let Some(value) = theme
+                .pointer(path)
+                .and_then(Value::as_str)
+                .filter(|v| safe(v))
+            {
+                write!(root, "--{key}:{value};").unwrap();
+            }
+        }
+        self.limit("theme.json mapping covers palette, layout widths, basic sizes and the primary typeface, not the full global style engine.");
         write!(css,"body.{}{{{root}font-family:var(--sans)}}.wpr-converted .prose{{max-width:var(--wp--style--global--content-size,43rem)}}.wpr-converted main{{max-width:var(--wp--style--global--wide-size,77rem)}}",self.report.slug).unwrap();
         Ok(css)
     }
     fn check_dependencies(&mut self) -> Result<()> {
         let mut php_bytes = 0;
-        for file in self.src.files.keys() {
-            if file.ends_with(".js") || file.ends_with(".mjs") || file.ends_with(".ts") {
-                self.report.excluded_scripts.insert(file.clone());
-            }
-            if file == "functions.php" || file.starts_with("inc/") && file.ends_with(".php") {
-                let raw = self.src.read(file)?;
-                php_bytes += raw.len();
-                if php_bytes > 4 * 1024 * 1024 {
-                    return Err(Fault::bad("PHP inventory is too large."));
+        for (source, prefix) in std::iter::once((&self.src, ""))
+            .chain(self.src.parent.as_deref().map(|s| (s, "parent:")))
+        {
+            for file in source.files.keys().filter(|name| source.owns(name)) {
+                let label = format!("{prefix}{file}");
+                if file.ends_with(".js") || file.ends_with(".mjs") || file.ends_with(".ts") {
+                    self.report.excluded_scripts.insert(label.clone());
                 }
-                for captures in HOOK.captures_iter(&raw) {
-                    self.report
-                        .php_hooks
-                        .insert(format!("{}: {}({})", file, &captures[1], &captures[2]));
+                if file == "functions.php" || file.starts_with("inc/") && file.ends_with(".php") {
+                    let raw = source.read(file)?;
+                    php_bytes += raw.len();
+                    if php_bytes > 4 * 1024 * 1024 {
+                        return Err(Fault::bad("PHP inventory is too large."));
+                    }
+                    for captures in HOOK.captures_iter(&raw) {
+                        self.report
+                            .php_hooks
+                            .insert(format!("{}: {}({})", label, &captures[1], &captures[2]));
+                    }
+                    self.report.dynamic_php.insert(label);
                 }
-                self.report.dynamic_php.insert(file.clone());
             }
         }
         Ok(())
     }
 }
 pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
-    let src = Source::new(source)?;
+    let mut src = Source::new(source)?;
     if !src.files.contains_key("style.css") {
         return Err(Fault::bad("This directory has no WordPress style.css."));
     }
@@ -669,6 +709,8 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
     if name.is_empty() {
         return Err(Fault::bad("Missing Theme Name header."));
     }
+    let mut inheritance = Report::default();
+    let parent_css = src.parent_overlay(&css, opts.parent.as_deref(), &mut inheritance)?;
     let block = src.files.contains_key("templates/index.html");
     if !block && !src.files.contains_key("index.php") {
         return Err(Fault::bad(
@@ -676,10 +718,18 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
         ));
     }
     let textdomain = fallback(header(&css, "Text Domain"), &name);
-    let id = opts
-        .requested_slug
-        .clone()
-        .unwrap_or_else(|| format!("wp-{}", slug(&textdomain)));
+    let id = opts.requested_slug.clone().unwrap_or_else(|| {
+        let mut slug = format!("wp-{}", slug(&textdomain));
+        if !opts.variations.is_empty() {
+            let signature = auth::digest(&opts.variations.join("\n"));
+            slug = format!(
+                "{}-{}",
+                short(&slug, 37).trim_end_matches('-'),
+                &signature[..10]
+            );
+        }
+        slug
+    });
     if !themes::valid_slug(&id) || matches!(id.as_str(), "paper" | "midnight") {
         return Err(Fault::bad(
             "Choose a lowercase unique --slug with at most 48 letters, digits and hyphens.",
@@ -697,7 +747,7 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
         author: author.clone(),
         license: license.clone(),
         dry_run: opts.dry_run,
-        ..Default::default()
+        ..inheritance
     };
     let mut state = Analyzer {
         src,
@@ -711,51 +761,24 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
     if license.is_empty() {
         state.limit("No License header: verify redistribution rights before sharing.")
     }
-    if !header(&css, "Template").is_empty() {
-        state
-            .report
-            .fatal
-            .insert("Child theme inheritance requires a separate parent migration.".into());
-    }
     state.check_dependencies()?;
     let layouts = state.layouts(block);
-    let mapped = state.style_tokens()?;
-    let stylesheet = state.css(&css);
-    let mut notice = format!(
-        "Converted from {name}\nAuthor: {}\nTheme URI: {}\nVersion: {}\nLicense: {license}\nLicense URI: {}\n\n",
-        header(&css, "Author"),
-        header(&css, "Theme URI"),
-        header(&css, "Version"),
-        header(&css, "License URI")
-    );
-    if let Some((header, _)) = css
-        .trim_start()
-        .strip_prefix("/*")
-        .and_then(|v| v.split_once("*/"))
-        && header.len() <= 32 * 1024
-    {
-        writeln!(notice, "--- style.css header ---\n/*{header}*/").unwrap();
-    }
-    for text in [
-        "LICENSE",
-        "LICENSE.txt",
-        "license.txt",
-        "LICENSE.md",
-        "COPYING",
-        "readme.txt",
-        "NOTICE",
-        "NOTICE.txt",
-    ] {
-        if state.src.files.contains_key(text) {
-            let original = state.src.read(text)?;
-            if notice.len() + original.len() > 126 * 1024 {
-                return Err(Fault::bad(
-                    "License materials exceed the package limit. Preserve them separately before porting.",
-                ));
-            }
-            writeln!(notice, "--- {text} ---\n{original}").unwrap();
-        }
-    }
+    let mapped = state.style_tokens(opts)?;
+    let inherited = if let Some(parent) = parent_css.as_deref() {
+        state.css(parent, true)
+    } else {
+        String::new()
+    };
+    let local_css = inheritance::child_css(&css, &mut state.report)?;
+    let child = state.css(&local_css, false);
+    let stylesheet = if inherited.is_empty() {
+        child
+    } else {
+        format!("{inherited}\n{child}")
+    };
+    let notice = state
+        .src
+        .notices(&css, parent_css.as_deref(), &opts.variations)?;
     let mut spec = json!({
         "apiVersion":1,"slug":id,"name":format!("{} · Rust",short(&name,22)),"author":author,
         "description":format!("Imported {} theme. Review the conversion report before activation.",state.report.source_kind),
@@ -801,18 +824,14 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
         package,
         source,
         notice,
-        root: state.src.root,
+        roots: std::iter::once(state.src.root)
+            .chain(state.src.parent.map(|parent| parent.root))
+            .collect(),
         js: opts.javascript,
     })
 }
 fn new_file(path: &Path, body: &str) -> Result<()> {
-    let mut f = fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(path)?;
-    f.write_all(body.as_bytes())?;
-    f.sync_all()?;
-    Ok(())
+    crate::paths::write_new(path, body.as_bytes())
 }
 impl Conversion {
     pub fn write(&self, target: &Path, allow_partial: bool) -> Result<()> {
@@ -835,17 +854,13 @@ impl Conversion {
                 .parent()
                 .ok_or_else(|| Fault::bad("Expected a new output directory."))?,
         )?;
-        if parent.starts_with(&self.root) || target.symlink_metadata().is_ok() {
-            return Err(Fault::conflict("Use a new directory outside the source."));
+        if self.roots.iter().any(|root| parent.starts_with(root)) {
+            return Err(Fault::conflict(
+                "Use a new directory outside both theme roots.",
+            ));
         }
-        let target = parent.join(
-            target
-                .file_name()
-                .ok_or_else(|| Fault::bad("Expected an output name."))?,
-        );
-        fs::create_dir(&target)?;
-        let out = ordinary(&target)?;
-        if out.parent() != Some(parent.as_path()) || out.starts_with(&self.root) {
+        let out = crate::paths::output_dir(&target)?;
+        if self.roots.iter().any(|root| out.starts_with(root)) {
             return Err(Fault::bad("Unsafe destination."));
         }
         let id = &self.report.slug;
@@ -863,8 +878,7 @@ impl Conversion {
     }
 }
 pub fn command(args: &[String]) -> Result<()> {
-    let usage =
-        "theme convert SOURCE [NEW_DIRECTORY] [--dry-run] [--allow-partial] [--slug NAME] [--js]";
+    let usage = "theme convert SOURCE [NEW_DIRECTORY] [--parent DIR] [--variation NAME] [--dry-run] [--allow-partial] [--slug NAME] [--js]";
     let mut iter = args.iter();
     let input = iter.next().ok_or_else(|| Fault::bad(usage))?;
     let mut output = None;
@@ -874,6 +888,12 @@ pub fn command(args: &[String]) -> Result<()> {
             "--dry-run" => opts.dry_run = true,
             "--allow-partial" => opts.allow_partial = true,
             "--js" => opts.javascript = true,
+            "--parent" if opts.parent.is_none() => {
+                opts.parent = Some(PathBuf::from(iter.next().ok_or_else(|| Fault::bad(usage))?))
+            }
+            "--variation" => opts
+                .variations
+                .push(iter.next().ok_or_else(|| Fault::bad(usage))?.clone()),
             "--slug" => {
                 opts.requested_slug = Some(iter.next().ok_or_else(|| Fault::bad(usage))?.clone())
             }

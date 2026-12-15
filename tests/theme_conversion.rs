@@ -409,3 +409,286 @@ fn unresolved_or_recursive_classic_parts_never_manufacture_a_body() {
         assert!(result.write(&dir.path().join("destination"), true).is_err());
     }
 }
+
+fn child(root: &Path, parent: &str) {
+    fs::create_dir(root).unwrap();
+    fs::write(root.join("style.css"),format!("/*\nTheme Name: Shoreline\nText Domain: shoreline\nLicense: GPL-2.0-or-later\nAuthor: Child Author\nTemplate: {parent}\n*/\n.child-single {{color:#314159;}}")).unwrap();
+    fs::write(root.join("NOTICE.txt"), "Child notice retained").unwrap();
+    fs::write(
+        root.join("functions.php"),
+        "<?php add_filter('the_title', 'child_prefix');",
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn child_inherits_the_default_theme_and_bakes_selected_style_choices_into_a_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("shoreline");
+    child(&root, "ipsum");
+    fs::create_dir(root.join("templates")).unwrap();
+    fs::write(root.join("templates/single.html"),r#"<!-- wp:template-part {"slug":"header"} /--><section class="child-single"><!-- wp:post-content /--></section><!-- wp:template-part {"slug":"footer"} /-->"#).unwrap();
+    fs::write(
+        root.join("theme.json"),
+        r#"{"version":3,"settings":{"layout":{"contentSize":"49rem"}}}"#,
+    )
+    .unwrap();
+    let output = dir.path().join("converted");
+    let source = shipped();
+    let before = [
+        fs::read(source.join("templates/single.html")).unwrap(),
+        fs::read(root.join("templates/single.html")).unwrap(),
+    ];
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_wordpress-rust"))
+            .args(["theme", "convert"])
+            .arg(&root)
+            .arg(&output)
+            .arg("--parent")
+            .arg(&source)
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap()
+    };
+    let result = run(&["--dry-run"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let info: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(info["source_theme"], "Shoreline");
+    assert_eq!(info["parent_theme"]["name"], "Ipsum");
+    let includes =
+        |field: &str, key: &str| info[field].as_array().unwrap().iter().any(|v| v == key);
+    assert!(includes("child_overrides", "templates/single.html"));
+    assert!(includes("inherited_templates", "templates/index.html"));
+    assert!(includes(
+        "php_hooks",
+        "functions.php: add_filter(the_title)"
+    ));
+    assert!(includes("dynamic_php", "parent:functions.php"));
+    assert!(includes("available_variations", "colors/01-blue-hour"));
+    assert!(includes("available_variations", "typography/archivo"));
+    assert!(!includes("available_variations", "blocks/display"));
+    assert!(!output.exists());
+    for name in [
+        "../other",
+        "blocks/display",
+        "missing",
+        "colors/01-blue-hour.json",
+    ] {
+        assert!(
+            !run(&["--allow-partial", "--variation", name])
+                .status
+                .success()
+        );
+        assert!(!output.exists());
+    }
+    let result = run(&[
+        "--slug",
+        "shoreline-blue",
+        "--allow-partial",
+        "--variation",
+        "colors/01-blue-hour",
+        "--variation",
+        "typography/archivo",
+    ]);
+    assert!(
+        result.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&result.stderr),
+        String::from_utf8_lossy(&result.stdout)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(
+        report["selected_variations"],
+        serde_json::json!(["colors/01-blue-hour", "typography/archivo"])
+    );
+    let notice = fs::read_to_string(output.join("NOTICE.txt")).unwrap();
+    assert!(
+        notice.contains("Child notice retained")
+            && notice.contains("Inherited from parent Ipsum")
+            && notice.contains("WordPress.org and contributors")
+    );
+    assert!(output.join("shoreline-blue.ts").is_file());
+    let mut site = Site::new(false);
+    install(&site, &output.join("shoreline-blue.wpr.json"));
+    site.reset_server();
+    let index = site.visit("/").await.expect(200).text();
+    assert!(index.contains("Hello world!") && index.contains("site shoreline-blue"));
+    let article = site.visit("/hello-world/").await.expect(200).text();
+    assert!(
+        article.contains("child-single")
+            && !article.contains("<?php")
+            && !article.contains("child_prefix")
+    );
+    let css = site
+        .visit(&format!("{}/style.css", base(&index)))
+        .await
+        .expect(200)
+        .text();
+    for token in [
+        "--wp--preset--color--base:#ecf7fe;",
+        "--wp--style--global--content-size:49rem;",
+        "--wp--preset--font-family--archivo:",
+        "#314159",
+    ] {
+        assert!(css.contains(token), "{token}");
+    }
+    let font = report["converted_assets"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(src, _)| src.starts_with("parent:") && src.ends_with(".woff2"))
+        .unwrap()
+        .1
+        .as_str()
+        .unwrap();
+    assert!(css.contains(font));
+    assert!(
+        site.visit(&format!("{}/{font}", base(&index)))
+            .await
+            .expect(200)
+            .bytes
+            .starts_with(b"wOF2")
+    );
+    assert_eq!(
+        before,
+        [
+            fs::read(source.join("templates/single.html")).unwrap(),
+            fs::read(root.join("templates/single.html")).unwrap()
+        ]
+    );
+}
+
+#[tokio::test]
+async fn classic_parent_and_child_keep_colliding_assets_separate_and_prefer_child_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent = dir.path().join("journal");
+    let root = dir.path().join("shoreline");
+    classic(&parent);
+    child(&root, "journal");
+    fs::create_dir(parent.join("parts")).unwrap();
+    fs::create_dir(root.join("parts")).unwrap();
+    fs::write(parent.join("index.php"),r#"<?php get_header(); ?><main class="inherited-classic"><?php get_template_part('parts/story'); ?></main><?php get_footer(); ?>"#).unwrap();
+    fs::write(
+        parent.join("parts/story.php"),
+        r#"<section class="parent-entry"><?php the_content(); ?></section>"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("parts/story.php"),
+        r#"<section class="child-entry"><?php the_excerpt(); ?></section>"#,
+    )
+    .unwrap();
+    let css = fs::read_to_string(root.join("style.css")).unwrap();
+    fs::write(
+        root.join("style.css"),
+        format!("{css}\n@import url(\"../journal/style.css\");\n.child-entry{{background-image:url('paper.png')}}"),
+    )
+    .unwrap();
+    image::RgbImage::new(4, 5)
+        .save(root.join("paper.png"))
+        .unwrap();
+    let opts = Options {
+        parent: Some(parent.clone()),
+        javascript: true,
+        ..Default::default()
+    };
+    let result = analyze(&root, &opts).unwrap();
+    assert!(result.report.installable && result.report.partial);
+    assert_eq!(result.report.parent_style_imports, 1);
+    assert!(result.report.inherited_templates.contains("index.php"));
+    assert!(result.report.child_overrides.contains("parts/story.php"));
+    assert!(
+        result
+            .report
+            .php_hooks
+            .contains("parent:functions.php: add_action(init)")
+    );
+    assert!(
+        result
+            .report
+            .php_hooks
+            .contains("functions.php: add_filter(the_title)")
+    );
+    assert!(
+        result.notice.contains("Child notice retained")
+            && result.notice.contains("Example fixture license text")
+    );
+    for input in [&parent, &root] {
+        let out = input.join("inside");
+        assert!(result.write(&out, true).is_err() && !out.exists());
+    }
+    let out = dir.path().join("review");
+    assert!(result.write(&out, false).is_err() && !out.exists());
+    result.write(&out, true).unwrap();
+    assert!(out.join("wp-shoreline.js").is_file());
+    let site = Site::new(false);
+    install(&site, &out.join("wp-shoreline.wpr.json"));
+    let page = site.visit("/").await.expect(200).text();
+    assert!(
+        page.contains("inherited-classic")
+            && page.contains("child-entry")
+            && !page.contains("parent-entry")
+    );
+    assert_ne!(
+        result.report.converted_assets["paper.png"],
+        result.report.converted_assets["parent:paper.png"]
+    );
+    let css = site
+        .visit(&format!("{}/style.css", base(&page)))
+        .await
+        .expect(200)
+        .text();
+    for (prefix, dir) in [("", &root), ("parent:", &parent)] {
+        let key = &result.report.converted_assets[&format!("{prefix}paper.png")];
+        assert!(css.contains(key));
+        assert_eq!(
+            site.visit(&format!("{}/{key}", base(&page)))
+                .await
+                .expect(200)
+                .bytes,
+            fs::read(dir.join("paper.png")).unwrap()
+        );
+    }
+}
+
+#[test]
+fn inherited_conversion_requires_one_explicit_matching_non_nested_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("shoreline");
+    child(&root, "journal");
+    let parent = dir.path().join("journal");
+    classic(&parent);
+    assert!(analyze(&root, &Options::default()).is_err());
+    let selected = |p: &Path| Options {
+        parent: Some(p.to_owned()),
+        ..Default::default()
+    };
+    assert!(analyze(&root, &selected(&shipped())).is_err());
+    assert!(analyze(&parent, &selected(&root)).is_err());
+    assert!(analyze(&root, &selected(&root)).is_err());
+    let nested = root.join("journal");
+    classic(&nested);
+    assert!(analyze(&root, &selected(&nested)).is_err());
+    let css = fs::read_to_string(parent.join("style.css")).unwrap();
+    fs::write(
+        parent.join("style.css"),
+        css.replace("Version: 2", "Template: another"),
+    )
+    .unwrap();
+    assert!(analyze(&root, &selected(&parent)).is_err());
+    assert!(
+        analyze(
+            &shipped(),
+            &Options {
+                variations: vec!["colors/01-blue-hour".into(), "colors/01-blue-hour".into()],
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+}
