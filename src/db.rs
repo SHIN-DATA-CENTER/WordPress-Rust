@@ -26,7 +26,8 @@ pub fn site_path(root: &Path, key: &str) -> Result<PathBuf> {
     }
     Ok(root.join(format!("site-{key}.sqlite")))
 }
-pub(crate) const SCHEMA_VERSION: i64 = 3;
+pub(crate) const SCHEMA_VERSION: i64 = 4;
+const MIGRATION_4: &str = include_str!("migrations/004-revision-footnotes.sql");
 const MIGRATION_3: &str = include_str!("migrations/003-page-paths.sql");
 const MIGRATION_2: &str = include_str!("migrations/002-post-access.sql");
 pub fn open(path: &Path, create: bool) -> Result<Connection> {
@@ -35,7 +36,7 @@ pub fn open(path: &Path, create: bool) -> Result<Connection> {
     if version == SCHEMA_VERSION || create && version == 0 {
         return Ok(db);
     }
-    if matches!(version, 1 | 2) {
+    if matches!(version, 1..=3) {
         return Err(Fault::conflict(
             "Stop writers and use upgrade-db NEW_BACKUP_FILE before opening this site.",
         ));
@@ -72,27 +73,47 @@ pub fn upgrade(path: &Path, backup: &Path) -> Result<()> {
     let original = crate::paths::ordinary(path)?;
     let db = connect(&original, false)?;
     let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if !matches!(version, 1 | 2) {
+    if !matches!(version, 1..=3) {
         return Err(Fault::conflict(
-            "Only version 1 and 2 sites require this upgrade.",
+            "Only version 1, 2 and 3 sites require this upgrade.",
         ));
     }
     // Refuse to discard schema customizations when rebuilding the constrained table.
     let schema = include_str!("schema.sql");
-    let expected = &schema[schema.find("CREATE TABLE wp_posts (").expect("base table")
-        ..schema
-            .find("CREATE INDEX post_search ")
-            .expect("base indexes")];
-    let expected = expected.trim_end().trim_end_matches(';');
-    let actual: String = db.query_row(
-        "SELECT sql FROM sqlite_schema WHERE type='table' AND name='wp_posts'",
-        [],
-        |r| r.get(0),
-    )?;
-    if actual.split_whitespace().ne(expected.split_whitespace()) ||
+    if version < 3 {
+        let expected = &schema[schema.find("CREATE TABLE wp_posts (").expect("base table")
+            ..schema
+                .find("CREATE INDEX post_search ")
+                .expect("base indexes")];
+        let expected = expected.trim_end().trim_end_matches(';');
+        let actual: String = db.query_row(
+            "SELECT sql FROM sqlite_schema WHERE type='table' AND name='wp_posts'",
+            [],
+            |r| r.get(0),
+        )?;
+        if actual.split_whitespace().ne(expected.split_whitespace()) ||
         db.prepare("SELECT 1 FROM sqlite_schema WHERE tbl_name='wp_posts' AND
             (type='trigger' OR (type='index' AND sql IS NOT NULL AND name NOT IN ('post_search','post_parents','post_authors')))")?.exists([])? {
         return Err(Fault::conflict("The posts schema is not a supported native version. Review customizations first."));
+    }
+    }
+    let revision_schema = &schema[schema.find("CREATE TABLE revisions (").expect("revisions")
+        ..schema
+            .find("CREATE INDEX revisions_lookup ")
+            .expect("revision index")];
+    let actual: String = db.query_row(
+        "SELECT sql FROM sqlite_schema WHERE type='table' AND name='revisions'",
+        [],
+        |r| r.get(0),
+    )?;
+    if actual.split_whitespace().ne(revision_schema
+        .trim_end()
+        .trim_end_matches(';')
+        .split_whitespace())
+    {
+        return Err(Fault::conflict(
+            "Unsupported revision schema. Review customizations before upgrading.",
+        ));
     }
     let generation: i64 = db.pragma_query_value(None, "data_version", |r| r.get(0))?;
     let absolute = std::path::absolute(backup)?;
@@ -119,7 +140,9 @@ pub fn upgrade(path: &Path, backup: &Path) -> Result<()> {
     // SQLite's documented 12-step table rebuild procedure. Foreign key checks
     // must be disabled *before* the transaction to avoid DELETE cascades on DROP.
     // This dedicated connection is never returned to a request handler.
-    db.pragma_update(None, "foreign_keys", false)?;
+    if version < 3 {
+        db.pragma_update(None, "foreign_keys", false)?;
+    }
     let result = atomic(&db, || {
         if db.pragma_query_value(None, "data_version", |r| r.get::<_, i64>(0))? != generation
             || db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? != version
@@ -131,7 +154,10 @@ pub fn upgrade(path: &Path, backup: &Path) -> Result<()> {
         if version == 1 {
             db.execute_batch(MIGRATION_2)?;
         }
-        db.execute_batch(MIGRATION_3)?;
+        if version < 3 {
+            db.execute_batch(MIGRATION_3)?;
+        }
+        db.execute_batch(MIGRATION_4)?;
         if db.prepare("PRAGMA foreign_key_check")?.exists([])?
             || db.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0))? != "ok"
             || db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?
@@ -231,6 +257,7 @@ fn install_inner(
         db.execute_batch(include_str!("schema.sql"))?;
         db.execute_batch(MIGRATION_2)?;
         db.execute_batch(MIGRATION_3)?;
+        db.execute_batch(MIGRATION_4)?;
         for (name, value) in [
             ("blogname", title),
             ("blogdescription", ""),

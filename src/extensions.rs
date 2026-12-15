@@ -78,6 +78,7 @@ pub struct Registry {
     fields: Map<String, Fields>,
     shortcodes: Map<String, shortcode::Compiled>,
     reserved: Set<String>,
+    custom_notes: Set<String>,
 }
 pub(crate) fn id_ok(s: &str, max: usize) -> bool {
     s.len() <= max
@@ -267,6 +268,9 @@ impl Registry {
                 }
             }
             for (kind, fields) in &m.fields {
+                if fields.contains_key("footnotes") {
+                    result.custom_notes.insert(kind.clone());
+                }
                 if !known(kind) || fields.is_empty() {
                     return Err(Fault::bad("Invalid field registration."));
                 }
@@ -297,6 +301,11 @@ impl Registry {
     }
     pub fn public(&self, kind: &str) -> bool {
         matches!(kind, "post" | "page") || self.types.contains_key(kind)
+    }
+    // A pre-existing explicit extension field must not be reinterpreted as
+    // core metadata, particularly when marked private.
+    pub(crate) fn core_notes(&self, kind: &str) -> bool {
+        self.public(kind) && !self.custom_notes.contains(kind)
     }
     pub fn public_types(&self) -> Vec<String> {
         ["post".to_owned(), "page".to_owned()]
@@ -422,6 +431,10 @@ impl Registry {
             .as_object()
             .ok_or_else(|| Fault::bad("Expected an object of registered fields."))?;
         for (key, value) in changes {
+            if key == "footnotes" && self.core_notes(&p.kind) {
+                crate::footnotes::save(db, p, d)?;
+                continue;
+            }
             let f = self
                 .fields
                 .get(&p.kind)

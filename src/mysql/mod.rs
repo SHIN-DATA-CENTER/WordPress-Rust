@@ -322,6 +322,8 @@ fn revisions(
     zone: crate::clock::Zone,
 ) -> Result<()> {
     let users = keyed(dump.rows("users"), "id")?;
+    let fields = groups(dump.rows("postmeta"), "post_id")?;
+    let registry = crate::extensions::Registry::load(db)?;
     for (&id, row) in &keyed(dump.rows("posts"), "id")? {
         if row.text("post_type") != "revision" {
             continue;
@@ -369,7 +371,20 @@ fn revisions(
         report.content.remapped_block_ids += changed;
         report.content.missing_block_ids += missing;
         // Preserve autosave history as independent reviews, never replace an author's active draft.
-        db.execute("INSERT INTO revisions(post_id,author,date,title,content,excerpt,autosave) VALUES(?,?,?,?,?,?,0)",params![parent,author,timestamp,row.text("post_title"),body,row.text("post_excerpt")])?;
+        let mut candidates = fields
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .filter(|item| item.text("meta_key") == "footnotes");
+        let notes = candidates
+            .next()
+            .map(|item| item.text("meta_value"))
+            .filter(|raw| {
+                registry.core_notes(&post.kind)
+                    && candidates.next().is_none()
+                    && crate::footnotes::valid(raw)
+            });
+        db.execute("INSERT INTO revisions(post_id,author,date,title,content,excerpt,autosave,footnotes) VALUES(?,?,?,?,?,?,0,?)",params![parent,author,timestamp,row.text("post_title"),body,row.text("post_excerpt"),notes])?;
         let local = db.last_insert_rowid();
         db.execute(
             "INSERT INTO wxr_objects(source,kind,external_id,local_id) VALUES(?,'revision',?,?)",

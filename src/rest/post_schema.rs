@@ -136,6 +136,9 @@ pub(super) fn arguments(kind: &str, resource: Resource, method: &str) -> Value {
                 args["autosave_id"] = json!({"type":"integer"});
             }
         }
+        if resource == Autosaves && matches!(kind, "post" | "page") {
+            args["meta"] = json!({"type":"object","properties":{"footnotes":{"type":"string"}}});
+        }
         if matches!(resource, Collection | Item) {
             write_args(kind, &mut args);
         }
@@ -190,6 +193,9 @@ pub(super) fn schema(kind: &str, resource: Resource) -> Value {
         p[key] = json!({"type":"string","format":"date-time","context":NORMAL,"readonly":true});
     }
     if history {
+        if matches!(kind, "post" | "page") {
+            p["meta"] = json!({"type":"object","context":["edit"],"readonly":true,"properties":{"footnotes":{"type":"string"}}});
+        }
         p["parent"] = json!({"type":"integer","context":NORMAL,"readonly":true});
     } else {
         p["guid"] = text_object(NORMAL, false, false);

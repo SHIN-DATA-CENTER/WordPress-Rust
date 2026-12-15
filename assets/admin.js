@@ -365,10 +365,99 @@
     }finally{button.disabled=false;}
   }
   let stopEditor;
-  function workingCopies(form, endpoint, p, initialCopy) {
+  function noteTools() {
+    return `<details data-note-tools><summary>Footnotes</summary>
+      <p>In source view, put the caret after the text to annotate, after any earlier note references. Your article and notes save together.</p>
+      <div class="actions">${button('note-add','Add footnote at caret')}${button('note-remove','Remove last footnote','danger')}</div>
+      <div data-note-fields></div>
+      <small>Plain text or basic inline HTML. Preview before saving. Only the last standard reference can be removed here.</small>
+    </details>`;
+  }
+  function footnoteEditor(form,record){
+    const tools=form.querySelector('[data-note-tools]');
+    const fields=tools.querySelector('[data-note-fields]');
+    const area=form.elements.namedItem('content');
+    let inputs=[];
+    const values=()=>inputs.map(({id,box})=>({id,content:box.value}));
+    const raw=()=>JSON.stringify(values());
+    const reference=(id,n)=>`<sup data-fn="${id}" class="fn"><a href="#${id}" id="${id}-link">${n}</a></sup>`;
+    function display(list){
+      const labels=[];
+      inputs=list.map(({id,content},index)=>{
+        const label=document.createElement('label');
+        label.textContent='Footnote '+(index+1);
+        const box=document.createElement('textarea');
+        box.rows=2;
+        box.value=content;
+        label.append(box);
+        labels.push(label);
+        return {id,box};
+      });
+      fields.replaceChildren(...labels);
+    }
+    display(JSON.parse(record.meta?.footnotes||'[]'));
+    const initial=raw();
+    function replace(text,list){
+      area.value=text;
+      display(list);
+      area.dispatchEvent(new Event('input',{bubbles:true}));
+      tools.open=true;
+    }
+    function add(){
+      if(unmount) throw new Error('Switch to source view and place the caret in the text first.');
+      if(!globalThis.crypto?.randomUUID) throw new Error('Creating a footnote needs HTTPS or localhost.');
+      if(inputs.length>=128) throw new Error('The maximum is 128 notes per article.');
+      const pos=area.selectionStart;
+      const before=area.value.slice(0,pos), after=area.value.slice(pos);
+      if(!before.trim() || pos!==area.selectionEnd || before.lastIndexOf('<')>before.lastIndexOf('>') ||
+         before.lastIndexOf('<!--')>before.lastIndexOf('-->') ||
+         /<!--\s*wp:(?:core\/)?footnotes\b/.test(before) ||
+         /<sup\b[^>]*\bdata-fn\s*=/i.test(after) ||
+         inputs.some(({id})=>!before.includes('href="#'+id+'"'))){
+        throw new Error('Place the caret after the last reference, in text before the footnote list. Do not select text or edit inside markup.');
+      }
+      // A new anchor must never be inserted in a link, a code example or
+      // the source of another non-text control.
+      for(const tag of ['a','pre','code','sup','script','style','textarea','button']){
+        const lower=before.toLowerCase();
+        if(Math.max(lower.lastIndexOf('<'+tag+'>'),lower.lastIndexOf('<'+tag+' '))>lower.lastIndexOf('</'+tag+'>')){
+          throw new Error('Move the caret outside the current link, note or code sample first.');
+        }
+      }
+      const id=globalThis.crypto.randomUUID();
+      const pair=reference(id,inputs.length+1);
+      const append=/<!--\s*wp:(?:core\/)?footnotes\b/.test(after)?'':'\n\n<!-- wp:footnotes /-->';
+      replace(before+pair+after+append,[...values(),{id,content:''}]);
+      area.setSelectionRange(pos+pair.length,pos+pair.length);
+      inputs.at(-1).box.focus();
+    }
+    function remove(){
+      if(unmount) throw new Error('Switch to source view to remove a reference.');
+      if(!inputs.length) throw new Error('No footnotes to remove.');
+      const {id}=inputs.at(-1);
+      const pair=reference(id,inputs.length);
+      const [before,after,...extra]=area.value.split(pair);
+      if(after===undefined||extra.length||before.includes(id)||after.includes(id)){
+        throw new Error('The original reference is custom, missing or repeated. No text or note was removed.');
+      }
+      if(!confirm('Remove footnote '+inputs.length+' and its reference from this draft?'))return;
+      // Keep the block in place. An empty list renders nothing and the
+      // block may carry deliberate alignment or other editor settings.
+      replace(before+after,values().slice(0,-1));
+      area.focus();
+      area.setSelectionRange(before.length,before.length);
+    }
+    return {raw,add,remove,restore:value=>display(JSON.parse(value||'[]')),
+      collect(body){const text=raw();if(text!==initial)body.meta={...body.meta,footnotes:text};}};
+  }
+  function workingCopies(form, endpoint, p, initialCopy, notes) {
     const fields = ['title','content','excerpt'];
     const route = endpoint+'/'+p.id;
-    const snapshot = () => Object.fromEntries(fields.map(key=>[key,form.elements.namedItem(key).value]));
+    const snapshot = () => {
+      const body=Object.fromEntries(fields.map(key=>[key,form.elements.namedItem(key).value]));
+      if(notes)body.meta={footnotes:notes.raw()};
+      return body;
+    };
     const fromRecord = value => Object.fromEntries(fields.map(key=>[key,value[key].raw]));
     const stamp = form.querySelector('[data-copy-status]');
     const recovery = form.querySelector('[data-recovery]');
@@ -449,20 +538,28 @@
         stamp.textContent='Previous working copy discarded.';
       },
       recover(){
-        if(!copy || (dirty && !confirm('Replace the title, content and excerpt in the editor with the working copy?'))) return;
+        if(!copy || (dirty && !confirm('Replace editor text and available footnotes with the working copy?'))) return;
         sourceMode();
         const fields=fromRecord(copy);
         for(const [key,value] of Object.entries(fields)) form.elements.namedItem(key).value=value;
-        previous=JSON.stringify(fields);
+        if(notes&&typeof copy.meta?.footnotes==='string')notes.restore(copy.meta.footnotes);
+        previous=JSON.stringify(snapshot());
         unresolved=false;dirty=true;recovery.hidden=true;
         stamp.textContent='Working copy recovered into the editor. Save to apply.';
       },
       async compare(id){
-        const old=fromRecord(await get(route+'/revisions/'+id));
+        const revision=await get(route+'/revisions/'+id);
+        const old=fromRecord(revision);
         const now=snapshot();
         const details=panel.querySelector('#comparison');
         const cell=value=>`<pre>${e(value)}</pre>`;
-        details.innerHTML='<h2>Compare with current editor</h2>'+table(['Field','Revision','Current'],fields.map(key=>
+        const names=[...fields];
+        if(notes){
+          old.footnotes=revision.meta?.footnotes??'No snapshot (keeps current footnotes)';
+          now.footnotes=now.meta.footnotes;
+          names.push('footnotes');
+        }
+        details.innerHTML='<h2>Compare with current editor</h2>'+table(['Field','Revision','Current'],names.map(key=>
           row([e(key),old[key]===now[key]?'Unchanged':cell(old[key]),old[key]===now[key]?'':cell(now[key])])
         ))+button('close-compare','Close');
         details.hidden=false;details.focus();
@@ -542,7 +639,7 @@
   }
   // Preview a restrictive allowlist in a separate tab. Never serialize the
   // editor form itself (password, visibility and schedule are not preview data).
-  function previewText(form,type,id,version){
+  function previewText(form,type,id,version,notes){
     const preview=document.createElement('form');
     preview.hidden=true;
     preview.method='post';
@@ -550,6 +647,7 @@
     preview.rel='noopener';
     preview.action=admin+'post-preview.php';
     const body={_wpnonce:nonce,post_type:type,id,version};
+    if(notes)body.footnotes=notes.raw();
     for(const name of ['title','content','excerpt','template']){
       const field=form.elements.namedItem(name);
       if(field)body[name]=field.value;
@@ -569,6 +667,7 @@
     const endpoint=definition.rest_base;
     const label=contentKinds[type]?.[1] || type;
     const story=type!=='wp_block' && type!=='wp_navigation';
+    const supportsNotes=story&&definition.wpr_footnotes===true;
     const taxKeys=definition.taxonomies.filter(k=>!['category','post_tag'].includes(k));
     const menu = type==='wp_navigation';
     const id = Number(params.get('post')) || 0;
@@ -607,6 +706,7 @@
       ${menu ? menuTools() : ''}
       <div class="wpr-editor" hidden></div>
       ${textarea('content',menu?'Menu · navigation block markup':'Content · blocks, HTML or plain text',p.content?.raw,17)}
+      ${supportsNotes?(p.wpr_footnotes_unavailable?'<p>Imported footnote data needs review. No notes will be overwritten.</p>':noteTools()):''}
       ${story ? textarea('excerpt','Excerpt',p.excerpt?.raw,3) : textarea('excerpt','Description',p.excerpt?.raw,2)}</div>
       <div class="card">${select('status','Visibility',status,p.status || 'draft')}
       ${input('slug','Permalink slug',p.slug)}
@@ -621,12 +721,13 @@
       ${checks('categories','Categories',categories,p.categories || [])}${checks('tags','Tags',allTags,p.tags || [])}
       ${extraTaxes.map(({key,tax,terms})=>checks(key,tax.name,terms,p[key]||[])).join('')}
       ${customFields(definition,p)}
-      ${id ? button('autosave','Save working copy') : ''}<small role="status" data-copy-status>${id ? 'Title, content and excerpt autosave every 30 seconds after changes.' : 'Save a draft once to start autosaving.'}</small>
+      ${id ? button('autosave','Save working copy') : ''}<small role="status" data-copy-status>${id ? 'Text and supported footnotes autosave every 30 seconds after changes.' : 'Save a draft once to start autosaving.'}</small>
       </div></div></form>
       ${revisions.length ? '<h2>Revisions</h2>'+table(['Title','Saved',''],revisions.map(v=>row([e(v.title.raw),e(shortDate(v.date)),button('compare:'+v.id,'Compare')+' '+button('restore:'+v.id,'Restore')]))) : ''}
       <section id="comparison" tabindex="-1" hidden></section>`;
     const form=panel.querySelector('#editor');
-    const copiesApi=workingCopies(form,endpoint,p,copies[0]);
+    const notes=supportsNotes&&!p.wpr_footnotes_unavailable?footnoteEditor(form,p):null;
+    const copiesApi=workingCopies(form,endpoint,p,copies[0],notes);
     submit('#editor',async (d,form) => {
       await copiesApi.prepare(d);
       if(d.remove_password) {
@@ -635,6 +736,7 @@
       }else if(!d.password) delete d.password;
       delete d.remove_password;
       collectFields(d,definition,p);
+      notes?.collect(d);
       for (const key of ['categories','tags',...taxKeys]) {
         const choices=[...form.querySelectorAll('input[name="'+key+'"]')];
         if (choices.length) {
@@ -656,7 +758,9 @@
     });
     handle(async (op,rid) => {
       if(form.dataset.busy) return;
-      if(op==='preview-text'&&story) return previewText(form,type,id,id?p.version:0);
+      if(op==='note-add'&&notes)return notes.add();
+      if(op==='note-remove'&&notes)return notes.remove();
+      if(op==='preview-text'&&story) return previewText(form,type,id,id?p.version:0,notes);
       if(op==='visual') return visualMode(photos);
       if(op==='compare') return copiesApi.compare(rid);
       if(op==='close-compare') {panel.querySelector('#comparison').hidden=true; return;}

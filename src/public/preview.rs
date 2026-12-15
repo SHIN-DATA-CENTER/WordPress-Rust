@@ -23,11 +23,12 @@ pub(crate) fn route(c: &Ctx, r: &Http) -> Result<Response> {
                 | "content"
                 | "excerpt"
                 | "template"
+                | "footnotes"
                 | "page"
         )
     }) {
         return Err(Fault::bad(
-            "Only preview text, template and page selection are accepted.",
+            "Only preview text, footnotes, template and page selection are accepted.",
         ));
     }
     let tx = c.db.unchecked_transaction()?;

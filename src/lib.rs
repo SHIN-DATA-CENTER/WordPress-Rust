@@ -11,6 +11,7 @@ pub mod db;
 pub mod design_import;
 pub mod error;
 pub mod extensions;
+mod footnotes;
 pub mod health;
 pub mod layouts;
 pub mod media;

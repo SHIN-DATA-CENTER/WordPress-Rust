@@ -111,6 +111,7 @@ const DYNAMIC: &[&str] = &[
     "post-title",
     "post-date",
     "post-time-to-read",
+    "footnotes",
     "breadcrumbs",
     "post-author",
     "post-author-name",
@@ -208,6 +209,7 @@ struct Renderer<'a, 'b> {
     shortcode_budget: usize,
     pages: query_loop::Request,
     reading: reading::Cache,
+    note_lists: std::collections::HashSet<i64>,
     forms: controls::Forms,
     overrides: bindings::Overrides,
     inside_row: bool,
@@ -224,6 +226,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
             shortcode_budget: crate::extensions::shortcode::LIMIT,
             pages: query_loop::Request::default(),
             reading: reading::Cache::default(),
+            note_lists: std::collections::HashSet::new(),
             forms: controls::Forms::default(),
             overrides: bindings::Overrides::default(),
             inside_row: false,
@@ -411,6 +414,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 s = self.reading(p, a, row)?;
             }
             "breadcrumbs" => s = self.breadcrumbs(p, a)?,
+            "footnotes" if self.note_lists.insert(p.id) => s = crate::footnotes::render(c, p)?,
             "post-date" => {
                 let binding = bindings::datetime(c, p, a, &self.overrides)?;
                 if binding.as_deref() == Some("") {

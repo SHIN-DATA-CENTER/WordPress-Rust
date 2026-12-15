@@ -63,6 +63,50 @@ and unknown selections omit the query rather than inventing placeholders.
 Run `cargo test --test terms_query` to exercise public rendering and an actual
 export/import round trip with colliding IDs.
 
+## Footnotes
+
+In source view, put the caret after the text to annotate, then open
+**Footnotes → Add footnote at caret**. It creates the reference and an
+editable note, and appends a list block if absent. Use HTTPS or localhost
+for browser UUID generation. Add references in reading order after existing
+references and before the list. Existing notes appear as editable fields.
+**Remove last footnote** only removes one matching standard reference after
+confirmation; a custom or duplicated reference is left intact. The empty
+list block can be reused. Preview, revision comparison, autosave and recovery
+include these notes. Do not use the visual editor for custom footnote markup.
+
+The native renderer recognizes `<!-- wp:footnotes /-->`, the 7.2 editor's
+`<sup class="fn" data-fn="…"><a href="#…" id="…-link">1</a></sup>` reference,
+and a [single string of post metadata](https://developer.wordpress.org/reference/functions/register_block_core_footnotes_post_meta/)
+called `footnotes`. The editor uses version-4 UUIDs. A minimal REST write to
+a post or page with a matching reference and list block looks like:
+
+```json
+{"meta":{"footnotes":"[{\"id\":\"f3cdf9e9-9c55-471f-98c5-582b74278be8\",\"content\":\"A <strong>source</strong>.\"}]"}}
+```
+
+Supply the current `version` when changing a saved item. Omit the key to
+preserve existing notes. An explicit `null`, empty string or `"[]"` clears
+them. At most 128 unique pairs and 64 KiB encoded per article are accepted.
+Notes accept a conservative inline HTML subset in public output. They never
+execute shortcodes. Only UUID-shaped footnote targets and return anchors
+survive as IDs. The list appears once per article per block render. Public
+REST metadata requires a real list block; only editors see the raw string.
+Password-protected content stays locked. A field explicitly claimed by an
+installed extension, including an inactive one, keeps the extension's own
+visibility and does not become a core note list.
+
+Ambiguous duplicate rows, other ID schemes, malformed metadata or extra fields
+are retained by content import but omitted as core notes; reconcile the source
+before editing this field. WXR carries the existing metadata, not revision
+history. SQL import can also associate valid, unique revision metadata by its
+source revision ID. Revision and autosave writes preserve the pair with the
+article text; restoring a pre-upgrade snapshot without note data leaves
+current notes intact. This follows the [revision metadata model](https://developer.wordpress.org/reference/functions/wp_save_revisioned_meta_fields/)
+without claiming a complete visual footnote toolbar or automatic renumbering.
+Run `cargo test --test footnotes` and
+`node --test tests/admin-shortcuts.test.mjs`.
+
 ## Breadcrumbs and reading time
 
 The singular content renderer supplies a [Breadcrumbs block](https://wordpress.org/documentation/article/breadcrumbs-block/)
@@ -141,9 +185,9 @@ Run `node --test tests/admin-shortcuts.test.mjs` for dependency-free checks of t
 
 ## Previewing unsaved text
 
-**Preview text ↗** opens a separate tab for the current title, content, excerpt and selected template. It works before the first save and for saved posts, pages and active public content types. **View saved ↗** opens the stored item, which may differ. The preview uses the active layout, Rust block renderer and local styles. Existing categories, featured media, byline and metadata stay as stored; unsaved changes to those fields, passwords, visibility and publication time are never included. The posts-index page is an archive, so previewing its page text is refused. Patterns and navigation use their own editors.
+**Preview text ↗** opens a separate tab for the current title, content, excerpt, supported footnotes and selected template. It works before the first save and for saved posts, pages and active public content types. **View saved ↗** opens the stored item, which may differ. The preview uses the active layout, Rust block renderer and local styles. Existing categories, featured media, byline and other metadata stay as stored; unsaved changes to those fields, passwords, visibility and publication time are never included. The posts-index page is an archive, so previewing its page text is refused. Patterns and navigation use their own editors.
 
-Unlike [the upstream draft/autosave workflow](https://developer.wordpress.org/reference/functions/post_preview/), this native preview does not create, overwrite, publish or restore a working copy. The form submits `POST /wp-admin/post-preview.php` with the editor session nonce, `post_type`, `id` and `version` (both zero on a new item) and the text fields. There is no shareable preview URL. A stale version returns 409. Save your local text elsewhere before reloading a conflict. A signed-in editor may pass `page` to test a later page break; public navigation links point at saved content, not this transient view.
+Unlike [the upstream draft/autosave workflow](https://developer.wordpress.org/reference/functions/post_preview/), this native preview does not create, overwrite, publish or restore a working copy. The form submits `POST /wp-admin/post-preview.php` with the editor session nonce, `post_type`, `id` and `version` (both zero on a new item) and the text fields. An optional `footnotes` JSON string overrides only the preview note list when the post type advertises `wpr_footnotes`. There is no shareable preview URL. A stale version returns 409. Save your local text elsewhere before reloading a conflict. A signed-in editor may pass `page` to test a later page break; public navigation links point at saved content, not this transient view.
 
 The response disallows caching, scripts, connections, external images, form actions and indexing. Theme JavaScript and interactive forms are intentionally unavailable. Use an isolated test site with synthetic data to verify trusted browser behavior separately. Close the preview tab when finished; unsaved text can still be visible on your own screen.
 

@@ -50,6 +50,9 @@ pub struct Post {
     pub format: String,
     pub mime: String,
     pub protected: bool,
+    /// Only the private form preview can supply a non-persistent note list.
+    #[doc(hidden)]
+    pub transient_notes: Option<String>,
 }
 pub fn endpoint(kind: &str) -> &str {
     match kind {
@@ -82,6 +85,10 @@ pub(crate) fn editable_kind(kind: &str) -> Role {
 pub fn render(value: &str) -> String {
     let safe = ammonia::Builder::new()
         .add_generic_attributes(["class"])
+        .add_tag_attributes("a", ["id"])
+        .add_tag_attributes("li", ["id"])
+        .add_tag_attributes("sup", ["data-fn"])
+        .attribute_filter(crate::footnotes::attribute)
         .add_tags([
             "details",
             "summary",
@@ -154,6 +161,7 @@ impl Post {
             format: r.get(19)?,
             mime: r.get(20)?,
             protected: r.get(21)?,
+            transient_notes: None,
         })
     }
     pub fn link(&self, c: &Ctx) -> Result<String> {
@@ -241,6 +249,15 @@ impl Post {
         }
         if !locked && select.field("meta") {
             v["meta"] = c.registry.values(c.db, self, edit)?;
+            if c.registry.core_notes(&self.kind) {
+                match crate::footnotes::visible(c.db, self, edit)? {
+                    Some(raw) if !raw.is_empty() && raw != "[]" => {
+                        v["meta"]["footnotes"] = json!(raw)
+                    }
+                    None if edit => v["wpr_footnotes_unavailable"] = json!(true),
+                    _ => {}
+                }
+            }
         }
         for tax in c.registry.taxes(&self.kind) {
             v[tax] = json!(terms::relationships(c.db, self.id, tax)?);
@@ -556,6 +573,14 @@ pub(crate) fn preview_record(c: &Ctx, d: &Data) -> Result<Post> {
     page.title = page.title.trim().to_owned();
     check_size(&page)?;
     select_template(c, kind, &mut page, d)?;
+    if let Some(raw) = d.0.get("footnotes") {
+        page.transient_notes = Some(
+            raw.as_str()
+                .filter(|raw| c.registry.core_notes(kind) && crate::footnotes::valid(raw))
+                .ok_or_else(|| Fault::bad("Expected a valid core footnote list."))?
+                .to_owned(),
+        );
+    }
     Ok(page)
 }
 
@@ -759,8 +784,18 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
         {
             crate::permalink::remember_descendants(c, &old)?;
         }
-        if old.title != p.title || old.content != p.content || old.excerpt != p.excerpt {
-            revision(c.db, &old, actor.id, false)?;
+        let notes = if c.registry.core_notes(kind) {
+            crate::footnotes::snapshot(c.db, old.id)?
+        } else {
+            None
+        };
+        let changed = notes.as_deref().is_some_and(|prior| {
+            d.0.get("meta")
+                .and_then(|m| m.get("footnotes"))
+                .is_some_and(|v| v.as_str().unwrap_or("[]") != prior)
+        });
+        if old.title != p.title || old.content != p.content || old.excerpt != p.excerpt || changed {
+            revision(c.db, &old, actor.id, false, notes.as_deref())?;
         }
     } else {
         c.db.execute(
@@ -854,7 +889,13 @@ fn remove_checked(c: &Ctx, kind: &str, id: i64, force: bool, query: &Data) -> Re
     c.db.execute("UPDATE wp_posts SET before_trash=post_status,post_status='trash',post_modified=CURRENT_TIMESTAMP,version=version+1 WHERE ID=?",[id])?;
     get(c.db, kind, id)?.json(c, true, false)
 }
-fn revision(db: &Connection, p: &Post, actor: i64, autosave: bool) -> Result<i64> {
+fn revision(
+    db: &Connection,
+    p: &Post,
+    actor: i64,
+    autosave: bool,
+    notes: Option<&str>,
+) -> Result<i64> {
     if autosave {
         db.execute(
             "DELETE FROM revisions WHERE post_id=? AND author=? AND autosave=1",
@@ -862,12 +903,12 @@ fn revision(db: &Connection, p: &Post, actor: i64, autosave: bool) -> Result<i64
         )?;
     }
     db.execute(
-        "INSERT INTO revisions(post_id,author,title,content,excerpt,autosave) VALUES(?,?,?,?,?,?)",
-        params![p.id, actor, p.title, p.content, p.excerpt, autosave],
+        "INSERT INTO revisions(post_id,author,title,content,excerpt,autosave,footnotes) VALUES(?,?,?,?,?,?,?)",
+        params![p.id, actor, p.title, p.content, p.excerpt, autosave,notes],
     )?;
     Ok(db.last_insert_rowid())
 }
-const REV_FIELDS: &str = "id,post_id,author,date,title,content,excerpt,autosave";
+const REV_FIELDS: &str = "id,post_id,author,date,title,content,excerpt,autosave,footnotes";
 fn rev_json(r: &Row, zone: crate::clock::Zone) -> rusqlite::Result<Value> {
     let stamp = r.get::<_, String>(3)?;
     let dt = iso(&stamp);
@@ -879,10 +920,13 @@ fn rev_json(r: &Row, zone: crate::clock::Zone) -> rusqlite::Result<Value> {
     let title = r.get::<_, String>(4)?;
     let body = r.get::<_, String>(5)?;
     let excerpt = r.get::<_, String>(6)?;
-    Ok(
-        json!({"id":id,"parent":post,"author":r.get::<_,i64>(2)?,"date":local,"date_gmt":dt,"modified":local,"modified_gmt":dt,"slug":format!("{post}-revision-v1"),
-        "title":{"raw":title,"rendered":esc(&title)},"content":{"raw":body,"rendered":render(&body)},"excerpt":{"raw":excerpt,"rendered":render(&excerpt)}}),
-    )
+    let notes: Option<String> = r.get(8)?;
+    let mut record = json!({"id":id,"parent":post,"author":r.get::<_,i64>(2)?,"date":local,"date_gmt":dt,"modified":local,"modified_gmt":dt,"slug":format!("{post}-revision-v1"),
+        "title":{"raw":title,"rendered":esc(&title)},"content":{"raw":body,"rendered":render(&body)},"excerpt":{"raw":excerpt,"rendered":render(&excerpt)}});
+    if let Some(raw) = notes {
+        record["meta"] = json!({"footnotes":raw});
+    }
+    Ok(record)
 }
 fn revisions(c: &Ctx, r: &Http, p: Post, parts: &[&str]) -> Result<Response> {
     let actor = c.actor()?;
@@ -938,6 +982,14 @@ fn revisions(c: &Ctx, r: &Http, p: Post, parts: &[&str]) -> Result<Response> {
             for field in ["title", "content", "excerpt"] {
                 input.set(field, record[field]["raw"].clone())
             }
+            if record["meta"]["footnotes"].is_string() {
+                if !c.registry.core_notes(&p.kind) {
+                    return Err(Fault::conflict(
+                        "A custom field now owns this revision's footnotes.",
+                    ));
+                }
+                input.set("meta", record["meta"].clone());
+            }
             return Ok(ok(
                 save(c, &p.kind, Some(p.id), &input)?.json(c, true, false)?
             ));
@@ -949,7 +1001,21 @@ fn revisions(c: &Ctx, r: &Http, p: Post, parts: &[&str]) -> Result<Response> {
         snapshot.excerpt = r.body.text("excerpt", &snapshot.excerpt).into();
         check_size(&snapshot)?;
         check_autosave(c.db, p.id, actor.id, &r.body)?;
-        let new = revision(c.db, &snapshot, actor.id, true)?;
+        let notes = if c.registry.core_notes(&p.kind) {
+            let prior = crate::footnotes::snapshot(c.db, p.id)?;
+            match crate::footnotes::change(&r.body)? {
+                Some(_) if prior.is_none() => {
+                    return Err(Fault::conflict(
+                        "Review ambiguous imported footnotes first.",
+                    ));
+                }
+                Some(raw) => Some(raw.to_owned()),
+                None => prior,
+            }
+        } else {
+            None
+        };
+        let new = revision(c.db, &snapshot, actor.id, true, notes.as_deref())?;
         return Ok(created(load(new)?));
     }
     Err(Fault::not_found())

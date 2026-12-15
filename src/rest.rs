@@ -384,6 +384,7 @@ fn dictionary(c: &Ctx, ep: &str) -> Result<Value> {
                     info["meta_fields"] = c.registry.schema(id, edit);
                     if edit && let Some(theme) = &active {
                         info["wpr_templates"] = theme.choices(id);
+                        info["wpr_footnotes"] = json!(c.registry.core_notes(id));
                     }
                     if let Some(taxes) = info["taxonomies"].as_array_mut() {
                         taxes.extend(c.registry.taxes(id).map(|tax| json!(tax)));

@@ -196,7 +196,7 @@ fn migration_keeps_foreign_keys_passwords_and_deleted_id_high_watermark() {
     db::upgrade(&path, &backup).unwrap();
     let saved = Connection::open(&backup).unwrap();
     let live = db::open(&path, false).unwrap();
-    assert_eq!((version(&saved), version(&live)), (2, 3));
+    assert_eq!((version(&saved), version(&live)), (2, 4));
     for db in [&saved, &live] {
         for (table, expected) in [
             ("wp_posts", 2),

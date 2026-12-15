@@ -8,7 +8,7 @@ node --test tests/migration-acceptance.mjs
 
 Set `WPR_BIN` to select a different prebuilt executable. All three cases must pass. No known mismatch is skipped. Uses temporary synthetic SQLite databases, local fixtures, the shipped Ipsum source and temporary loopback listeners. No PHP, npm packages, credentials, uploaded data or live sites are needed.
 
-| Check | Expected | Observed with schema 3 |
+| Check | Expected | Observed with schema 4 |
 | --- | --- | --- |
 | SQL settings, DST overlap and retries | Ambiguous local date rejected, dry run rolled back, repeat after import skips six records; settings retry rejected | Pass, logical table fingerprints unchanged |
 | Tokyo midnight and privacy | 2025-01-01 00:00 local equals 2024-12-31 15:00 UTC; protected and undated scheduled records private, 2099 schedule retained | Pass |

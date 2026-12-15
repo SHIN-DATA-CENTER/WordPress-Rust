@@ -6,21 +6,28 @@ import { setImmediate as flush } from 'node:timers/promises';
 import { Script } from 'node:vm';
 
 const admin = new Script(readFileSync(new URL('../assets/admin.js', import.meta.url), 'utf8'));
-async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '' } = {}) {
+async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', notes, recoveredNotes, blockedNotes=false, secure=true } = {}) {
   const notice = {}, writes = [], previews=[];
   const record = { id:42, status, template, version:7, title:{raw:'Title'}, content:{raw:'Body'}, excerpt:{raw:''},
     date:'2026-12-01T10:00:00', slug:'title', link:'/title/' };
+  if(notes)record.meta={footnotes:JSON.stringify(notes)};
+  if(blockedNotes)record.wpr_footnotes_unavailable=true;
+  const noteFields={labels:[],replaceChildren(...labels){this.labels=labels;}};
+  const noteTools={querySelector:()=>noteFields};
   const values = { title:'Title', content:'Body', excerpt:'', status, date:existing ? '2026-12-01T10:00' : '',
     password:'', remove_password:'' };
   if(templates.length || template) values.template=template;
   const fields = Object.fromEntries(Object.entries(values).map(([name,value])=>[name,{value}]));
   const save = { focus(){ this.focused=true; } };
+  Object.assign(fields.content,{selectionStart:4,selectionEnd:4,focus(){this.focused=true;},
+    setSelectionRange(start,end){this.selectionStart=start;this.selectionEnd=end;},
+    dispatchEvent(event){panel.form.dispatchEvent(event);}});
   const panel = {
     set innerHTML(html) {
       this.html=html;
       this.form=Object.assign(new EventTarget(), {
         dataset:{}, elements:{namedItem:name=>fields[name]}, submits:0,
-        querySelector:sel=>sel==='[data-save]' ? save : {},
+        querySelector:sel=>sel==='[data-save]' ? save : sel==='[data-note-tools]'?noteTools:{},
         querySelectorAll:()=>[],
         requestSubmit(button) {
           assert.equal(button,save);
@@ -36,7 +43,7 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     body:{dataset:{page:'editor',role:'contributor',root:'/test',nonce:'test-nonce',timezone:'UTC'}},
     querySelector:sel=>sel==='#panel' ? panel : notice
   };
-  document.createElement=tag=>tag==='input'?{}:{
+  document.createElement=tag=>tag==='textarea'?{focus(){this.focused=true;}}:tag==='label'?{append(child){this.child=child;}}:tag==='input'?{}:{
     fields:{},append(node){this.fields[node.name]=node.value;},
     submit(){assert.ok(this.attached);previews.push(this);},
     remove(){this.attached=false;}
@@ -50,13 +57,15 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
   async function fetch(url,request) {
     const route=url.slice('/test/wp-json/wp/v2/'.length);
     const reads = {
-      'types/post':{rest_base:'posts',taxonomies:[],wpr_templates:templates}, 'posts/42?context=edit':record,
-      'posts/42/autosaves':recovery ? [{...record,id:8}] : []
+      'types/post':{rest_base:'posts',taxonomies:[],wpr_templates:templates,wpr_footnotes:!!notes}, 'posts/42?context=edit':record,
+      'posts/42/autosaves':recovery ? [{...record,id:8,...(recoveredNotes?{meta:{footnotes:JSON.stringify(recoveredNotes)}}:{})}] : []
     };
     if(request.method==='POST') writes.push({url,body:JSON.parse(request.body),nonce:request.headers['X-WP-Nonce']});
     return {ok:true,headers:{get:()=>null},json:async()=>request.method==='POST' ? record : (reads[route] || [])};
   }
-  admin.runInNewContext({document,window:new EventTarget(),fetch,FormData,File:class {},URLSearchParams,
+  let sequence=0;
+  const crypto=secure?{randomUUID:()=> '0401556f-71aa-42dd-bd8b-'+String(++sequence).padStart(12,'0')}:undefined;
+  admin.runInNewContext({document,window:new EventTarget(),fetch,FormData,File:class {},URLSearchParams,Event,crypto,confirm:()=>true,
     location:{search:existing ? '?post=42' : ''},history:{replaceState(){}},setInterval:()=>1,clearInterval(){}});
   await flush();
   assert.match(panel.html,/data-save aria-keyshortcuts="Control\+S Meta\+S"/);
@@ -68,7 +77,8 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     form.dispatchEvent(event);
     return event.defaultPrevented;
   };
-  return {form,edit,key,fields,writes,notice,save,panel,previews};
+  const act=async action=>{panel.onclick({target:{closest:()=>({dataset:{action}})}});await flush();};
+  return {form,edit,key,fields,writes,notice,save,panel,previews,act,noteFields};
 }
 
 test('preview submits only current text and template in a separate private form, never the whole editor',async()=>{
@@ -175,4 +185,73 @@ test('unresolved autosaves still block keyboard saves',async()=>{
   await flush();
   assert.equal(writes.length,0);
   assert.match(notice.textContent,/Recover or discard/);
+});
+
+test('footnote caret insertion, preview, working copy and normal save carry the same UUID pair',async()=>{
+  const ui=await editor({notes:[]});
+  assert.match(ui.panel.html,/data-note-tools/);
+  await ui.act('note-add');
+  assert.equal(ui.noteFields.labels.length,1);
+  const input=ui.noteFields.labels[0].child;
+  assert.ok(input.focused);
+  input.value='<em>First</em> & local';
+  ui.edit();
+  const ref='0401556f-71aa-42dd-bd8b-000000000001';
+  const notes=[{id:ref,content:input.value}];
+  const source=ui.fields.content.value;
+  assert.ok(source.includes('href="#'+ref+'"')&&source.includes('id="'+ref+'-link"'));
+  assert.equal(source.match(/<!-- wp:footnotes \/-->/g).length,1);
+  await ui.act('preview-text');
+  assert.equal(ui.writes.length,0);
+  assert.equal(ui.previews[0].fields.content,source);
+  assert.deepEqual(JSON.parse(ui.previews[0].fields.footnotes),notes);
+  await ui.act('autosave');
+  assert.match(ui.writes[0].url,/posts\/42\/autosaves$/);
+  assert.deepEqual(JSON.parse(ui.writes[0].body.meta.footnotes),notes);
+  ui.key();await flush();
+  assert.equal(ui.writes[1].body.content,source);
+  assert.equal(ui.writes[1].body.version,7);
+  assert.deepEqual(JSON.parse(ui.writes[1].body.meta.footnotes),notes);
+});
+
+test('recovery restores footnote text as data, and ambiguous imports disable the controls',async()=>{
+  const item={id:'afac0d43-d760-4e3b-8a5a-63817b25bd5a',content:'<strong>Saved</strong>'};
+  const ui=await editor({notes:[item],recovery:true,recoveredNotes:[{...item,content:'Recovered <b>text</b>'}]});
+  assert.equal(ui.noteFields.labels[0].child.value,item.content);
+  await ui.act('recover');
+  assert.equal(ui.noteFields.labels[0].child.value,'Recovered <b>text</b>');
+  assert.equal(ui.writes.length,0);
+  ui.key();await flush();
+  assert.equal(JSON.parse(ui.writes[0].body.meta.footnotes)[0].content,'Recovered <b>text</b>');
+  const locked=await editor({notes:[],blockedNotes:true});
+  assert.match(locked.panel.html,/footnote data needs review/);
+  assert.doesNotMatch(locked.panel.html,/data-note-tools/);
+  await locked.act('note-add');
+  locked.fields.content.value='Changed only';locked.edit();locked.key();await flush();
+  assert.equal(locked.writes[0].body.meta,undefined);
+});
+
+test('custom or repeated footnote references and unsuitable caret positions are never rewritten',async()=>{
+  const ui=await editor({notes:[]});
+  const area=ui.fields.content;
+  area.value='<strong>Story</strong>';area.setSelectionRange(3,3);
+  await ui.act('note-add');
+  assert.equal(area.value,'<strong>Story</strong>');
+  assert.match(ui.notice.textContent,/caret/);
+  area.setSelectionRange(13,13);
+  await ui.act('note-add');await ui.act('note-add');
+  assert.equal(ui.noteFields.labels.length,2);
+  assert.equal(area.value.match(/<!-- wp:footnotes \/-->/g).length,1);
+  await ui.act('note-remove');
+  assert.equal(ui.noteFields.labels.length,1);
+  area.value=area.value.replace('class="fn"','class="fn legacy"');
+  const before=area.value;
+  await ui.act('note-remove');
+  assert.equal(area.value,before);
+  assert.equal(ui.noteFields.labels.length,1);
+  assert.match(ui.notice.textContent,/custom, missing or repeated/);
+  const insecure=await editor({notes:[],secure:false});
+  await insecure.act('note-add');
+  assert.match(insecure.notice.textContent,/HTTPS/);
+  assert.equal(insecure.fields.content.value,'Body');
 });
