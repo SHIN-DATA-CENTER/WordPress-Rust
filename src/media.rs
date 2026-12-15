@@ -82,27 +82,14 @@ fn decode(bytes: &[u8], declared: &str) -> Result<(DynamicImage, ImageFormat)> {
         format,
     ))
 }
-pub fn upload(c: &Ctx, r: &Http) -> Result<Response> {
-    c.require(Role::Author)?;
-    let (img, format) = decode(
-        &r.raw,
-        r.header("content-type").split(';').next().unwrap_or(""),
-    )?;
+struct Images {
+    mime: &'static str,
+    full: Rendition,
+    variants: Vec<Rendition>,
+}
+fn process(bytes: &[u8], declared: &str, name: &str) -> Result<Images> {
+    let (img, format) = decode(bytes, declared)?;
     let (mtype, ext) = mime(format)?;
-    let file = r
-        .header("content-disposition")
-        .split(';')
-        .filter_map(|part| part.trim().split_once('='))
-        .find_map(|(k, v)| {
-            k.eq_ignore_ascii_case("filename")
-                .then_some(v.trim_matches('"'))
-        })
-        .ok_or_else(|| Fault::bad("Expected Content-Disposition with filename."))?;
-    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
-    let name = slug(stem);
-    if name.is_empty() {
-        return Err(Fault::bad("Invalid filename."));
-    }
     let root = format!("{}-{}", name, &crate::auth::random()[..12]);
     let full = encode("full", format!("{root}.{ext}"), &img, format)?;
     let (w, h) = img.dimensions();
@@ -124,6 +111,68 @@ pub fn upload(c: &Ctx, r: &Http) -> Result<Response> {
         let filename = format!("{root}-{}x{}.{ext}", small.width(), small.height());
         variants.push(encode(label, filename, &small, format)?)
     }
+
+    Ok(Images {
+        mime: mtype,
+        full,
+        variants,
+    })
+}
+fn store(db: &rusqlite::Connection, id: i64, alt: &str, images: Images) -> Result<()> {
+    let Images {
+        mime: mtype,
+        full,
+        variants,
+    } = images;
+    db.execute(
+        "UPDATE wp_posts SET post_mime_type=? WHERE ID=?",
+        params![mtype, id],
+    )?;
+    db.execute(
+        "INSERT INTO media(attachment,filename,alt_text,width,height,bytes) VALUES(?,?,?,?,?,?)",
+        params![id, full.filename, alt, full.width, full.height, full.bytes],
+    )?;
+    for v in variants {
+        db.execute("INSERT INTO media_sizes(attachment,size,filename,width,height,bytes) VALUES(?,?,?,?,?,?)",params![id,v.label,v.filename,v.width,v.height,v.bytes])?;
+    }
+
+    Ok(())
+}
+/// Import only a caller-supplied local image. No remote source is ever requested.
+pub fn import_image(
+    db: &rusqlite::Connection,
+    id: i64,
+    name: &str,
+    bytes: &[u8],
+    alt: &str,
+) -> Result<String> {
+    let format = image::guess_format(bytes).map_err(|_| Fault::bad("Unknown image format."))?;
+    let images = process(bytes, mime(format)?.0, name)?;
+    let file = images.full.filename.clone();
+    store(db, id, alt, images)?;
+    Ok(file)
+}
+pub fn upload(c: &Ctx, r: &Http) -> Result<Response> {
+    c.require(Role::Author)?;
+    let file = r
+        .header("content-disposition")
+        .split(';')
+        .filter_map(|part| part.trim().split_once('='))
+        .find_map(|(k, v)| {
+            k.eq_ignore_ascii_case("filename")
+                .then_some(v.trim_matches('"'))
+        })
+        .ok_or_else(|| Fault::bad("Expected Content-Disposition with filename."))?;
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    let name = slug(stem);
+    if name.is_empty() {
+        return Err(Fault::bad("Invalid filename."));
+    }
+    let images = process(
+        &r.raw,
+        r.header("content-type").split(';').next().unwrap_or(""),
+        &name,
+    )?;
     db::atomic(c.db, || {
         let mut d = Data::default();
         d.set("title", r.q.text("title", stem));
@@ -133,17 +182,13 @@ pub fn upload(c: &Ctx, r: &Http) -> Result<Response> {
         d.set("post", r.q.number("post", 0)?);
         let p = posts::save(c, "attachment", None, &d)?;
         c.db.execute(
-            "UPDATE wp_posts SET post_mime_type=?,guid=? WHERE ID=?",
+            "UPDATE wp_posts SET guid=? WHERE ID=?",
             params![
-                mtype,
-                format!("{}/wp-content/uploads/{}", c.base, full.filename),
+                format!("{}/wp-content/uploads/{}", c.base, images.full.filename),
                 p.id
             ],
         )?;
-        c.db.execute("INSERT INTO media(attachment,filename,alt_text,width,height,bytes) VALUES(?,?,?,?,?,?)",params![p.id,full.filename,r.q.text("alt_text",""),full.width,full.height,full.bytes])?;
-        for v in variants {
-            c.db.execute("INSERT INTO media_sizes(attachment,size,filename,width,height,bytes) VALUES(?,?,?,?,?,?)",params![p.id,v.label,v.filename,v.width,v.height,v.bytes])?;
-        }
+        store(c.db, p.id, r.q.text("alt_text", ""), images)?;
         Ok(created(
             posts::get(c.db, "attachment", p.id)?.json(c, true, false)?,
         ))

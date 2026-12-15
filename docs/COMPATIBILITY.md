@@ -15,10 +15,10 @@ Baseline: [WordPress 7.2 source](https://github.com/WordPress/WordPress/tree/7.2
 | Scheduling and CLI | Runs every 30 seconds during serve; manual cron and backup commands | No general PHP callbacks, arbitrary plugin jobs or WP-CLI drop-in compatibility |
 | Multisite | Separate SQLite files and paths at /sites/{slug}/ | No cross-site identities, domain mapping, shared plugins or network admin |
 | Extensions | PHP distribution retained unchanged for reference only; no PHP execution | PHP plugins, themes, hooks and shortcodes require separate native implementations |
-| Migration | Native SQLite backups only at this checkpoint | WXR transfer, existing database migration, media import and differential fidelity tests pending |
+| Migration | Native SQLite backups, [WXR 1.2 import/export](MIGRATION.md), dry run, local image import, ID and relationship remapping | Existing MySQL/MariaDB databases, media outside supported image types, zero-loss differential fidelity and actual PHP import validation pending |
 
 ## Verification and next work
 
-The live smoke test covers CLI install and refusal to overwrite an existing site, login, admin nonce, JSON creation, HTML rendering, restart persistence, online backup and refusal to overwrite a backup. Syntax checks alone do not verify browser interactions. Priorities: expand REST and role tests, add portable content export/import with loss reporting, then close behavior gaps against fixture-based comparisons. Keep official PHP files unchanged and all work on the port branch.
+The live smoke test covers CLI install and refusal to overwrite an existing site, login, admin nonce, JSON creation, HTML rendering, restart persistence, online backup and refusal to overwrite a backup. Syntax checks alone do not verify browser interactions. Synthetic WXR round-trip tests additionally verify XML fields against the bundled 7.2 exporter, migration rollback, local images, disabled authors and private handling. Priorities: expand REST and role tests, theme contracts, and fixture-based comparisons. Keep official PHP files unchanged and all work on the port branch.
 
 Do not run the upstream PHP scripts through the Rust listener or expose repository files. The development server deliberately only binds loopback. Use manufactured content for testing; imports and backups need separate integrity and privacy checks.

@@ -12,3 +12,4 @@ pub mod rest;
 pub mod terms;
 pub mod users;
 pub mod web;
+pub mod wxr;

@@ -11,7 +11,7 @@ use wordpress_rust::{
     web::App,
 };
 
-const HELP: &str = "wordpress-rust [serve|install|site-list|cron|check|backup TARGET|help]
+const HELP: &str = "wordpress-rust [serve|install|site-list|cron|check|backup TARGET|export FILE|import FILE [--dry-run] [--uploads DIR]|help]
 Configuration: WP_DATA_DIR (var), WP_LISTEN (127.0.0.1:8787), WP_ORIGIN (http://127.0.0.1:8787).
 Installation: set WP_TITLE, WP_ADMIN_USER, WP_ADMIN_EMAIL and WP_ADMIN_PASSWORD.
 Optional: WP_SITE=slug for an isolated /sites/slug/ site, WP_EMPTY=1 for no samples.
@@ -127,6 +127,44 @@ async fn execute() -> Result<()> {
             "Published {} scheduled posts.",
             db::cron(&db::open(&path, false)?)?
         ),
+        "export" => {
+            let out = args.next().ok_or_else(|| Fault::bad("Use export FILE."))?;
+            if args.next().is_some() {
+                return Err(Fault::bad("Unexpected export argument."));
+            }
+            wordpress_rust::wxr::export_file(&db::open(&path, false)?, &url, Path::new(&out))?;
+            println!("WXR 1.2 exported (content only, not a database backup).");
+        }
+        "import" => {
+            let file = args
+                .next()
+                .ok_or_else(|| Fault::bad("Use import FILE [--dry-run] [--uploads DIR]."))?;
+            let mut dry = false;
+            let mut uploads = None;
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "--dry-run" => dry = true,
+                    "--uploads" => {
+                        uploads = Some(PathBuf::from(
+                            args.next()
+                                .ok_or_else(|| Fault::bad("Expected uploads directory."))?,
+                        ))
+                    }
+                    _ => return Err(Fault::bad("Unknown import flag.")),
+                }
+            }
+            let report = wordpress_rust::wxr::read_file(
+                &db::open(&path, false)?,
+                &url,
+                Path::new(&file),
+                uploads.as_deref(),
+                dry,
+            )?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).map_err(Fault::internal)?
+            );
+        }
         "check" => check(&path)?,
         "backup" => backup(
             &path,
