@@ -1,0 +1,14 @@
+{
+  "apiVersion": 1,
+  "slug": "fieldnotes",
+  "name": "Fieldnotes",
+  "version": "1.0.0",
+  "author": "WordPress-Rust",
+  "description": "An airy journal in moss and ink, with a reading-width toggle.",
+  "templates": {
+    "index": "<div class=\"fieldnotes\"><header class=\"field-mast\"><div>{{siteLink}}</div><nav>{{navigation}}</nav></header>\n      <main id=\"content\"><div class=\"field-label\">THE JOURNAL · {{year}}</div>{{content}}</main>{{footer}}</div>",
+    "single": "<div class=\"fieldnotes\"><header class=\"field-mast\">{{siteLink}}<nav>{{navigation}}</nav></header>\n      <main id=\"content\"><div class=\"field-label\">FIELD NOTES · {{year}}</div>{{content}}</main>{{footer}}</div>"
+  },
+  "style": "\n    body.fieldnotes { --paper:#f5f2e9; --ink:#243323; --accent:#3c603f; --rule:#c4cbb9 }\n    .field-mast { display:flex;align-items:center;flex-wrap:wrap;gap:1rem;justify-content:space-between;\n      margin:0 auto;padding:2.1rem 0;width:90%;max-width:77rem;border-bottom:3px double var(--ink) }\n    .field-mast a {color:var(--ink);text-decoration:none}\n    .field-mast nav {display:flex;gap:1.25rem}\n    .field-label {margin-top:2.2rem;letter-spacing:.2em;font:600 .76rem var(--sans);color:var(--accent)}\n    .fieldnotes .intro {padding-top:1.6rem}\n    .fieldnotes .story h2 {font-style:italic}\n    .fieldnotes .field-control {border:1px solid currentColor;color:var(--ink);background:transparent;padding:.38rem .8rem;font-size:.8rem}\n    .fieldnotes.roomy .prose {max-width:none;line-height:1.92}\n    .fieldnotes.roomy .single {max-width:60rem}\n  ",
+  "script": "export function mount(ctx) {\n    const bar = ctx.root.querySelector('.field-mast');\n    if (!bar || ctx.view !== 'single')\n        return;\n    const control = document.createElement('button');\n    control.className = 'field-control';\n    control.type = 'button';\n    control.textContent = 'Wider reading';\n    control.setAttribute('aria-pressed', 'false');\n    control.addEventListener('click', () => {\n        const roomy = ctx.root.classList.toggle('roomy');\n        control.setAttribute('aria-pressed', String(roomy));\n        control.textContent = roomy ? 'Standard width' : 'Wider reading';\n    });\n    bar.append(control);\n}\n"
+}

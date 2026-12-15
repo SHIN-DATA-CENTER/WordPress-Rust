@@ -1,0 +1,64 @@
+# Native Theme API v1
+
+This independent API accepts **TypeScript or JavaScript theme source**. The public page is rendered first by Rust. A self-hosted browser ES module adds interactions after load. JavaScript disabled? Links, public posts, navigation, search and comment forms are rendered as HTML. Rust never evaluates a theme module, never invokes a compiler and never runs install hooks.
+
+WordPress itself has [classic and block themes](https://developer.wordpress.org/themes/getting-started/what-is-a-theme/). Classic templates generally rely on PHP; [block themes](https://developer.wordpress.org/themes/core-concepts/theme-structure/) use block HTML, with style.css and templates/index.html as core files. Neither an arbitrary PHP theme nor every WordPress block or theme.json setting is natively equivalent to this contract.
+
+## Try a verified example
+
+The samples are committed prebuilt, so **Node, npm and PHP are not runtime requirements**. Run in the repository root after installing a test site. `wordpress-rust` below means the compiled executable, or `cargo run --locked --` followed by its arguments.
+
+```text
+wordpress-rust theme check themes/dist/fieldnotes.wpr.json
+wordpress-rust theme install themes/dist/fieldnotes.wpr.json
+wordpress-rust theme install themes/dist/afterhours.wpr.json
+wordpress-rust theme list
+wordpress-rust theme activate fieldnotes
+wordpress-rust serve
+```
+
+Go to the front page, then a single post. **Fieldnotes** (TypeScript) adds a reading-width control to single posts. **After Hours** (plain JS) adds a print control. Switch installed themes from **Admin → Appearance** or `wordpress-rust theme activate afterhours`. Return to a known default with `wordpress-rust theme activate paper`; `midnight` is also built in. Activation persists in the site DB, separately for each WP_SITE.
+
+- Replacing an installed package requires the explicit `theme install FILE --replace` flag. Keep source under version control. `theme rollback SLUG` swaps the last package with its previous stored revision; it does not switch away from another theme.
+- Active settings are validated before they change. A missing or malformed active package falls back to Paper. The site only serves the currently active package's hashed CSS and JS paths; changing a theme invalidates old paths. For an already loaded page, reload after switching.
+- A browser module error cannot undo arbitrary DOM changes already made by a script. The built-in runtime marks a failed mount; if scripts cause issues switch to Paper from the CLI or administration page, which never loads theme assets.
+
+## Build a new theme
+
+Use a recent supported Node.js version (tested with 26) on the development machine, not a web upload. The pinned package lock installs TypeScript 6.0.3; avoid unreviewed hooks. See [TypeScript compiler options](https://www.typescriptlang.org/docs/handbook/compiler-options.html).
+
+```text
+cd themes
+npm ci --ignore-scripts --no-audit --no-fund
+npm run build
+npm test
+node build.mjs examples/fieldnotes.ts dist/my-test.wpr.json
+```
+
+Start with `themes/examples/fieldnotes.ts` or `themes/examples/afterhours.js`; choose a unique slug before installing. For a new entry file, export:
+
+- A single `export const theme` object conforming to `themes/theme.d.ts`. Values are static object literals, strings or numbers only. Use TypeScript `satisfies WprTheme` or JavaScript JSDoc `@type {WprTheme}`.
+- `export function mount(ctx: WprContext): void` or an asynchronous equivalent. The compiler checks both TS and JS, reads the definition as data, removes it from the generated browser script, and emits a JSON package. The current SDK expects one self-contained entry, not server-side imports or an npm application.
+- The browser receives a frozen object with `apiVersion`, `root` (the body), `siteName`, `base`, `api` (wp/v2 URL), `view` and `theme`. The runtime signals successful initialization with a `wpr:mounted` event on the root. Do not rely on this for security or authorization.
+
+### Rust server-rendered layout
+
+`templates.index` is mandatory. Optional views: `front`, `archive`, `search`, `single`, `page`, `attachment`. Front/search fall back to archive, pages/attachments to single, then index. `notFound` is reserved. Templates are restricted structural HTML; no executable tags, inline event handlers, forms, styles, remote embeds or template code. Unknown structural elements and attributes may be stripped. Use a `main` element with `id="content"` for accessibility. The following text slots are substituted once; never put them in HTML attributes:
+
+| Slot | Result |
+|---|---|
+| `{{content}}` | Required **exactly once**, the server-rendered list or article, including applicable forms |
+| `{{header}}`, `{{footer}}` | Built-in accessible site chrome |
+| `{{siteLink}}`, `{{navigation}}` | Site home anchor and published page anchors |
+| `{{siteTitle}}`, `{{siteDescription}}`, `{{pageTitle}}` | Escaped text |
+| `{{year}}` | UTC year |
+
+This is real Rust-side template composition plus browser enhancement, **not** server-side JS rendering, a PHP interpreter or complete WordPress template hierarchy. CSS follows the base stylesheet, with a slug class on the public body. Keep styles scoped. The package limit is 1 MiB, with a 256 KiB stylesheet, 512 KiB script, 64 KiB per view and up to 48 slot references per view.
+
+## Trust boundary
+
+**Install only trusted, reviewed packages.** Browser JS has same-origin privileges and can act with a logged-in visitor's authority. The format check checks structure and bounded inputs, not the behavior of JS or CSS. Installation is local CLI only; the administrator REST control activates known packages and does not accept code. The renderer never reads arbitrary paths from a theme, evaluates PHP, executes npm commands, or fetches external theme files. The browser CSP restricts scripts, styles, and API connections to the same origin. Use isolated sites for different trust domains, not path-based tenants on one origin.
+
+## Test evidence
+
+`tests/themes.rs` exercises actual CLI package checks, installation, persisted activation, admin REST changes, SSR, CSS/JS retrieval and MIME types, unknown-path rejection, version rollback and safe fallback. `themes/test/sdk.test.mjs` rebuilds both shipped examples, compares the generated packages, and exercises their client hooks using a minimal DOM double. This is not a screenshot or an audit of third-party code.

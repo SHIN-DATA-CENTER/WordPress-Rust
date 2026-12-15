@@ -228,6 +228,12 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
             include_str!("../assets/style.css"),
         ));
     }
+    if r.path == "/assets/theme-runtime.js" && r.read() {
+        return Ok(content(
+            "text/javascript; charset=utf-8",
+            include_str!("../assets/theme-runtime.js"),
+        ));
+    }
     if r.path == "/assets/admin.js" && r.read() {
         return Ok(content(
             "text/javascript; charset=utf-8",
@@ -272,6 +278,9 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
         }
         "/wp-login.php" if r.method == Method::POST => auth::signin(&c, &r.body),
         "/wp-login.php" if r.read() => admin::login(&c),
+        p if p.starts_with("/assets/themes/") && r.read() => {
+            crate::themes::asset(&c, &p["/assets/themes/".len()..])
+        }
         "/wp-admin" | "/wp-admin/" | "/wp-admin/index.php" => admin::route(&c, &r),
         p if p.starts_with("/wp-admin/") => admin::route(&c, &r),
         p if p.starts_with("/wp-content/uploads/") && r.read() => {

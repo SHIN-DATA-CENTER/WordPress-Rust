@@ -1,0 +1,413 @@
+//! Versioned, prebuilt browser themes. No JavaScript, PHP, build script or archive
+//! is executed or extracted by this server. Installation is a local CLI action.
+use crate::{
+    auth,
+    data::esc,
+    db,
+    error::{Fault, Result},
+    web::{Ctx, content},
+};
+use axum::response::Response;
+use chrono::{Datelike, Utc};
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet},
+    io::Read,
+    path::Path,
+};
+
+const LIMIT: u64 = 1024 * 1024;
+const KEY: &str = "wpr_theme:";
+const VIEWS: &[&str] = &[
+    "index",
+    "front",
+    "archive",
+    "single",
+    "page",
+    "search",
+    "attachment",
+    "notFound",
+];
+const SLOTS: &[&str] = &[
+    "header",
+    "footer",
+    "content",
+    "navigation",
+    "siteLink",
+    "siteTitle",
+    "siteDescription",
+    "pageTitle",
+    "year",
+];
+const BUILTINS: &[(&str, &str)] = &[("paper", "Paper"), ("midnight", "Midnight")];
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Package {
+    api_version: u8,
+    pub slug: String,
+    pub name: String,
+    pub version: String,
+    author: String,
+    description: String,
+    templates: BTreeMap<String, String>,
+    style: String,
+    script: String,
+}
+pub struct Active {
+    pub slug: String,
+    source: Option<Package>,
+    revision: String,
+}
+pub struct Fragments<'a> {
+    pub header: &'a str,
+    pub content: &'a str,
+    pub footer: &'a str,
+    pub navigation: &'a str,
+    pub site_link: &'a str,
+    pub site_title: &'a str,
+    pub description: &'a str,
+    pub title: &'a str,
+}
+pub struct Render {
+    pub head: String,
+    pub body_attributes: String,
+    pub layout: String,
+}
+fn valid_slug(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 48
+        && s.as_bytes()[0].is_ascii_lowercase()
+        && !s.ends_with('-')
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+fn builtin(s: &str) -> bool {
+    BUILTINS.iter().any(|(id, _)| s == *id)
+}
+fn expand(input: &str, mut replace: impl FnMut(&str) -> String) -> Result<String> {
+    let mut out = String::new();
+    let mut remainder = input;
+    let mut content_count = 0;
+    let mut slot_count = 0;
+    while let Some((left, rest)) = remainder.split_once("{{") {
+        let (key, right) = rest
+            .split_once("}}")
+            .ok_or_else(|| Fault::bad("Unclosed theme slot."))?;
+        if left.contains("}}") || !SLOTS.contains(&key) || left.rfind('<') > left.rfind('>') {
+            return Err(Fault::bad("Unknown slot or slot inside an HTML tag."));
+        }
+        content_count += usize::from(key == "content");
+        slot_count += 1;
+        if slot_count > 48 {
+            return Err(Fault::bad("Too many template slots."));
+        }
+        out.push_str(left);
+        out.push_str(&replace(key));
+        remainder = right;
+    }
+    if content_count != 1 || remainder.contains("}}") {
+        return Err(Fault::bad(
+            "A template must include exactly one {{content}} slot.",
+        ));
+    }
+    out.push_str(remainder);
+    Ok(out)
+}
+fn clean_layout(input: &str) -> Result<String> {
+    if input.len() > 64 * 1024 || input.contains('\0') {
+        return Err(Fault::bad("Invalid template length."));
+    }
+    expand(input, |_| String::new())?;
+    let lower = input.to_ascii_lowercase();
+    for banned in [
+        "<script", "<style", "<link", "<iframe", "<html", "<body", "<form", "<base", "<object",
+        "<embed", "<svg", "<img", "<?",
+    ] {
+        if lower.contains(banned) {
+            return Err(Fault::bad("Templates may contain only structural HTML."));
+        }
+    }
+    let tags = [
+        "main", "header", "nav", "footer", "aside", "section", "article", "div", "span", "p", "h1",
+        "h2", "h3", "h4", "h5", "h6", "em", "strong", "small", "hr", "br", "ol", "ul", "li", "b",
+        "i", "time", "address",
+    ];
+    let clean = ammonia::Builder::new()
+        .tags(tags.into_iter().collect())
+        .generic_attributes(HashSet::from(["class", "role", "id", "aria-label"]))
+        .clean(input)
+        .to_string();
+    expand(&clean, |_| String::new())?;
+    Ok(clean)
+}
+impl Package {
+    pub fn parse(raw: &str) -> Result<Self> {
+        if raw.len() as u64 > LIMIT {
+            return Err(Fault::bad("Theme exceeds 1 MiB."));
+        }
+        let mut p: Self =
+            serde_json::from_str(raw).map_err(|_| Fault::bad("Malformed v1 theme package."))?;
+        if p.api_version != 1 || !valid_slug(&p.slug) || builtin(&p.slug) {
+            return Err(Fault::bad("Unsupported API, slug or reserved theme name."));
+        }
+        for (s, limit) in [
+            (&p.name, 100),
+            (&p.author, 100),
+            (&p.version, 40),
+            (&p.description, 500),
+        ] {
+            if s.trim().is_empty() || s.len() > limit || s.chars().any(char::is_control) {
+                return Err(Fault::bad("Invalid theme metadata."));
+            }
+        }
+        if !p.templates.contains_key("index")
+            || p.templates.keys().any(|v| !VIEWS.contains(&v.as_str()))
+        {
+            return Err(Fault::bad("Provide an index template and supported views."));
+        }
+        for layout in p.templates.values_mut() {
+            *layout = clean_layout(layout)?
+        }
+        if p.style.is_empty()
+            || p.script.is_empty()
+            || p.style.len() > 256 * 1024
+            || p.script.len() > 512 * 1024
+            || p.style.contains('\0')
+            || p.script.contains('\0')
+        {
+            return Err(Fault::bad("Invalid theme assets."));
+        }
+        Ok(p)
+    }
+    pub fn from_file(input: &Path) -> Result<Self> {
+        let file = std::fs::File::open(input)?;
+        if !file.metadata()?.is_file() {
+            return Err(Fault::bad("Expected one regular .wpr.json file."));
+        }
+        let mut raw = String::new();
+        file.take(LIMIT + 1).read_to_string(&mut raw)?;
+        Self::parse(&raw)
+    }
+    pub fn install(&self, db: &Connection, replace: bool) -> Result<String> {
+        let raw = serde_json::to_string(self).map_err(Fault::internal)?;
+        let revision = auth::digest(&raw);
+        db::atomic(db, || {
+            let key = format!("{KEY}{}", self.slug);
+            let previous = db::opt(db, &key, "")?;
+            if !previous.is_empty() {
+                if !replace {
+                    return Err(Fault::conflict(
+                        "Theme already installed. Use --replace explicitly.",
+                    ));
+                }
+                db::set(db, &format!("wpr_theme_backup:{}", self.slug), &previous)?;
+            }
+            db::set(db, &key, &raw)?;
+            Ok(revision)
+        })
+    }
+}
+pub fn rollback(db: &Connection, slug: &str) -> Result<()> {
+    if !valid_slug(slug) || builtin(slug) {
+        return Err(Fault::bad("Invalid custom theme slug."));
+    }
+    db::atomic(db, || {
+        let backup = format!("wpr_theme_backup:{slug}");
+        let old = db::opt(db, &backup, "")?;
+        if old.is_empty() || Package::parse(&old)?.slug != slug {
+            return Err(Fault::not_found());
+        }
+        let key = format!("{KEY}{slug}");
+        let now = db::opt(db, &key, "")?;
+        db::set(db, &key, &old)?;
+        db::set(db, &backup, &now)
+    })
+}
+fn load(db: &Connection, slug: &str) -> Result<Active> {
+    if !valid_slug(slug) {
+        return Err(Fault::bad("Invalid theme identifier."));
+    }
+    if builtin(slug) {
+        return Ok(Active {
+            slug: slug.into(),
+            source: None,
+            revision: String::new(),
+        });
+    }
+    let raw = db::opt(db, &format!("{KEY}{slug}"), "")?;
+    if raw.is_empty() {
+        return Err(Fault::not_found());
+    }
+    let p = Package::parse(&raw)?;
+    if p.slug != slug {
+        return Err(Fault::bad("Theme identity mismatch."));
+    }
+    Ok(Active {
+        slug: slug.into(),
+        source: Some(p),
+        revision: auth::digest(&raw),
+    })
+}
+pub fn active(db: &Connection) -> Result<Active> {
+    let selected = db::opt(db, "stylesheet", "paper")?;
+    load(db, &selected).or_else(|_| load(db, "paper"))
+}
+/// Caller owns the settings transaction. Validate before changing the active pointer.
+pub fn activate(db: &Connection, slug: &str) -> Result<()> {
+    let theme = load(db, slug)?;
+    db::set(db, "stylesheet", &theme.slug)
+}
+pub fn catalog(db: &Connection) -> Result<Vec<Value>> {
+    let active = active(db)?.slug;
+    let item = |slug: &str, name: &str, version: &str, author: &str, desc: &str, native: bool| {
+        json!({
+            "stylesheet":slug,"template":slug,"name":{"raw":name,"rendered":esc(name)},
+            "version":version,"status":if slug==active{"active"}else{"inactive"},
+            "description":{"raw":desc,"rendered":esc(desc)},"author":{"raw":author,"rendered":esc(author)},
+            "textdomain":slug,"is_block_theme":false,"wpr_api_version":1,"wpr_builtin":native
+        })
+    };
+    let mut all = BUILTINS
+        .iter()
+        .map(|(id, label)| {
+            item(
+                id,
+                label,
+                env!("CARGO_PKG_VERSION"),
+                "WordPress-Rust",
+                "Built-in fall-back theme.",
+                true,
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut q=db.prepare("SELECT option_name FROM wp_options WHERE option_name GLOB 'wpr_theme:*' ORDER BY option_name")?;
+    let mut rows = q.query([])?;
+    while let Some(row) = rows.next()? {
+        let name = row.get::<_, String>(0)?;
+        if let Some(slug) = name.strip_prefix(KEY)
+            && let Ok(t) = load(db, slug)
+            && let Some(p) = t.source
+        {
+            all.push(item(
+                slug,
+                &p.name,
+                &p.version,
+                &p.author,
+                &p.description,
+                false,
+            ))
+        }
+    }
+    Ok(all)
+}
+impl Active {
+    pub fn render(&self, c: &Ctx, view: &str, f: Fragments<'_>) -> Result<Render> {
+        let Some(p) = &self.source else {
+            return Ok(Render {
+                head: String::new(),
+                body_attributes: String::new(),
+                layout: format!(
+                    "{}<main id=\"content\">{}</main>{}",
+                    f.header, f.content, f.footer
+                ),
+            });
+        };
+        let template = p
+            .templates
+            .get(view)
+            .or_else(|| match view {
+                "front" | "search" => p.templates.get("archive"),
+                "page" | "attachment" => p.templates.get("single"),
+                _ => None,
+            })
+            .unwrap_or(&p.templates["index"]);
+        let layout = expand(template, |key| match key {
+            "header" => f.header.into(),
+            "navigation" => f.navigation.into(),
+            "content" => f.content.into(),
+            "footer" => f.footer.into(),
+            "siteLink" => f.site_link.into(),
+            "siteTitle" => f.site_title.into(),
+            "siteDescription" => f.description.into(),
+            "pageTitle" => f.title.into(),
+            "year" => Utc::now().year().to_string(),
+            _ => String::new(),
+        })?;
+        let base = format!("{}/assets/themes/{}/{}", c.prefix, self.slug, self.revision);
+        let head = format!(
+            r#"<link rel="stylesheet" href="{base}/style.css"><script type="module" src="{}/assets/theme-runtime.js"></script>"#,
+            c.prefix
+        );
+        let body_attributes = format!(
+            r#" data-theme="{}" data-theme-module="{base}/theme.js" data-view="{}" data-site-name="{}" data-base="{}""#,
+            self.slug,
+            esc(view),
+            f.site_title,
+            esc(&c.base)
+        );
+        Ok(Render {
+            head,
+            body_attributes,
+            layout,
+        })
+    }
+}
+pub fn asset(c: &Ctx, path: &str) -> Result<Response> {
+    let parts = path.split('/').collect::<Vec<_>>();
+    let [slug, digest, file] = parts.as_slice() else {
+        return Err(Fault::not_found());
+    };
+    let active = active(c.db)?;
+    if *slug != active.slug || *digest != active.revision {
+        return Err(Fault::not_found());
+    }
+    let pkg = active.source.ok_or_else(Fault::not_found)?;
+    match *file {
+        "style.css" => Ok(content("text/css; charset=utf-8", pkg.style)),
+        "theme.js" => Ok(content("text/javascript; charset=utf-8", pkg.script)),
+        _ => Err(Fault::not_found()),
+    }
+}
+pub fn command(db: &Connection, args: &[String]) -> Result<()> {
+    match args {
+        [op] if op == "list" => {
+            for theme in catalog(db)? {
+                println!(
+                    "{}\t{}\t{}",
+                    theme["stylesheet"].as_str().unwrap_or(""),
+                    theme["version"].as_str().unwrap_or(""),
+                    theme["status"].as_str().unwrap_or("")
+                )
+            }
+        }
+        [op, file] if op == "check" => {
+            let p = Package::from_file(Path::new(file))?;
+            println!("Valid v1 package {} {}", p.slug, p.version)
+        }
+        [op, file, ..]
+            if op == "install"
+                && (args.len() == 2 || args.len() == 3 && args[2] == "--replace") =>
+        {
+            let p = Package::from_file(Path::new(file))?;
+            let digest = p.install(db, args.len() == 3)?;
+            println!("Installed {} {} ({digest})", p.slug, p.version);
+        }
+        [op, slug] if op == "activate" => {
+            db::atomic(db, || activate(db, slug))?;
+            println!("Active theme: {slug}")
+        }
+        [op, slug] if op == "rollback" => {
+            rollback(db, slug)?;
+            println!("Restored previous {slug} package.")
+        }
+        _ => {
+            return Err(Fault::bad(
+                "theme list | check FILE | install FILE [--replace] | activate SLUG | rollback SLUG",
+            ));
+        }
+    }
+    Ok(())
+}

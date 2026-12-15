@@ -261,7 +261,7 @@
   }
   async function themes(){
     const items=await get('themes');
-    panel.innerHTML=intro('Appearance')+`<div class="theme-grid">${items.map(t=>`<article class="card"><div class="theme-preview ${e(t.stylesheet)}">Aa</div><h2>${e(t.name.raw)}</h2>
+    panel.innerHTML=intro('Appearance',link(root+'/','Visit site ↗'))+`<div class="theme-grid">${items.map(t=>`<article class="card"><div class="theme-preview ${e(t.stylesheet)}">Aa</div><h2>${e(t.name.raw)}</h2><p>${e(t.description.raw)}</p><small>${e(t.author.raw)} · ${e(t.version)}</small>
        ${t.status==='active'?pill('Active'):button('activate:'+t.stylesheet,'Activate')}</article>`).join('')}</div>`;
     handle(async (_,id)=>{await call('settings',{theme:id});await themes();show('Appearance updated.');});
   }

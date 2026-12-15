@@ -45,6 +45,10 @@ wordpress-rust backup PATH        新規ファイルに DB をバックアップ
 
 バックアップには認証情報・セッション・非公開記事・画像も含まれます。Git や公開サーバーへ置かず、厳格にアクセスを制限してください。
 
+## TypeScript / JavaScript テーマ
+
+[テーマの作り方・導入・切り戻し](docs/THEMES.md) を参照。`themes/dist/` にビルド済みの TypeScript 版 Fieldnotes と JavaScript 版 After Hours があります。HTML は Rust が生成し、JS はブラウザでのみ動作します。テーマのインストールは信頼済みファイルをローカル CLI で行い、管理画面の Appearance または CLI で切り替えます。
+
 ## WordPress からのコンテンツ移行
 
 WordPress のエクスポート形式 WXR 1.2 を対象とした [ドライラン・移行・再出力手順](docs/MIGRATION.md) を用意しています。既存ユーザーの認証は引き継がず、外部画像は取りに行きません。添付画像はローカルコピーを明示してください。

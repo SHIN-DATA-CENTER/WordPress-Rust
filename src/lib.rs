@@ -10,6 +10,7 @@ pub mod public;
 pub mod query;
 pub mod rest;
 pub mod terms;
+pub mod themes;
 pub mod users;
 pub mod web;
 pub mod wxr;

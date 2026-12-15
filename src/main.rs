@@ -11,7 +11,7 @@ use wordpress_rust::{
     web::App,
 };
 
-const HELP: &str = "wordpress-rust [serve|install|site-list|cron|check|backup TARGET|export FILE|import FILE [--dry-run] [--uploads DIR]|help]
+const HELP: &str = "wordpress-rust [serve|install|site-list|cron|check|theme SUBCOMMAND|backup TARGET|export FILE|import FILE [--dry-run] [--uploads DIR]|help]
 Configuration: WP_DATA_DIR (var), WP_LISTEN (127.0.0.1:8787), WP_ORIGIN (http://127.0.0.1:8787).
 Installation: set WP_TITLE, WP_ADMIN_USER, WP_ADMIN_EMAIL and WP_ADMIN_PASSWORD.
 Optional: WP_SITE=slug for an isolated /sites/slug/ site, WP_EMPTY=1 for no samples.
@@ -127,6 +127,9 @@ async fn execute() -> Result<()> {
             "Published {} scheduled posts.",
             db::cron(&db::open(&path, false)?)?
         ),
+        "theme" => {
+            wordpress_rust::themes::command(&db::open(&path, false)?, &args.collect::<Vec<_>>())?
+        }
         "export" => {
             let out = args.next().ok_or_else(|| Fault::bad("Use export FILE."))?;
             if args.next().is_some() {

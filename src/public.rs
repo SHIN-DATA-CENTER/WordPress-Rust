@@ -11,10 +11,10 @@ use axum::{http::HeaderValue, response::Response};
 use rusqlite::OptionalExtension;
 use std::fmt::Write as _;
 
-fn public_page(c: &Ctx, title: &str, main: &str) -> Result<Response> {
+fn public_page(c: &Ctx, view: &str, title: &str, main: &str) -> Result<Response> {
     let site = esc(&c.opt("blogname", "WordPress")?);
     let desc = esc(&c.opt("blogdescription", "")?);
-    let theme = esc(&c.opt("stylesheet", "paper")?);
+    let theme = crate::themes::active(c.db)?;
     let lang = if c.opt("WPLANG", "en_US")? == "ja" {
         "ja"
     } else {
@@ -40,16 +40,36 @@ fn public_page(c: &Ctx, title: &str, main: &str) -> Result<Response> {
     } else {
         ""
     };
+    let site_link = format!(r#"<a class="wordmark" href="{root}/">{site}</a>"#);
+    let header = format!(
+        r#"<header class="mast">{site_link}<nav aria-label="Pages">{nav}<a href="{root}/feed/">RSS ↗</a></nav></header>"#
+    );
+    let footer = format!(
+        r#"<footer class="foot"><div><strong>{site}</strong><p>{desc}</p><a href="{root}/wp-admin/">Site admin</a></div>
+<form method="get" action="{root}/" role="search"><label>Search<input name="s" type="search" placeholder="Find a story" required></label><button>Go</button></form></footer>"#
+    );
+    let page_layout = theme.render(
+        c,
+        view,
+        crate::themes::Fragments {
+            header: &header,
+            content: main,
+            footer: &footer,
+            navigation: &nav,
+            site_link: &site_link,
+            site_title: &site,
+            description: &desc,
+            title: &title,
+        },
+    )?;
     let page = format!(
         r##"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title><meta name="description" content="{desc}">{robots}
-<link href="{root}/assets/style.css" rel="stylesheet"><link rel="alternate" type="application/rss+xml" href="{root}/feed/"><link rel="https://api.w.org/" href="{root}/wp-json/">
-</head><body class="site {theme}"><a class="skip" href="#content">Skip to content</a>
-<header class="mast"><a class="wordmark" href="{root}/">{site}</a><nav aria-label="Pages">{nav}<a href="{root}/feed/">RSS ↗</a></nav></header>
-<main id="content">{main}</main>
-<footer class="foot"><div><strong>{site}</strong><p>{desc}</p><a href="{root}/wp-admin/">Site admin</a></div>
-<form method="get" action="{root}/" role="search"><label>Search<input name="s" type="search" placeholder="Find a story" required></label><button>Go</button></form></footer>
-</body></html>"##
+<link href="{root}/assets/style.css" rel="stylesheet"><link rel="alternate" type="application/rss+xml" href="{root}/feed/"><link rel="https://api.w.org/" href="{root}/wp-json/">{}
+</head><body class="site {}"{}><a class="skip" href="#content">Skip to content</a>
+{}
+</body></html>"##,
+        page_layout.head, theme.slug, page_layout.body_attributes, page_layout.layout
     );
     let mut resp = html(page);
     if let Ok(value) = HeaderValue::from_str(&format!(
@@ -116,7 +136,12 @@ fn single(c: &Ctx, p: Post) -> Result<Response> {
         media::featured(c, p.featured)?,
         posts::render(&p.content)
     );
-    public_page(c, &p.title, &markup)
+    public_page(
+        c,
+        if p.kind == "page" { "page" } else { "single" },
+        &p.title,
+        &markup,
+    )
 }
 fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str) -> Result<Response> {
     let page = Page::new(q)?;
@@ -157,7 +182,18 @@ fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str) -> Result<Res
         }
     }
     markup.push_str("</nav>");
-    public_page(c, label, &markup)
+    public_page(
+        c,
+        if q.has("search") {
+            "search"
+        } else if path == "/" {
+            "front"
+        } else {
+            "archive"
+        },
+        label,
+        &markup,
+    )
 }
 fn feeds(c: &Ctx, atom: bool) -> Result<Response> {
     let site = esc(&c.opt("blogname", "")?);
@@ -249,6 +285,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
             }
             return public_page(
                 c,
+                "attachment",
                 &p.title,
                 &format!(
                     "<article class=\"single\"><h1>{}</h1>{}{}</article>",

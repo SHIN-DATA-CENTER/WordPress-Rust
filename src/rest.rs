@@ -72,7 +72,7 @@ fn index(c: &Ctx, namespace: bool) -> Result<Value> {
 }
 pub fn settings(c: &Ctx) -> Result<Value> {
     c.require(Role::Administrator)?;
-    let mut result = json!({"url":c.base,"timezone":"UTC","language":c.opt("WPLANG","en_US")?,"theme":c.opt("stylesheet","paper")?});
+    let mut result = json!({"url":c.base,"timezone":"UTC","language":c.opt("WPLANG","en_US")?,"theme":crate::themes::active(c.db)?.slug});
     for (name, option) in [
         ("title", "blogname"),
         ("description", "blogdescription"),
@@ -137,9 +137,7 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                 }
                 "language" if matches!(text, "en_US" | "ja") => db::set(c.db, "WPLANG", text)?,
                 "date_format" | "time_format" if text.len() <= 40 => db::set(c.db, key, text)?,
-                "theme" if matches!(text, "paper" | "midnight") => {
-                    db::set(c.db, "stylesheet", text)?
-                }
+                "theme" => crate::themes::activate(c.db, text)?,
                 "timezone" if text == "UTC" => {}
                 "_wpnonce" => {}
                 _ => {
@@ -213,11 +211,7 @@ fn search(c: &Ctx, r: &Http) -> Result<Response> {
 }
 fn themes(c: &Ctx, key: Option<&str>) -> Result<Response> {
     c.require(Role::Editor)?;
-    let active = c.opt("stylesheet", "paper")?;
-    let all=[("paper","Paper"),("midnight","Midnight")].into_iter().map(|(id,title)|json!({
-        "stylesheet":id,"template":id,"name":{"raw":title,"rendered":title},"status":if id==active{"active"}else{"inactive"},
-        "version":env!("CARGO_PKG_VERSION"),"is_block_theme":false,"textdomain":id
-    })).collect::<Vec<_>>();
+    let all = crate::themes::catalog(c.db)?;
     if let Some(key) = key {
         return Ok(ok(all
             .into_iter()

@@ -1,0 +1,11 @@
+{
+  "name": "wordpress-rust-theme-sdk",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": { "typescript": "6.0.3" }
+}
