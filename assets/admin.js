@@ -227,12 +227,33 @@
     const fromRecord = value => Object.fromEntries(fields.map(key=>[key,value[key].raw]));
     const stamp = form.querySelector('[data-copy-status]');
     const recovery = form.querySelector('[data-recovery]');
+    const save = form.querySelector('[data-save]');
+    const field = name => form.elements.namedItem(name);
+    // datetime-local may normalize the server timestamp (e.g. omit :00).
+    const initialDate = field('date').value;
     let copy=initialCopy, unresolved=!!copy, pending, closed=false, conflict=false, dirty=false;
     let previous=JSON.stringify(snapshot());
     const ask = event => {if(dirty){event.preventDefault();event.returnValue=true;}};
     const changed = () => {dirty=true;};
     form.addEventListener('input',changed);
     form.addEventListener('change',changed);
+    // Match core/editor/save on the editor form, not elsewhere in wp-admin.
+    form.addEventListener('keydown',event=>{
+      if(event.defaultPrevented || event.isComposing || event.keyCode===229 ||
+         event.ctrlKey===event.metaKey || event.altKey || event.shiftKey ||
+         event.key.toLowerCase()!=='s') return;
+      event.preventDefault();
+      if(closed || !dirty || event.repeat || form.dataset.busy) return;
+      // This editor combines publishing and saving in one form. A shortcut
+      // must not silently change visibility, scheduling or password access.
+      if(field('status').value!==(p.status || 'draft') || field('date').value!==initialDate ||
+         field('password')?.value || field('remove_password')?.checked){
+        show('Visibility, publish date or password changed. Review these settings, then choose Save.');
+        save.focus();
+        return;
+      }
+      form.requestSubmit(save);
+    });
     window.addEventListener('beforeunload',ask);
     const safeToReplace = () => {
       if(unresolved) throw new Error('Recover or discard the previous working copy first.');
@@ -333,7 +354,7 @@
     const controls = menu
       ? `${button('insert-home','+ Home')}${insert(targets,'Published page','insert-page')}<small>Add links here, publish, then select the menu under Settings.</small>`
       : `${button('visual','Visual editor')}${insert(patterns,'Synced pattern','insert-pattern')}<small>Gutenberg · WordPress 7.2</small>`;
-    panel.innerHTML = `<form id="editor">${intro((id ? 'Edit ' : 'New ') + label, (id && story ? link(p.link,'Preview ↗') : '') + '<button>Save</button>')}
+    panel.innerHTML = `<form id="editor">${intro((id ? 'Edit ' : 'New ') + label, (id && story ? link(p.link,'Preview ↗') : '') + '<button type="submit" data-save aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S or Command+S)">Save</button>')}
       ${copies.length?`<div class="card recovery" data-recovery><strong>Previous working copy · ${e(shortDate(copies[0].date))} UTC</strong><p>${e(copies[0].title.raw)}</p><div class="actions">${button('recover','Recover in editor')}${button('discard','Discard','danger')}</div></div>`:''}
       <div class="editor-grid"><div class="card">
       ${input('title','Title',p.title?.raw,'text','maxlength="4096"')}

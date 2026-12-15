@@ -4,6 +4,12 @@ The original [WordPress 7.2](https://github.com/WordPress/WordPress/tree/7.2) br
 
 [Date blocks, archives and calendars](OPERATIONS.md#timezones-and-publication-dates) honor the site timezone. The editor displays the publishing timezone explicitly; scheduling is not tied to the browser’s local time.
 
+## Keyboard save
+
+With focus inside the editor form, **Ctrl+S** (Windows/Linux) or **Command+S** (macOS) runs the regular **Save** action, not **Save working copy**. This updates an already published item immediately. If you changed visibility, the publication date or password protection, the shortcut instead focuses **Save** for explicit review. An untouched form, held key or save already in progress does not submit again. Shortcuts do not override composition or keys handled by a block.
+
+Run `node --test tests/admin-shortcuts.test.mjs` for dependency-free checks of the admin script with simulated form events and REST responses. To check in a browser, edit a draft and use the shortcut, then select Published and use it again: the Save button should receive focus without publishing.
+
 ## Recovery, revisions and concurrent tabs
 
 Save a draft once to start server-backed working copies. The editor checks for changes to the title, content and excerpt every 30 seconds; **Save working copy** triggers the same operation now. It does not submit passwords, visibility, media, taxonomy, or schedule changes, and does not publish. If a copy is already present, recover it into the editor or discard it explicitly before the next save. Recovery is not publication. Select **Compare** to inspect the raw revision beside your editor, or **Restore** to apply it immediately (including to a published article).
