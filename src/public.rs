@@ -140,7 +140,7 @@ fn single(c: &Ctx, p: Post) -> Result<Response> {
         r#"<article class="single">{banner}<div class="tags">{}</div><h1>{title}</h1>{byline}{}<div class="prose">{}</div>{replies}</article>"#,
         tags(c, &p)?,
         media::featured(c, p.featured)?,
-        posts::render(&p.content)
+        crate::blocks::content(c, &p)?
     );
     public_page(
         c,
@@ -222,7 +222,7 @@ fn feeds(c: &Ctx, atom: bool) -> Result<Response> {
         let title = esc(&p.title);
         let url = esc(&p.link(c)?);
         let guid = esc(&p.guid);
-        let body = esc(&posts::render(&p.content));
+        let body = esc(&crate::blocks::content(c, &p)?);
         if atom {
             let author = esc(&users::get(c.db, p.author)?.name);
             write!(text,r#"<entry><title>{title}</title><id>{guid}</id><link href="{url}"/><author><name>{author}</name></author><updated>{}Z</updated><published>{}Z</published><content type="html">{body}</content></entry>"#,iso(&p.modified),iso(&p.date)).unwrap();

@@ -71,6 +71,8 @@ fn editable_kind(kind: &str) -> Role {
 pub fn render(value: &str) -> String {
     let safe = ammonia::Builder::new()
         .add_generic_attributes(["class"])
+        .add_tags(["details", "summary", "time", "figure", "figcaption"])
+        .add_tag_attributes("img", ["loading"])
         .clean(value)
         .to_string();
     if safe.is_empty()
@@ -79,6 +81,9 @@ pub fn render(value: &str) -> String {
         || safe.contains("<div")
         || safe.contains("<h")
         || safe.contains("<ul")
+        || ["<ol", "<pre", "<table", "<blockquote", "<details", "<hr"]
+            .iter()
+            .any(|tag| safe.contains(tag))
         || safe.contains("<figure")
     {
         return safe;
@@ -153,7 +158,7 @@ impl Post {
         let mut v = json!({
             "id":self.id,"date":iso(&self.date),"date_gmt":iso(&self.date),"modified":iso(&self.modified),"modified_gmt":iso(&self.modified),
             "guid":{"rendered":esc(&self.guid)},"slug":self.slug,"status":self.status,"type":self.kind,"link":self.link(c)?,
-            "title":{"rendered":esc(&self.title)},"content":{"rendered":render(&self.content),"protected":false},
+            "title":{"rendered":esc(&self.title)},"content":{"rendered":crate::blocks::content(c,self)?,"protected":false},
             "excerpt":{"rendered":self.summary(),"protected":false},"author":self.author,"featured_media":self.featured,
             "comment_status":self.comments,"ping_status":self.pings,"template":self.template,"meta":{},
             "_links":{"self":[{"href":item}],"collection":[{"href":collection}],"about":[{"href":format!("{api}/types/{}",self.kind)}],
@@ -270,6 +275,17 @@ pub fn unique_slug(db: &Connection, desired: &str, id: i64) -> Result<String> {
     Err(Fault::conflict("Could not allocate a unique slug."))
 }
 pub fn listing(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec<Post>)> {
+    listing_select(c, kind, q, COLUMNS)
+}
+/// Bound memory when a block only needs a short excerpt, not entire articles.
+pub(crate) fn listing_preview(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec<Post>)> {
+    let columns = COLUMNS.replace(
+        "post_content,post_excerpt",
+        "substr(post_content,1,4096),substr(post_excerpt,1,2048)",
+    );
+    listing_select(c, kind, q, &columns)
+}
+fn listing_select(c: &Ctx, kind: &str, q: &Data, columns: &str) -> Result<(i64, Vec<Post>)> {
     let mut f = Filter::default();
     if kind == "any" {
         f.clause("post_type IN ('post','page')")
@@ -367,7 +383,7 @@ pub fn listing(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec<Post>)> {
     let dir = query::direction(q, "desc")?;
     f.page(
         c.db,
-        COLUMNS,
+        columns,
         "wp_posts",
         &format!("{order} {dir},ID {dir}"),
         Page::new(q)?,

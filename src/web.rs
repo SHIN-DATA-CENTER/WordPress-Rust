@@ -297,11 +297,14 @@ async fn handle(
 ) -> Response {
     let is_head = method == Method::HEAD;
     let task = async {
-        let slot = app
-            .workers
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| Fault::busy())?;
+        // A normal editor page starts several independent REST requests in parallel.
+        let slot = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            app.workers.clone().acquire_owned(),
+        )
+        .await
+        .map_err(|_| Fault::busy())?
+        .map_err(|_| Fault::busy())?;
         tokio::task::spawn_blocking(move || {
             let _guard = slot;
             let path = percent_encoding::percent_decode_str(uri.path())
@@ -340,7 +343,7 @@ async fn handle(
     headers
         .entry("referrer-policy")
         .or_insert(HeaderValue::from_static("same-origin"));
-    headers.insert("content-security-policy",HeaderValue::from_static("default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' https:; media-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"));
+    headers.entry("content-security-policy").or_insert(HeaderValue::from_static("default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' https:; media-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"));
     if is_head {
         *response.body_mut() = axum::body::Body::empty()
     }

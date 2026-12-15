@@ -45,6 +45,30 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     if r.path == "/wp-admin/admin-ajax.php" && r.q.text("action", "") == "rest-nonce" {
         return Ok(content("text/plain; charset=utf-8", a.nonce.clone()));
     }
+    if r.path == "/wp-admin/editor-latex.js" {
+        c.require(Role::Contributor)?;
+        return Ok(content(
+            "text/javascript; charset=utf-8",
+            include_str!("../wp-includes/js/dist/script-modules/latex-to-mathml/index.min.js"),
+        ));
+    }
+    if matches!(
+        r.path.as_str(),
+        "/wp-admin/editor.js" | "/wp-admin/editor.css"
+    ) {
+        c.require(Role::Contributor)?;
+        return Ok(if r.path.ends_with(".js") {
+            content(
+                "text/javascript; charset=utf-8",
+                include_str!(concat!(env!("OUT_DIR"), "/editor.js")),
+            )
+        } else {
+            content(
+                "text/css; charset=utf-8",
+                include_str!(concat!(env!("OUT_DIR"), "/editor.css")),
+            )
+        });
+    }
     let section = match r.path.as_str() {
         "/wp-admin/" | "/wp-admin" | "/wp-admin/index.php" => "dashboard",
         "/wp-admin/edit.php" if r.q.text("post_type", "") == "page" => "pages",
@@ -60,6 +84,9 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         "/wp-admin/themes.php" => "themes",
         _ => return Err(Fault::not_found()),
     };
+    if section == "editor" {
+        c.require(Role::Contributor)?;
+    }
     let root = &c.prefix;
     let title = esc(&c.opt("blogname", "")?);
     let mut nav = String::new();
@@ -101,7 +128,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     let name = esc(&a.name);
     let nonce = esc(&a.nonce);
     let role = a.role.as_str();
-    Ok(html(format!(
+    let mut response = html(format!(
         r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · Administration</title>
 <link rel="stylesheet" href="{root}/assets/style.css"><script src="{root}/assets/admin.js" defer></script></head>
 <body class="admin" data-page="{section}" data-root="{root}" data-role="{role}" data-nonce="{nonce}">
@@ -109,5 +136,11 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
 <form method="post" action="{root}/wp-login.php?action=logout"><input type="hidden" name="_wpnonce" value="{nonce}"><button class="quiet">Log out</button></form></aside>
 <div class="workspace"><header><a href="{root}/">View site ↗</a><span>{name}</span></header>
 <main id="workspace"><div id="notice" role="status" aria-live="polite"></div><section id="panel" aria-busy="true"><p>Loading…</p></section><noscript>JavaScript is required for the editor. The REST API is also available.</noscript></main></div></body></html>"##
-    )))
+    ));
+    if section == "editor" {
+        // Gutenberg positions selection controls and applies React styles at runtime.
+        // Scripts remain self-hosted without eval or inline handlers.
+        response.headers_mut().insert("content-security-policy",axum::http::HeaderValue::from_static("default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"));
+    }
+    Ok(response)
 }

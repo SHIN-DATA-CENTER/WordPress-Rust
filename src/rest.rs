@@ -15,6 +15,8 @@ const ENDPOINTS: &[&str] = &[
     "pages",
     "media",
     "blocks",
+    "block-types",
+    "block-renderer",
     "navigation",
     "users",
     "comments",
@@ -28,10 +30,13 @@ const ENDPOINTS: &[&str] = &[
     "search",
 ];
 fn methods(route: &str) -> Vec<&'static str> {
+    if route == "block-renderer" {
+        return vec!["GET", "POST"];
+    }
     let mut result = vec!["GET"];
     if !matches!(
         route,
-        "types" | "taxonomies" | "statuses" | "search" | "themes" | ""
+        "types" | "taxonomies" | "statuses" | "search" | "themes" | "block-types" | ""
     ) {
         result.extend(["POST", "PUT", "PATCH"])
     }
@@ -255,6 +260,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         return posts::route(c, r, kind, rest);
     }
     match ep {
+        "block-types" | "block-renderer" => crate::blocks::route(c, r, ep, rest),
         "categories" | "tags" => terms::route(
             c,
             r,

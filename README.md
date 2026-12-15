@@ -47,6 +47,10 @@ wordpress-rust backup PATH        新規ファイルに DB をバックアップ
 
 アカウント管理、15分のワンタイム再設定リンク、REST 認証、パーマリンク設定、サブサイトは [運用ガイド](docs/OPERATIONS.md) を参照してください。
 
+## ブロック編集
+
+管理画面の投稿・固定ページで **Visual editor** を選ぶと、WordPress 7.2 同梱の Gutenberg を読み込みます。段落・見出しなどの編集、標準ブロック記法との切り替え、Rust 側の一部動的ブロック描画に対応しています。既存の HTML や未対応ブロックはソースモードのまま扱います。[範囲と制約](docs/BLOCK-EDITOR.md)
+
 ## TypeScript / JavaScript テーマ
 
 [テーマの作り方・導入・切り戻し](docs/THEMES.md) を参照。`themes/dist/` にビルド済みの TypeScript 版 Fieldnotes と JavaScript 版 After Hours があります。HTML は Rust が生成し、JS はブラウザでのみ動作します。テーマのインストールは信頼済みファイルをローカル CLI で行い、管理画面の Appearance または CLI で切り替えます。
@@ -64,6 +68,7 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 node --check assets/admin.js
+node --check assets/editor.js
 ```
 
 `tests/live.rs` は本物の実行ファイルを一時ディレクトリと OS が選んだループバックポートで起動し、初期化・ログイン・公開・再起動・バックアップを検証します。WordPress 本家とのデータ互換性や、サーバー公開の安全性を証明するものではありません。

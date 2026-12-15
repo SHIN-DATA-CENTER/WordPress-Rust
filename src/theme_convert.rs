@@ -2,6 +2,7 @@
 //! No PHP engine, Node process, package-manager hooks, downloads or executable source loading.
 use crate::{
     auth,
+    blocks::{Block, tree},
     data::{esc, slug},
     error::{Fault, Result},
     themes::{self, Package},
@@ -23,9 +24,6 @@ const MAX_TEXT: usize = 512 * 1024;
 const MAX_ASSETS: usize = 560 * 1024;
 const MAX_EXPANDED: usize = 2 * 1024 * 1024;
 const MAX_FILES: usize = 4096;
-static BLOCK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?s)<!--\s*(/?)wp:([A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)?)\s*(.*?)-->").unwrap()
-});
 static PHP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<\?(?:php|=)?(.*?)\?>").unwrap());
 static LOCALIZE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)^\s*(?:echo\s+)?(?:esc_html_e|esc_attr_e|esc_html_x|esc_attr_x|esc_html__|esc_attr__|__|_e|_x)\s*\(\s*'([^'\\]*)'\s*(?:,\s*'[^'\\]*'\s*)*\)\s*;?\s*$"#).unwrap()
@@ -208,70 +206,6 @@ fn short(s: &str, count: usize) -> String {
 }
 fn slot(s: &str) -> String {
     format!("{{{{{s}}}}}")
-}
-#[derive(Debug)]
-enum Block {
-    Text(String),
-    Part {
-        kind: String,
-        attrs: Value,
-        inner: Vec<Block>,
-    },
-}
-fn tree(markup: &str) -> Result<Vec<Block>> {
-    let mut stack: Vec<(String, Value, Vec<Block>)> = vec![];
-    let mut kids = vec![];
-    let mut pos = 0;
-    for cap in BLOCK.captures_iter(markup) {
-        let token = cap.get(0).unwrap();
-        if token.start() != pos {
-            kids.push(Block::Text(markup[pos..token.start()].into()))
-        }
-        pos = token.end();
-        let kind = cap[2].trim_start_matches("core/").to_owned();
-        if &cap[1] == "/" {
-            let Some((expected, attrs, mut parent)) = stack.pop() else {
-                return Err(Fault::bad("Unmatched closing block."));
-            };
-            if expected != kind {
-                return Err(Fault::bad("Mismatched closing block."));
-            }
-            parent.push(Block::Part {
-                kind,
-                attrs,
-                inner: kids,
-            });
-            kids = parent;
-            continue;
-        }
-        let raw = cap[3].trim();
-        let leaf = raw.ends_with('/');
-        let raw = raw.trim_end_matches('/').trim();
-        let attrs = if raw.is_empty() {
-            json!({})
-        } else {
-            serde_json::from_str(raw).map_err(|_| Fault::bad("Malformed block attributes."))?
-        };
-        if leaf {
-            kids.push(Block::Part {
-                kind,
-                attrs,
-                inner: vec![],
-            })
-        } else {
-            if stack.len() >= 64 {
-                return Err(Fault::bad("Too many nested blocks."));
-            }
-            stack.push((kind, attrs, std::mem::take(&mut kids)));
-        }
-    }
-    if !stack.is_empty() {
-        return Err(Fault::bad("Unclosed theme block."));
-    }
-    if pos < markup.len() {
-        kids.push(Block::Text(markup[pos..].into()))
-    }
-    Ok(kids)
 }
 struct Analyzer {
     src: Source,

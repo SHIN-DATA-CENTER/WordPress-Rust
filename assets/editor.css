@@ -1,0 +1,16 @@
+.wpr-editor{--wp-admin-theme-color:var(--accent);--wp-admin-theme-color-darker-10:#005c50;--wp-admin-theme-color-darker-20:#014131;--wp-admin-border-width-focus:2px;--wp-block-synced-color:#7b399f}
+.wpr-add,.wpr-toolbar{display:flex;gap:.4rem;flex-wrap:wrap;align-items:center}
+.wpr-toolbar:empty{display:none}
+.wpr-toolbar{position:sticky;top:0;z-index:4;background:var(--surface)}
+.wpr-toolbar .block-editor-block-contextual-toolbar{width:100%;overflow:auto}
+.wpr-add button.outline{font-size:.86rem;padding:.35rem .6rem;font-weight:500}
+.wpr-canvas{padding:1rem 2.2rem 2rem;border:1px solid var(--rule);border-radius:.5rem;margin-top:.65rem;min-height:20rem;line-height:1.7;background:white;color:#252729}
+.wpr-canvas .wp-block{max-width:48rem;margin:1rem auto}
+.wpr-canvas .wp-block-heading{line-height:1.25}
+.wpr-canvas blockquote{border-left:3px solid var(--accent);padding-left:1rem}
+.wpr-canvas pre{background:var(--paper);padding:1rem;border-radius:.3rem;font-family:monospace}
+.wpr-canvas .block-editor-block-list__layout{padding-bottom:1.6rem}
+.wpr-canvas .block-editor-rich-text__editable:focus{outline:0}
+.wpr-canvas .components-button,.wpr-toolbar .components-button{display:inline-flex}
+.wpr-editor[hidden],#editor label[hidden]{display:none}
+@media(max-width:560px){.wpr-canvas{padding:.6rem 1rem 2rem}}

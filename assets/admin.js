@@ -116,7 +116,43 @@
       await posts();
     });
   }
+  let editorBundle, unmount;
+  function loadEditor(){
+    if (!editorBundle) editorBundle = new Promise((resolve,reject) => {
+      const css=document.createElement('link');css.rel='stylesheet';css.href=admin+'editor.css';
+      const script=document.createElement('script');script.src=admin+'editor.js';
+      script.onload=()=>window.wprMount ? resolve(window.wprMount) : reject(new Error('Block editor failed to initialize.'));
+      script.onerror=()=>reject(new Error('Block editor unavailable. The source editor is still usable.'));
+      document.head.append(css,script);
+    });
+    return editorBundle;
+  }
+  function sourceMode(){
+    unmount?.();unmount=undefined;
+    const button=panel.querySelector('[data-action="visual"]');
+    if (button) {
+      button.textContent='Visual editor';button.setAttribute('aria-pressed','false');
+      panel.querySelector('textarea[name="content"]').closest('label').hidden=false;
+      panel.querySelector('.wpr-editor').hidden=true;
+    }
+  }
+  async function visualMode(){
+    if(unmount){sourceMode();return;}
+    const button=panel.querySelector('[data-action="visual"]');
+    const area=panel.querySelector('textarea[name="content"]');
+    const container=panel.querySelector('.wpr-editor');
+    button.disabled=true;
+    try{
+      const mount=await loadEditor();
+      if(!button.isConnected) return;
+      const report=err=>queueMicrotask(()=>{sourceMode();show('Visual editor stopped. Source remains available: '+err.message,true);});
+      unmount=mount(container,area,report);
+      area.closest('label').hidden=true;container.hidden=false;
+      button.setAttribute('aria-pressed','true');button.textContent='Edit source';
+    }finally{button.disabled=false;}
+  }
   async function editor() {
+    sourceMode();
     const type = params.get('post_type') === 'page' ? 'page' : 'post';
     const endpoint = type + 's';
     const id = Number(params.get('post')) || 0;
@@ -134,7 +170,9 @@
     panel.innerHTML = `<form id="editor">${intro((id ? 'Edit ' : 'New ') + type, (id ? link(p.link,'Preview ↗') : '') + '<button>Save</button>')}
       <div class="editor-grid"><div class="card">
       ${input('title','Title',p.title?.raw,'text','maxlength="4096"')}
-      ${textarea('content','Content · HTML or plain text',p.content?.raw,17)}
+      <div class="actions">${button('visual','Visual editor')}<span>Gutenberg · WordPress 7.2</span></div>
+      <div class="wpr-editor" hidden></div>
+      ${textarea('content','Content · blocks, HTML or plain text',p.content?.raw,17)}
       ${textarea('excerpt','Excerpt',p.excerpt?.raw,3)}</div>
       <div class="card">${select('status','Visibility',status,p.status || 'draft')}
       ${input('slug','Permalink slug',p.slug)}
@@ -159,6 +197,7 @@
       show('Saved as '+saved.status+'.');
     });
     handle(async (op,rid) => {
+      if(op==='visual') {await visualMode();return;}
       if(op==='restore'&&confirm('Restore this revision? Any unsaved edits will be discarded.')) {
         await call(endpoint+'/'+id+'/revisions/'+rid+'/restore',{});await editor();show('Revision restored.');
       } else if(op==='autosave'){
