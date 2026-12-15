@@ -91,6 +91,18 @@ async fn execute() -> Result<()> {
         args.next();
         return wordpress_rust::theme_convert::command(&args.collect::<Vec<_>>());
     }
+    if command == "theme" && args.peek().is_some_and(|x| x == "check") {
+        args.next();
+        let file = args
+            .next()
+            .ok_or_else(|| Fault::bad("Use theme check FILE."))?;
+        if args.next().is_some() {
+            return Err(Fault::bad("Use theme check FILE."));
+        }
+        let pkg = wordpress_rust::themes::Package::from_file(Path::new(&file))?;
+        println!("Valid v1 package {} {}", pkg.slug, pkg.version);
+        return Ok(());
+    }
     let root = PathBuf::from(var("WP_DATA_DIR", "var"));
     let listen: SocketAddr = var("WP_LISTEN", "127.0.0.1:8787")
         .parse()

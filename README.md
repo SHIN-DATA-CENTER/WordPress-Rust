@@ -61,7 +61,7 @@ wordpress-rust backup PATH        新規ファイルに DB をバックアップ
 
 [テーマの作り方・導入・切り戻し](docs/THEMES.md) を参照。`themes/dist/` にビルド済みの TypeScript 版 Fieldnotes と JavaScript 版 After Hours があります。HTML は Rust が生成し、JS はブラウザでのみ動作します。テーマのインストールは信頼済みファイルをローカル CLI で行い、管理画面の Appearance または CLI で切り替えます。
 
-既存テーマは [オフライン変換ツール](docs/THEME-CONVERSION.md) の `theme convert SOURCE --dry-run` で互換性を確認できます。PHP の任意ロジックは実行せず、未対応部分をレポートします。
+既存テーマは [オフライン変換ツール](docs/THEME-CONVERSION.md) の `theme convert SOURCE --dry-run` で互換性を確認できます。本家 7.2 同梱の 16 テーマで TS / JS 出力・再ビルドと導入・表示を確認済みですが、すべて部分変換です。PHP の任意ロジックは実行せず、未対応部分をレポートします。
 
 [サイトエディター](docs/SITE-EDITOR.md) ではサイト・テーマ単位でテンプレート、ヘッダー、フッター、配色、文字と幅を編集・復元できます。WXR / SQL から取り込んだ保存済みデザインは自動で公開されません。管理者が内容を確認し、対応するものだけを個別に適用します。完全なビジュアル編集や任意の PHP には非対応です。
 

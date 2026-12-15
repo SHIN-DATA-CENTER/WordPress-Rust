@@ -440,10 +440,6 @@ pub fn command(db: &Connection, args: &[String]) -> Result<()> {
                 )
             }
         }
-        [op, file] if op == "check" => {
-            let p = Package::from_file(Path::new(file))?;
-            println!("Valid v1 package {} {}", p.slug, p.version)
-        }
         [op, file, ..]
             if op == "install"
                 && (args.len() == 2 || args.len() == 3 && args[2] == "--replace") =>

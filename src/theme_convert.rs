@@ -1,5 +1,7 @@
 //! Offline, intentionally bounded migration of WordPress theme *data*.
 //! No PHP engine, Node process, package-manager hooks, downloads or executable source loading.
+mod classic;
+mod style;
 use crate::{
     auth,
     blocks::{Block, tree},
@@ -49,6 +51,9 @@ pub struct Report {
     pub templates: BTreeMap<String, String>,
     pub excluded_templates: BTreeSet<String>,
     pub converted_assets: BTreeMap<String, String>,
+    pub resolved_template_parts: BTreeSet<String>,
+    pub unresolved_template_parts: BTreeSet<String>,
+    pub recovered_style_rules: usize,
     pub mapped_blocks: BTreeSet<String>,
     pub unsupported_blocks: BTreeSet<String>,
     pub php_hooks: BTreeSet<String>,
@@ -241,38 +246,6 @@ impl Analyzer {
             String::new()
         })
         .into_owned()
-    }
-    fn classic(&mut self, s: &str, file: &str) -> String {
-        let result=PHP.replace_all(s,|cap:&regex::Captures|{
-            let src=cap[1].trim();
-            if src.starts_with("/*")&&src.ends_with("*/")||src.is_empty(){return String::new()}
-            if let Some(local)=LOCALIZE.captures(src){return esc(&local[1])}
-            let mut replacement=String::new();
-            let mut matched=false;
-            for call in PHP_CALL.captures_iter(src){
-                matched=true;
-                match &call[1]{
-                    "get_header"=>replacement.push_str("{{header}}"),
-                    "get_footer"=>replacement.push_str("{{footer}}"),
-                    "wp_nav_menu"=>replacement.push_str("{{navigation}}"),
-                    "the_content"|"the_excerpt"=>replacement.push_str(&self.body_slot()),
-                    "bloginfo" if src.contains("name")=>replacement.push_str("{{siteTitle}}"),
-                    "bloginfo" if src.contains("description")=>replacement.push_str("{{siteDescription}}"),
-                    "while"|"if"|"have_posts"|"the_post"|"the_title"|"the_permalink"|"the_date"|"the_author"|"the_post_thumbnail"|"post_class"|"wp_head"|"wp_footer"=>{
-                        self.limit("Classic loop fields are rendered by the native Rust article or archive.");
-                    }
-                    other=>{self.report.dynamic_php.insert(format!("{file}: {other}()"));}
-                }
-            }
-            if !matched&&!matches!(src,"endif;"|"endwhile;"|"}"|"{"){self.report.dynamic_php.insert(file.into());}
-            replacement
-        }).into_owned();
-        if result.contains("<?") {
-            self.report
-                .dynamic_php
-                .insert(format!("{file}: incomplete PHP region"));
-        }
-        result
     }
     fn scan_inner(&mut self, items: &[Block]) {
         for block in items {
@@ -469,7 +442,7 @@ impl Analyzer {
             let result = if block {
                 self.pattern(&name)
             } else {
-                self.src.read(&name).map(|s| self.classic(&s, &name))
+                self.classic(&name)
             };
             let made=result.and_then(|raw|{
                 if !self.body{return Err(Fault::bad("No recognized content region."))}
@@ -554,10 +527,13 @@ impl Analyzer {
             || lower.contains("expression(")
             || lower.contains("javascript:")
             || lower.contains("<?")
+            || lower.contains("image-set(")
+            || lower.contains("-moz-binding")
+            || input.len() > 180 * 1024
             || input.contains('\\')
         {
-            self.limit("style.css has remote imports, escapes or executable directives; only generated tokens were included.");
-            return String::new();
+            self.limit("Full style.css was not bundled. Only supported static colors and typography were recovered; media queries and layout rules require review.");
+            return self.recover_style(input);
         }
         let rewritten=URL.replace_all(input,|cap:&regex::Captures|{
             match self.asset(cap[1].trim()){
@@ -566,8 +542,8 @@ impl Analyzer {
             }
         });
         if rewritten.len() > 180 * 1024 {
-            self.limit("Source CSS exceeds 180 KiB and was not bundled.");
-            return String::new();
+            self.limit("CSS over 180 KiB; only supported static color and typography rules were recovered.");
+            return self.recover_style(input);
         }
         rewritten.into_owned()
     }
@@ -775,6 +751,14 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
         header(&css, "Version"),
         header(&css, "License URI")
     );
+    if let Some((header, _)) = css
+        .trim_start()
+        .strip_prefix("/*")
+        .and_then(|v| v.split_once("*/"))
+        && header.len() <= 32 * 1024
+    {
+        writeln!(notice, "--- style.css header ---\n/*{header}*/").unwrap();
+    }
     for text in [
         "LICENSE",
         "LICENSE.txt",
@@ -817,12 +801,19 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
     };
     spec["script"] = json!(format!("export function mount(ctx) {{\n    {hook}\n}}\n"));
     let package = serde_json::to_string_pretty(&spec).map_err(Fault::internal)?;
+    if source.len() > 1_000_000 {
+        state
+            .report
+            .fatal
+            .insert("Generated source exceeds the local theme SDK limit.".into());
+    }
     if let Err(e) = Package::parse(&package) {
         state.report.fatal.insert(e.2);
     }
     let mut report = state.report;
     report.partial = !report.excluded_templates.is_empty()
         || !report.php_hooks.is_empty()
+        || !report.unresolved_template_parts.is_empty()
         || !report.unsupported_blocks.is_empty()
         || !report.dynamic_php.is_empty()
         || !report.excluded_scripts.is_empty()

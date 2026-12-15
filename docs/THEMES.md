@@ -39,6 +39,8 @@ npm test
 node build.mjs examples/fieldnotes.ts dist/my-test.wpr.json
 ```
 
+For converted WordPress themes, `npm run test:conversion` after a debug `cargo build --locked` checks TS and JS output from each bundled theme against the SDK and Rust package reader. See [conversion coverage and limits](THEME-CONVERSION.md). This separate integration test uses Node's temporary disposable directories (tested with Node 26).
+
 Start with `themes/examples/fieldnotes.ts` or `themes/examples/afterhours.js`; choose a unique slug before installing. For a new entry file, export:
 
 - A single `export const theme` object conforming to `themes/theme.d.ts`. Values are static object literals, strings or numbers only. Use TypeScript `satisfies WprTheme` or JavaScript JSDoc `@type {WprTheme}`.

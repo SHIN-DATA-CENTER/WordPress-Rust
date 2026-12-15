@@ -222,3 +222,190 @@ fn reject_linked_sources_and_output_parents() {
     symlink(&other, src.join("alias")).unwrap();
     assert!(analyze(&src, &Options::default()).is_err());
 }
+
+#[tokio::test]
+async fn every_pinned_theme_yields_an_activatable_review_copy_without_source_execution() {
+    let catalog = shipped().parent().unwrap().to_owned();
+    let mut dirs = fs::read_dir(catalog)
+        .unwrap()
+        .map(|v| v.unwrap().path())
+        .filter(|p| p.is_dir() && p.join("style.css").is_file())
+        .collect::<Vec<_>>();
+    dirs.sort();
+    assert_eq!(dirs.len(), 16);
+    let mut s = Site::new(false);
+    let mut classic = 0;
+    let mut recovered = 0;
+    let mut layouts = 0;
+    let mut reference_count = 0;
+    for path in dirs {
+        let result = analyze(&path, &Options::default()).unwrap();
+        let report = &result.report;
+        assert!(
+            report.partial && report.installable,
+            "{}: {:?}",
+            report.slug,
+            report.fatal
+        );
+        assert!(report.templates.contains_key("index"));
+        layouts += report.templates.len();
+        if report.source_kind == "classic" {
+            classic += 1;
+            assert!(
+                !report.resolved_template_parts.is_empty(),
+                "{}",
+                report.slug
+            );
+            reference_count += report.resolved_template_parts.len();
+            if report.recovered_style_rules > 0 {
+                recovered += 1;
+            }
+        }
+        let package = Package::parse(&result.package).unwrap();
+        {
+            let db = s.db();
+            package.install(&db, false).unwrap();
+            themes::activate(&db, &package.slug).unwrap();
+        }
+        s.reset_server();
+        let html = s.visit("/").await.expect(200).text();
+        let marker = format!("data-theme=\"{}\"", package.slug);
+        assert!(
+            html.contains(&marker)
+                && html.contains("wpr-converted")
+                && html.contains("Hello world!"),
+            "{}",
+            package.slug
+        );
+        for (url, label) in [
+            ("/hello-world/", "Hello world!"),
+            ("/sample-page/", "Sample Page"),
+            ("/?s=welcome", "Hello world!"),
+            ("/category/uncategorized/", "Hello world!"),
+        ] {
+            let body = s.visit(url).await.expect(200).text();
+            assert!(
+                body.contains(&marker) && body.contains(label) && !body.contains("<?php"),
+                "{} {url}",
+                package.slug
+            );
+        }
+        let prefix = base(&html);
+        let js = s
+            .visit(&format!("{prefix}/theme.js"))
+            .await
+            .expect(200)
+            .text();
+        assert_eq!(
+            js,
+            "export function mount(ctx) {\n    ctx.root.dataset.convertedTheme = ctx.theme;\n}\n"
+        );
+        let css = s
+            .visit(&format!("{prefix}/style.css"))
+            .await
+            .expect(200)
+            .text();
+        assert!(css.contains("WordPress-Rust conversion:"));
+        if report.recovered_style_rules > 0 {
+            assert!(css.contains(".wpr-converted"));
+        }
+    }
+    assert_eq!(classic, 11);
+    assert!(layouts >= 81);
+    assert!(recovered >= 8);
+    println!(
+        "Converted 16 pinned themes; {layouts} layouts, {reference_count} classic part references, {recovered} classic style projections."
+    );
+}
+
+#[test]
+fn named_classic_parts_keep_structural_classes_and_ignore_alternatives() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("split");
+    classic(&root);
+    fs::create_dir(root.join("parts")).unwrap();
+    fs::write(
+        root.join("index.php"),
+        r#"<?php get_header(); ?><main class="journal"><section class="listing">
+        <?php if(have_posts()): while(have_posts()): the_post();
+          get_template_part('parts/entry', 'story'); endwhile; else: ?>
+          <section>Only shown on an empty site.</section><?php endif; ?>
+        </section></main><?php get_footer();"#,
+    )
+    .unwrap();
+    fs::write(root.join("parts/entry.php"), "<?php unused_fallback();").unwrap();
+    fs::write(root.join("parts/entry-story.php"),r#"<div class="featured"><?php get_template_part('parts/text', get_post_format()); ?></div>"#).unwrap();
+    fs::write(
+        root.join("parts/text.php"),
+        r#"<?php /* This is a comment. */ the_excerpt();"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("style.css"),
+        r#"/*
+Theme Name: Journal by Example
+License: GPL-2.0-or-later
+Author: Example
+*/
+body, button { color: #223344; font-family: "Example Sans", sans-serif; }
+a { text-decoration:underline; background-image:url("https://example.test/ignored.png"); }
+@media (max-width: 400px) { body { color: #ff0000; } }
+.icon::before { content:"\2022"; }"#,
+    )
+    .unwrap();
+    let result = analyze(&root, &Options::default()).unwrap();
+    let item: &serde_json::Value = &serde_json::from_str(&result.package).unwrap();
+    let layout = item["templates"]["index"].as_str().unwrap();
+    assert!(result.report.installable && result.report.partial);
+    assert_eq!(result.report.resolved_template_parts.len(), 2);
+    assert!(
+        result
+            .report
+            .resolved_template_parts
+            .contains("index.php -> parts/entry-story.php")
+    );
+    assert!(
+        result
+            .report
+            .resolved_template_parts
+            .contains("parts/entry-story.php -> parts/text.php")
+    );
+    assert!(
+        layout.contains("journal") && layout.contains("featured") && layout.contains("listing")
+    );
+    assert!(!layout.contains("Only shown"));
+    assert_eq!(layout.matches("{{content}}").count(), 1);
+    assert!(layout.contains("{{header}}") && layout.contains("{{footer}}"));
+    assert_eq!(result.report.recovered_style_rules, 2);
+    let css = item["style"].as_str().unwrap();
+    assert!(
+        css.contains("color:#223344;")
+            && css.contains("font-family:\"Example Sans\", sans-serif;")
+            && css.contains("text-decoration:underline;")
+    );
+    assert!(!css.contains("ignored.png") && !css.contains("#ff0000"));
+    assert!(result.notice.contains("Journal by Example"));
+}
+
+#[test]
+fn unresolved_or_recursive_classic_parts_never_manufacture_a_body() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("theme");
+    classic(&root);
+    fs::write(root.join("part.php"), "<?php get_template_part('index');").unwrap();
+    for input in [
+        "<?php get_template_part('part');",
+        "<?php get_template_part('missing');",
+        "<?php get_template_part($name);",
+        "<?php $text='the_content()'; /* the_excerpt(); */",
+        "<?php // the_content()\n get_header(); get_footer();",
+        "<?php $theme->the_content();",
+        "<?php get_header(); echo 'unclosed",
+    ] {
+        fs::write(root.join("index.php"), input).unwrap();
+        let result = analyze(&root, &Options::default()).unwrap();
+        assert!(!result.report.installable, "{input}");
+        assert!(!result.report.fatal.is_empty());
+        assert!(result.write(&dir.path().join("destination"), true).is_err());
+    }
+}
