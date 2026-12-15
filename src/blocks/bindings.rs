@@ -1,9 +1,11 @@
 //! Explicit, allowlisted fields matching the distribution's
 //! wp-includes/block-bindings.php and block-bindings/post-data.php.
 //! Missing or unsupported bindings retain the sanitized saved content.
+mod overrides;
 mod saved;
 use super::{Block, Ctx, Post, Result, Value, esc, menus, number};
 use chrono::SecondsFormat;
+pub(super) use overrides::Overrides;
 use rusqlite::{OptionalExtension, params};
 
 fn safe(text: &str) -> String {
@@ -50,9 +52,13 @@ struct Bind<'a, 'b> {
     c: &'a Ctx<'b>,
     p: &'a Post,
     a: &'a Value,
+    overrides: &'a Overrides,
 }
 impl Bind<'_, '_> {
     fn value(&self, attribute: &str) -> Result<Option<String>> {
+        if let Some(value) = self.overrides.value(self.a, attribute) {
+            return Ok(Some(value.to_owned()));
+        }
         let (source, key) = field(self.a, attribute);
         let p = self.p;
         if key.is_empty()
@@ -156,7 +162,12 @@ impl Bind<'_, '_> {
             let Some(key) = raw.parse::<i64>().ok().filter(|n| *n > 0) else {
                 return Ok(None);
             };
-            let Some(image) = image_at(self.c, self.p.id, key)? else {
+            let owner = if self.overrides.value(self.a, "id").is_some() {
+                self.overrides.owner
+            } else {
+                self.p.id
+            };
+            let Some(image) = image_at(self.c, owner, key)? else {
                 return Ok(None);
             };
             Some(image)
@@ -265,8 +276,9 @@ pub(super) fn render(
     k: &str,
     a: &Value,
     inner: &[Block],
+    overrides: &Overrides,
 ) -> Result<Option<String>> {
-    let b = Bind { c, p, a };
+    let b = Bind { c, p, a, overrides };
     match k {
         "paragraph" | "heading" | "list-item" => b.text(k),
         "button" => b.button(inner),
@@ -275,6 +287,11 @@ pub(super) fn render(
     }
 }
 
-pub(super) fn datetime(c: &Ctx, p: &Post, a: &Value) -> Result<Option<String>> {
-    Bind { c, p, a }.value("datetime")
+pub(super) fn datetime(
+    c: &Ctx,
+    p: &Post,
+    a: &Value,
+    overrides: &Overrides,
+) -> Result<Option<String>> {
+    Bind { c, p, a, overrides }.value("datetime")
 }

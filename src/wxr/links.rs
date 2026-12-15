@@ -10,7 +10,7 @@ use url::Url;
 
 static ENTRY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-    r#"(?is)<pre\b[^>]*>.*?</pre\s*>|<code\b[^>]*>.*?</code\s*>|<!--\s*wp:(?:core/)?(image|audio|video|media-text|cover|file|button|navigation-link|navigation-submenu|site-logo)\s*(.*?)-->|<!--.*?-->|(<(?:a|img|source|audio|video|track|figure)\b[^<>]*>|\[\[?(?:video|audio)\b[^\]\r\n]{0,4096}\]\]?)"#
+    r#"(?is)<pre\b[^>]*>.*?</pre\s*>|<code\b[^>]*>.*?</code\s*>|<!--\s*wp:(?:core/)?(image|audio|video|media-text|cover|file|button|block|navigation-link|navigation-submenu|site-logo)\s*(.*?)-->|<!--.*?-->|(<(?:a|img|source|audio|video|track|figure)\b[^<>]*>|\[\[?(?:video|audio)\b[^\]\r\n]{0,4096}\]\]?)"#
 ).unwrap()
 });
 static ATTRIBUTE: LazyLock<Regex> =
@@ -248,21 +248,49 @@ impl Links {
                     continue;
                 };
                 let mut changed = false;
-                for key in [
-                    "url",
-                    "href",
-                    "src",
-                    "poster",
-                    "mediaUrl",
-                    "link",
-                    "downloadUrl",
-                    "fileLink",
-                ] {
-                    if let Some(Value::String(value)) = attrs.get_mut(key)
-                        && let Some(new) = self.rewrite(value, report)
-                    {
-                        *value = new;
-                        changed = true;
+                if entry[1].eq_ignore_ascii_case("block") {
+                    // Both current and historic synced-pattern instances
+                    // can carry a saved image/button URL. Keep ID values
+                    // source-relative for the image resolver; text, plugin
+                    // objects and unrelated keys are not generic URL slots.
+                    let modern = attrs.get("content").is_some_and(|v| !v.is_null());
+                    let slot = if modern { "content" } else { "overrides" };
+                    let Some(names) = attrs.get_mut(slot).and_then(Value::as_object_mut) else {
+                        continue;
+                    };
+                    if names.len() > 128 {
+                        continue;
+                    }
+                    for fields in names.values_mut() {
+                        let values = if modern && fields["values"].is_object() {
+                            &mut fields["values"]
+                        } else {
+                            fields
+                        };
+                        if let Some(Value::String(url)) = values.get_mut("url")
+                            && let Some(new) = self.rewrite(url, report)
+                        {
+                            *url = new;
+                            changed = true;
+                        }
+                    }
+                } else {
+                    for key in [
+                        "url",
+                        "href",
+                        "src",
+                        "poster",
+                        "mediaUrl",
+                        "link",
+                        "downloadUrl",
+                        "fileLink",
+                    ] {
+                        if let Some(Value::String(value)) = attrs.get_mut(key)
+                            && let Some(new) = self.rewrite(value, report)
+                        {
+                            *value = new;
+                            changed = true;
+                        }
                     }
                 }
                 if !changed {

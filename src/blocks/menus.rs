@@ -91,7 +91,13 @@ struct Destination {
     new_tab: bool,
 }
 impl Destination {
-    fn resolve(c: &Ctx, k: &str, a: &Value, ja: bool) -> Result<Option<Self>> {
+    fn resolve(
+        c: &Ctx,
+        k: &str,
+        a: &Value,
+        ja: bool,
+        overrides: &super::bindings::Overrides,
+    ) -> Result<Option<Self>> {
         let entity = a["type"].as_str().unwrap_or_default();
         let id = number(&a["id"], 0);
         let kind = if k == "home-link" {
@@ -138,7 +144,11 @@ impl Destination {
                 (Some(format!("{}/{entity}/", c.base)), title.clone())
             }
             "custom" => {
-                let raw = a["url"].as_str().unwrap_or_default();
+                let raw = overrides
+                    .value(a, "url")
+                    .filter(|value| custom(value))
+                    .or_else(|| a["url"].as_str())
+                    .unwrap_or_default();
                 if raw.is_empty() && k == "navigation-submenu" {
                     (None, String::new())
                 } else if custom(raw) {
@@ -192,6 +202,7 @@ struct Menu<'a, 'b> {
     ja: bool,
     always: bool,
     work: &'a mut usize,
+    overrides: &'a super::bindings::Overrides,
     links: usize,
 }
 
@@ -217,7 +228,8 @@ impl Menu<'_, '_> {
                 self.pages(attrs, 0)?;
                 continue;
             }
-            let Some(dest) = Destination::resolve(self.c, kind, attrs, self.ja)? else {
+            let Some(dest) = Destination::resolve(self.c, kind, attrs, self.ja, self.overrides)?
+            else {
                 // Never promote children of an unavailable/private target.
                 continue;
             };
@@ -291,7 +303,13 @@ fn bounded(result: Result<String>) -> Result<String> {
     }
 }
 
-fn list(c: &Ctx, nodes: &[Block], work: &mut usize, always: bool) -> Result<String> {
+fn list(
+    c: &Ctx,
+    nodes: &[Block],
+    work: &mut usize,
+    always: bool,
+    overrides: &super::bindings::Overrides,
+) -> Result<String> {
     let mut left = MAX_ITEMS;
     if !allowed(nodes, 1, &mut left) {
         return Ok(String::new());
@@ -303,6 +321,7 @@ fn list(c: &Ctx, nodes: &[Block], work: &mut usize, always: bool) -> Result<Stri
         always,
         work,
         links: 0,
+        overrides,
     };
     renderer.items(nodes)?;
     if renderer.out.is_empty() {
@@ -330,7 +349,13 @@ fn stored(c: &Ctx, id: i64, work: &mut usize, always: bool) -> Result<String> {
     let Some(source) = source else {
         return Ok(String::new());
     };
-    list(c, &tree(&source)?, work, always)
+    list(
+        c,
+        &tree(&source)?,
+        work,
+        always,
+        &super::bindings::Overrides::default(),
+    )
 }
 
 pub(super) fn header(c: &Ctx, id: i64) -> Result<Option<String>> {
@@ -345,13 +370,14 @@ pub(super) fn block(
     a: &Value,
     inner: &[Block],
     work: &mut usize,
+    overrides: &super::bindings::Overrides,
 ) -> Result<String> {
     let always = a["submenuVisibility"] == "always";
     if k == "navigation" {
         let menu = bounded(if a.get("ref").is_some() {
             stored(c, number(&a["ref"], 0), work, always)
         } else {
-            list(c, inner, work, always)
+            list(c, inner, work, always, overrides)
         })?;
         if menu.is_empty() {
             return Ok(String::new());
@@ -366,7 +392,7 @@ pub(super) fn block(
         ));
     }
     let ja = c.opt("WPLANG", "en_US")? == "ja";
-    let Some(dest) = Destination::resolve(c, k, a, ja)? else {
+    let Some(dest) = Destination::resolve(c, k, a, ja, overrides)? else {
         return Ok(String::new());
     };
     let mut left = MAX_ITEMS - 1;
@@ -385,6 +411,7 @@ pub(super) fn block(
         always,
         work,
         links: 1,
+        overrides,
     };
     bounded(renderer.item(&dest, inner).map(|()| {
         if renderer.out.is_empty() {

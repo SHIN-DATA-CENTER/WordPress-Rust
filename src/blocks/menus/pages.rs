@@ -112,6 +112,7 @@ pub(in crate::blocks) fn render(
         always: true,
         work,
         links: 0,
+        overrides: &super::super::bindings::Overrides::default(),
     };
     menu.pages(attrs, current)?;
     if menu.out.is_empty() {

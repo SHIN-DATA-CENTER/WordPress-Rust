@@ -298,3 +298,89 @@ fn exact_mappings_do_not_expand_into_plain_text_meta_foreign_sites_or_ambiguous_
     );
     assert!(p.content.contains(&format!(r#"src="{old}.bak""#)));
 }
+
+#[tokio::test]
+async fn synced_pattern_instances_keep_bound_links_and_images_after_source_id_collisions() {
+    let src = Site::new(true);
+    let dst = Site::new(true);
+    let from = src.admin().await;
+    let to = dst.admin().await;
+    let source = upload(&src, &from, "image/png", "original.png", image()).await;
+    let other = upload(&dst, &to, "image/png", "unrelated.png", image()).await;
+    assert_eq!(source["id"], other["id"]);
+    let page = src
+        .api(
+            &from,
+            "POST",
+            "pages",
+            json!({"title":"Guidelines","status":"publish"}),
+        )
+        .await
+        .expect(201)
+        .json();
+    let template = r#"<!-- wp:image {"metadata":{"name":"Photo","bindings":{"__default":{"source":"core/pattern-overrides"}}}} --><figure><img src="/backup.png" alt="Backup"></figure><!-- /wp:image -->
+        <!-- wp:button {"metadata":{"name":"Visit","bindings":{"url":{"source":"core/pattern-overrides"}}}} --><div><a href="/fallback/">Open details</a></div><!-- /wp:button -->"#;
+    let pattern = src
+        .api(
+            &from,
+            "POST",
+            "blocks",
+            json!({"title":"Photo card","status":"publish","content":template}),
+        )
+        .await
+        .expect(201)
+        .json();
+    let attrs = json!({"ref":pattern["id"],"content":{
+        "Photo":{"id":source["id"],"alt":"Migrated lake"},
+        "Visit":{"values":{"url":format!("{BASE}/guidelines/#top"),"text":format!("{BASE}/guidelines/")}}
+    }});
+    let post=src.api(&from,"POST","posts",json!({"title":"Gallery","status":"publish","content":format!("<!-- wp:block {attrs} /-->")})).await.expect(201).json();
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("bundle");
+    wxr::export_bundle(&src.db(), BASE, &folder).unwrap();
+    wxr::import_bundle(&dst.db(), NEW, &folder, false).unwrap();
+    let mapped = lookup(&dst, &source["id"]);
+    assert_ne!(mapped, source["id"].as_i64().unwrap());
+    let image = dst
+        .visit(&format!("/wp-json/wp/v2/media/{mapped}"))
+        .await
+        .expect(200)
+        .json();
+    let data = dst
+        .api(
+            &to,
+            "GET",
+            &format!("posts/{}?context=edit", lookup(&dst, &post["id"])),
+            Value::Null,
+        )
+        .await
+        .expect(200)
+        .json();
+    let raw = data["content"]["raw"].as_str().unwrap();
+    let target = format!("{NEW}/?page_id={}#top", lookup(&dst, &page["id"]));
+    assert!(
+        raw.contains(&target) && raw.contains(&format!("{BASE}/guidelines/")),
+        "{raw}"
+    );
+    let html = data["content"]["rendered"].as_str().unwrap();
+    for fragment in [
+        image["source_url"]
+            .as_str()
+            .unwrap()
+            .trim_start_matches(BASE),
+        "Migrated lake",
+        &target,
+        "Open details",
+    ] {
+        assert!(html.contains(fragment), "{fragment}: {html}");
+    }
+    assert!(
+        !html.contains("backup.png")
+            && !html.contains(
+                other["source_url"]
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches(BASE)
+            )
+    );
+}

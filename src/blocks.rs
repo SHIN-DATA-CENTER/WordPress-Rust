@@ -196,6 +196,8 @@ struct Renderer<'a, 'b> {
     operations: usize,
     pages: query_loop::Request,
     forms: controls::Forms,
+    overrides: bindings::Overrides,
+    inside_row: bool,
 }
 impl<'a, 'b> Renderer<'a, 'b> {
     fn new(c: &'a Ctx<'b>) -> Self {
@@ -207,6 +209,8 @@ impl<'a, 'b> Renderer<'a, 'b> {
             operations: 512,
             pages: query_loop::Request::default(),
             forms: controls::Forms::default(),
+            overrides: bindings::Overrides::default(),
+            inside_row: false,
         }
     }
     fn reserve(&mut self, s: &str) -> Result<()> {
@@ -249,7 +253,9 @@ impl<'a, 'b> Renderer<'a, 'b> {
                         .operations
                         .checked_sub(1)
                         .ok_or_else(|| Fault::bad("Block work limit reached."))?;
-                    if let Some(body) = bindings::render(self.c, post, kind, attrs, inner)? {
+                    if let Some(body) =
+                        bindings::render(self.c, post, kind, attrs, inner, &self.overrides)?
+                    {
                         self.add(&body)?;
                     } else {
                         self.render(inner, post, rows, depth + 1)?;
@@ -267,7 +273,14 @@ impl<'a, 'b> Renderer<'a, 'b> {
         }
         Ok(())
     }
-    fn nested(&mut self, id: i64, kind: &str, post: &Post, depth: usize) -> Result<()> {
+    fn nested(
+        &mut self,
+        id: i64,
+        kind: &str,
+        post: &Post,
+        depth: usize,
+        reference: Option<&Value>,
+    ) -> Result<()> {
         if id <= 0 || self.refs.len() >= 6 || self.refs.contains(&id) {
             return Ok(());
         }
@@ -279,17 +292,28 @@ impl<'a, 'b> Renderer<'a, 'b> {
         if stored.content.len() > self.remaining {
             return Err(Fault::bad("Reusable block too large."));
         }
+        // The source ID namespace belongs to the containing record,
+        // not to whichever post a nested Query Loop is visiting.
+        let owner = self.refs.last().copied().unwrap_or(post.id);
+        let current = reference
+            .map(|attrs| bindings::Overrides::read(owner, attrs))
+            .unwrap_or_default();
+        let previous = std::mem::replace(&mut self.overrides, current);
+        let previous_row = self.inside_row;
+        self.inside_row |= kind != "wp_block";
         self.refs.push(id);
-        if let Ok(nodes) = tree(&stored.content) {
+        let result = if let Ok(nodes) = tree(&stored.content) {
             if kind == "wp_block" {
                 self.pages.discover(&nodes);
             }
-            self.render(&nodes, post, None, depth + 1)?;
+            self.render(&nodes, post, None, depth + 1)
         } else {
-            self.add(&stored.content)?;
-        }
+            self.add(&stored.content)
+        };
         self.refs.pop();
-        Ok(())
+        self.overrides = previous;
+        self.inside_row = previous_row;
+        result
     }
     fn dynamic(
         &mut self,
@@ -303,9 +327,9 @@ impl<'a, 'b> Renderer<'a, 'b> {
         let c = self.c;
         let mut s = String::new();
         match k {
-            "block" => return self.nested(number(&a["ref"], 0), "wp_block", p, depth),
+            "block" => return self.nested(number(&a["ref"], 0), "wp_block", p, depth, Some(a)),
             "navigation" | "navigation-link" | "navigation-submenu" | "home-link" => {
-                s = menus::block(c, k, a, inner, &mut self.operations)?;
+                s = menus::block(c, k, a, inner, &mut self.operations, &self.overrides)?;
             }
             "search" => {
                 let search = controls::search(c, &c.opt("WPLANG", "en_US")?, a);
@@ -356,7 +380,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 s = format!("<{tag} class=\"wp-block-{k}\">{body}</{tag}>")
             }
             "post-date" => {
-                let binding = bindings::datetime(c, p, a)?;
+                let binding = bindings::datetime(c, p, a, &self.overrides)?;
                 if binding.as_deref() == Some("") {
                     return Ok(());
                 }
@@ -421,8 +445,8 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 }
                 s = out.join(&esc(a["separator"].as_str().unwrap_or(", ")))
             }
-            "post-content" if p.id > 0 && rows.is_some() && self.refs.len() < 2 => {
-                self.nested(p.id, &p.kind, p, depth)?;
+            "post-content" if p.id > 0 && rows.is_some() && !self.inside_row => {
+                self.nested(p.id, &p.kind, p, depth, None)?;
             }
             "post-comments-count" => {
                 s = crate::comments::approved_count(c.db, p.id)?.to_string();

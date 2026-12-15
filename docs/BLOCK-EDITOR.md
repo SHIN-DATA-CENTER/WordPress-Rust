@@ -101,6 +101,32 @@ The [revisions and autosaves endpoints](https://developer.wordpress.org/rest-api
 
 Editors and administrators can use **Patterns** to publish a synchronized block (`wp_block`). On a post or page choose it in **Synced pattern** and press **Insert**. The source will reference the pattern ID; updates to its published content appear wherever it is referenced. Unsupported dynamic references remain in source mode.
 
+### Per-instance pattern text and assets
+
+Named blocks in a published synced pattern can use [pattern overrides](https://developer.wordpress.org/reference/functions/_block_bindings_pattern_overrides_get_value/). To test, publish this as a **pattern** in source mode:
+
+```html
+<!-- wp:heading {"metadata":{"name":"Hero","bindings":{"__default":{"source":"core/pattern-overrides"}}}} --><h2>Shared heading</h2><!-- /wp:heading -->
+<!-- wp:button {"metadata":{"name":"Go","bindings":{"text":{"source":"core/pattern-overrides"},"url":{"source":"core/post-data","args":{"field":"link"}}}}} --><div class="wp-block-button"><a class="wp-block-button__link" href="/saved/">Read more</a></div><!-- /wp:button -->
+```
+
+Use the pattern's own ID in place of `12`. Insert this in a **post or page**, in source mode:
+
+```html
+<!-- wp:block {"ref":12,"content":{"Hero":{"content":"Kyoto in June"},"Go":{"text":"Open Kyoto"}}} /-->
+<!-- wp:block {"ref":12,"content":{"Hero":{"content":"Tokyo in July"}}} /-->
+```
+
+The heading and action belong to each placement. The URL binds to the enclosing post, not the pattern. Editing the fallback in the shared pattern still updates every placement without a replacement. The native renderer accepts the old `overrides` and `content[name].values` layouts without mutating stored source. View the result in REST `content.rendered` or on the page. The regular picker inserts a basic reference; it does not offer a visual overrides panel.
+
+Native fields: paragraph, heading and list-item `content`; image `id`, `url`, `title`, `alt` and `caption`; button `text`, `url` and `linkTarget`; post-date `datetime`; inline custom navigation link/submenu `url`. An explicit field binding takes precedence over `__default`, even if it cannot be resolved. Object-backed or separately stored menu items keep their own targets. No extra PHP hooks, rich text execution, arbitrary icon markup or `rel` changes. [Field and image policies](EXTENSIONS.md) also apply here.
+
+Only plain strings (and integer image IDs) are used. Limits per placement: 128 names up to 256 bytes each, 64 KiB per field and 256 KiB of collected values. Oversized fields are ignored; an oversized map is ignored as a unit. New references and query-row post content do not inherit an outer placement. Draft, protected and recursive references are not rendered. WXR and SQL import rewrite recognized URLs inside placement fields and map the pattern reference itself. Keep image IDs source-relative on imported placements: these must resolve to a published imported image belonging to the same source. Review any unresolved links, and review manually after multiple site-to-site moves because IDs in custom metadata are not globally rewritten.
+
+Run `cargo test --test pattern_overrides --test bundle` for rendering, editor previews, scoping and migration checks.
+
+### Navigation
+
 Use **Navigation** to build a `wp_navigation` record. Add Home, published pages and custom links. For a submenu, enter its label and optional destination, select whole entries in the source field, then choose **Group selected links**. These controls only update the unsaved source. Review, save and publish, then have an administrator select the header menu under **Settings**. Up to 100 published entries are shown in the picker; use REST or source markup to address others. This is not a drag-and-drop Site Editor or a legacy PHP menu API.
 
 Published records can appear in a header, a theme's `{{navigation}}` slot or a post's `<!-- wp:navigation {"ref":123} /-->` block. The renderer also accepts inline home links, link/submenu trees and page lists. The themed slot supplies the list, not its surrounding navigation landmark. Unknown, unavailable or empty header menus revert to the automatic list of up to eight public top-level pages. Unavailable explicit block references produce no inline menu.
