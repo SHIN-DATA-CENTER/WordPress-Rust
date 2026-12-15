@@ -296,6 +296,16 @@ impl Analyzer {
                     self.blocks(inner)?
                 }
                 "site-title" => slot("siteLink"),
+                "site-logo" => {
+                    if attrs.get("width").is_some() || attrs["linkTarget"] == "_blank" {
+                        self.limit("Site logo uses native theme sizing and same-tab links.");
+                    }
+                    slot(if attrs["isLink"] == false {
+                        "siteLogoImage"
+                    } else {
+                        "siteLogo"
+                    })
+                }
                 "site-tagline" => slot("siteDescription"),
                 "navigation" | "page-list" => {
                     self.limit(

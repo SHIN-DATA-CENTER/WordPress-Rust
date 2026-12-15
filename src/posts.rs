@@ -700,6 +700,9 @@ pub fn remove(c: &Ctx, kind: &str, id: i64, force: bool) -> Result<Value> {
             "UPDATE wp_posts SET featured_media=0 WHERE featured_media=?",
             [id],
         )?;
+        if kind == "attachment" {
+            crate::media::branding::detach(c.db, id)?;
+        }
         c.db.execute("DELETE FROM wp_posts WHERE ID=?", [id])?;
         hierarchy::promote(c, &p)?;
         return Ok(json!({"deleted":true,"previous":previous}));

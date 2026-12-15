@@ -58,6 +58,9 @@ legend {font-weight:600;font-size:.9rem}
 .mast a,.foot a,.story h2 a,.byline a,.tags a {color:inherit;text-decoration:none}
 .mast a:hover,.foot a:hover,.story h2 a:hover,.byline a:hover,.tags a:hover {text-decoration:underline}
 .wordmark {font:700 1.7rem var(--serif);letter-spacing:-.045em}
+.site-identity {display:flex;align-items:center;gap:.9rem;max-width:100%}
+.custom-logo {display:block;max-width:100%;height:auto}
+.mast .custom-logo {max-height:4rem;width:auto;max-width:min(28vw,12rem);object-fit:contain}
 .mast nav {font-size:.95rem;gap:1.6rem}
 .foot {margin-top:6rem;padding:2.5rem 0 4rem;border-top:1px solid var(--rule)}
 .foot strong {font:700 1.35rem var(--serif)}

@@ -409,6 +409,16 @@ fn settings(
             }
             "start_of_week" if val.parse::<usize>().is_ok_and(|i| i <= 6) => Some(val.into()),
             "blog_public" | "rss_use_excerpt" if matches!(val, "0" | "1") => Some(val.into()),
+            "site_logo" | "site_icon" if val == "0" => Some(val.into()),
+            "site_logo" | "site_icon" => {
+                if let Some(id) = mapped(db, source, "post", val)?
+                    && crate::media::branding::prepare(db, name, id)?
+                {
+                    Some(id.to_string())
+                } else {
+                    None
+                }
+            }
             "default_category" => {
                 if let Some(id) = mapped(db, source, "term", val)?
                     && crate::terms::get(db, "category", id).is_ok()

@@ -65,6 +65,8 @@ wordpress-rust backup PATH        新規ファイルに DB をバックアップ
 
 [クエリーループ](docs/BLOCK-EDITOR.md#paginated-query-loops) は記事本文や同期パターンに配置できます。複数のループごとにページ番号を保持し、件数・範囲・前後リンクを Rust で描画します。アーカイブ全体の継承や JavaScript による部分更新は未対応です。
 
+[一般設定](docs/OPERATIONS.md#site-logo-and-icon) から、メディアの画像をロゴとサイトアイコンに指定できます。独自テーマでは `{{siteLogo}}` または `{{siteLogoImage}}` を配置してください。
+
 ## TypeScript / JavaScript テーマ
 
 [テーマの作り方・導入・切り戻し](docs/THEMES.md) を参照。`themes/dist/` にビルド済みの TypeScript 版 Fieldnotes と JavaScript 版 After Hours があります。HTML は Rust が生成し、JS はブラウザでのみ動作します。テーマのインストールは信頼済みファイルをローカル CLI で行い、管理画面の Appearance または CLI で切り替えます。

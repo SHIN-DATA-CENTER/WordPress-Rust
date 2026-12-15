@@ -248,8 +248,9 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     let nonce = esc(&a.nonce);
     let role = a.role.as_str();
     let zone = esc(&c.clock.zone.name());
+    let icons = crate::media::branding::head(c)?;
     let mut response = html(format!(
-        r##"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · {admin_title}</title>
+        r##"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · {admin_title}</title>{icons}
 <link rel="stylesheet" href="{root}/assets/style.css"><script src="{root}/assets/admin.js" defer></script></head>
 <body class="admin" data-page="{section}" data-root="{root}" data-role="{role}" data-timezone="{zone}" data-nonce="{nonce}"{settings_catalog}>
 <a class="skip" href="#workspace">{skip}</a><aside><a class="brand" href="{root}/wp-admin/"><span class="mark">W</span><strong>{title}</strong></a><nav aria-label="{admin_menu}">{nav}</nav>

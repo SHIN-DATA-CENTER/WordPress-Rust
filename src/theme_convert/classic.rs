@@ -254,6 +254,7 @@ impl Analyzer {
                 "get_header" => output.html.push_str("{{header}}"),
                 "get_footer" => output.html.push_str("{{footer}}"),
                 "wp_nav_menu" => output.html.push_str("{{navigation}}"),
+                "the_custom_logo" if args.is_empty() => output.html.push_str("{{siteLogo}}"),
                 "the_content" | "the_excerpt" => output.emit(self, &slot("content")),
                 "get_template_part" => {
                     output.parts = true;

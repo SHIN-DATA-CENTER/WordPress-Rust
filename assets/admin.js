@@ -452,7 +452,7 @@
       <p>Uploads are public. Maximum size 10 MiB.</p>
       <div class="actions">${kinds.map(([k,label])=>link(url(admin+'upload.php',{media_type:k}),label,family===k?'button':'')).join(' ')}</div>
       <div class="photos">${data.map(m => `<article class="card">${previewMedia(m)}<h3>${e(m.title.raw)}</h3>
-      <p>${m.media_type==='image'?m.media_details.width+' × '+m.media_details.height:e(m.mime_type)} · ${Math.ceil((m.media_details.filesize || 0)/1024)} KiB</p>
+      <p>#${e(m.id)} · ${m.media_type==='image'?m.media_details.width+' × '+m.media_details.height:e(m.mime_type)} · ${Math.ceil((m.media_details.filesize || 0)/1024)} KiB</p>
       <div class="actions">${m.source_url?link(m.source_url,m.mime_type==='application/pdf'?'Download':'View ↗'):''}${m.media_type==='image'?button('edit:'+m.id,'Alt text')+button('rotate:'+m.id,'Rotate copy'):''}${button('delete:'+m.id,'Delete','danger')}</div></article>`).join('')}</div>`+nav(pages);
     submit('#upload',async (d,form) => {
       if(d.file.size>10*1024*1024) throw new Error('Maximum upload is 10 MiB.');
@@ -537,11 +537,22 @@
     handle(async (_,uuid)=>{if(confirm('Revoke this application password?')){await call('users/me/application-passwords/'+uuid,undefined,'DELETE');await profile();}});
   }
   async function settings(){
-    const [s,menus]=await Promise.all([get('settings'),get('navigation?status=publish&per_page=100&_fields=id,title')]);
+    const [s,menus,images]=await Promise.all([get('settings'),get('navigation?status=publish&per_page=100&_fields=id,title'),
+      get('media?media_type=image&per_page=100&_fields=id,title,media_details')]);
     const strings=JSON.parse(document.body.dataset.settingsCatalog || '{}');
     const t=message=>Object.hasOwn(strings,message) ? strings[message] : message;
+    const imageField=(key,label)=>{
+      const choices=images.filter(({media_details: d}) => d?.width>0 && d.height>0 &&
+        (key!=='site_icon' || d.width===d.height && d.width>=512));
+      return input(key,t(label),s[key]??0,'number',`min="0" step="1" required list="${key}-choices" aria-describedby="image-help"`)+
+        `<datalist id="${key}-choices">${option(0,t('No image'))}${choices.map(m=>option(m.id,
+          decode(m.title.rendered)+' · '+m.media_details.width+' × '+m.media_details.height)).join('')}</datalist>`;
+    };
     panel.innerHTML=intro(t('Settings'))+`<form id="settings" class="card narrow">
       ${input('title',t('Site title'),s.title,'text','required')}${input('description',t('Tagline'),s.description)}${input('email',t('Administration email'),s.email,'email','required')}
+      <p id="image-help">${e(t('Choose from recent public images or enter a media ID. Icons must be square and at least 512 × 512 pixels. Use 0 to remove.'))}
+      ${link(admin+'upload.php?media_type=image',t('Media library'))}</p>
+      ${imageField('site_logo','Site logo ID')}${imageField('site_icon','Site icon ID')}
       ${input('timezone',t('Site timezone'),s.timezone,'text','required maxlength="80" placeholder="Asia/Tokyo"')}
       <p>${e(t('Use UTC, an IANA city such as Asia/Tokyo, or a fixed offset such as +05:45. Existing scheduled instants stay fixed.'))}</p>
       ${input('date_format',t('Date format'),s.date_format,'text','required maxlength="80"')}

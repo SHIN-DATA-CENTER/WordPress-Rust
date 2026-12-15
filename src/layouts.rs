@@ -149,6 +149,11 @@ fn translate(nodes: &[Block], out: &mut String) -> Result<()> {
                         ));
                     }
                 },
+                "site-logo" if inner.is_empty() => out.push_str(if attrs["isLink"] == false {
+                    "{{siteLogoImage}}"
+                } else {
+                    "{{siteLogo}}"
+                }),
                 "site-title" if inner.is_empty() => out.push_str(if attrs["isLink"] == false {
                     "{{siteTitle}}"
                 } else {

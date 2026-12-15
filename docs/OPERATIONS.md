@@ -108,6 +108,16 @@ Save the `ETag` returned with successful feed and sitemap responses. Revalidate 
 
 The default site uses `WP_DATA_DIR/main.sqlite`. Set `WP_SITE=journal` while running the installation or another CLI command to target `site-journal.sqlite`. One native server serves subsite pages at `/sites/journal/`, including their own login, dashboard, REST paths and themes. The data and cookies are separate, but sites on a shared origin are **not a security boundary for browser code**. Use a different browser origin for untrusted tenants. For opt-in operator grants, site creation, reversible archives, CLI and verified site-set snapshots see [Network administration](NETWORK.md). No implicit cross-site login is available.
 
+## Site logo and icon
+
+1. Upload a public image under **Media** and note its numeric ID. Use a square image of at least 512 × 512 for a site icon. The logo may be rectangular.
+2. In **Settings**, use the recent-image suggestions (up to 100) or type the ID. Zero removes that selection without deleting its image. Only administrators can update these settings. Logo and icon are separate, site-wide selections that survive theme changes.
+3. Check the public site, the REST index and `/favicon.ico`. A custom package can place `{{siteLogo}}` (linked) or `{{siteLogoImage}}` (unlinked) independently of `{{siteLink}}`. The default header displays the logo beside the title. The content block `<!-- wp:site-logo {"width":96,"isLink":false} /-->` preserves image proportions; empty alt text falls back to the site name. Dynamic content links always stay in the same tab.
+
+The authenticated [settings route](https://developer.wordpress.org/rest-api/reference/settings/) reads/writes integers `site_logo` and `site_icon`. Both must reference a local, non-protected public image. A failed update rolls back the entire request, including generated image files. Public `/wp-json/` supplies both IDs, `site_icon_url` and selected `wp:featuredmedia` links. Missing, private or pending images are not advertised. Removing the media itself resets its settings and removes its derivatives.
+
+The icon generates 32/180/192/270-pixel renditions on selection, not on each page view. Their URLs appear in the [corresponding head elements](https://developer.wordpress.org/reference/functions/wp_site_icon/) on public and admin pages. `/favicon.ico` redirects to the 32-pixel image or to the bundled WordPress fallback. Selecting a different icon does not remove earlier public library items. No remote image fetch, automatic cropping, PHP theme-mod synchronization or implicit icon changes from a logo block. See `cargo test --test site_identity`.
+
 ## Media library
 
 Use **Media → Upload** as an author or higher. Files are **public**, even when attached to a draft or private post. Do not use this for confidential material. The administration form uses multipart; REST clients can also send a raw body with its MIME type and a `Content-Disposition: attachment; filename="example.png"` header. The file limit is 10 MiB. See the [WordPress media reference](https://developer.wordpress.org/rest-api/reference/media/).

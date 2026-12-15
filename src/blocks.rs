@@ -94,6 +94,7 @@ const DYNAMIC: &[&str] = &[
     "navigation-submenu",
     "home-link",
     "site-title",
+    "site-logo",
     "site-tagline",
     "post-title",
     "post-date",
@@ -320,6 +321,14 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 self.add(&link(&url, &label))?;
                 if k == "navigation-submenu" {
                     self.render(inner, p, rows, depth)?;
+                }
+            }
+            "site-logo" => {
+                let linked =
+                    !(a["isLink"] == false || a["isLink"] == "false" || a["isLink"] == "0");
+                let logo = crate::media::branding::logo(c, Some(number(&a["width"], 0)), linked)?;
+                if !logo.is_empty() {
+                    s = format!(r#"<div class="wp-block-site-logo">{logo}</div>"#);
                 }
             }
             "site-tagline" => {

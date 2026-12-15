@@ -56,6 +56,7 @@ Start with `themes/examples/fieldnotes.ts` or `themes/examples/afterhours.js`; c
 | `{{content}}` | Required **exactly once**, the server-rendered list or article, including applicable forms |
 | `{{header}}`, `{{footer}}` | Built-in accessible site chrome |
 | `{{siteLink}}`, `{{navigation}}` | Site home anchor and published page anchors |
+| `{{siteLogo}}`, `{{siteLogoImage}}` | [Site identity](OPERATIONS.md#site-logo-and-icon): home-linked logo or just its image; both empty if none |
 | `{{siteTitle}}`, `{{siteDescription}}`, `{{pageTitle}}` | Escaped text |
 | `{{year}}` | UTC year |
 

@@ -1,4 +1,5 @@
 pub(crate) mod binary;
+pub(crate) mod branding;
 use crate::{
     auth::Role,
     data::{Data, esc, slug},

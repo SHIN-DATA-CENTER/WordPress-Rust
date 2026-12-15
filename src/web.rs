@@ -315,6 +315,11 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
             crate::post_access::unlock(&c, &r)
         }
         "/wp-login.php" => crate::accounts::login(&c, &r),
+        "/favicon.ico" if r.read() => media::branding::favicon(&c),
+        "/wp-includes/images/w-logo-gray-white-bg.png" if r.read() => Ok(content(
+            "image/png",
+            include_bytes!("../wp-includes/images/w-logo-gray-white-bg.png").as_slice(),
+        )),
         "/assets/site-style.css" if r.read() => crate::styles::stylesheet(&c),
         p if p.starts_with("/assets/themes/") && r.read() => {
             crate::themes::asset(&c, &p["/assets/themes/".len()..])

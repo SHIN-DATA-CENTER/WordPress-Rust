@@ -96,6 +96,8 @@ const OPTIONS: &[&str] = &[
     "page_for_posts",
     "permalink_structure",
     "blog_public",
+    "site_icon",
+    "site_logo",
     "sticky_posts",
     "upload_url_path",
 ];

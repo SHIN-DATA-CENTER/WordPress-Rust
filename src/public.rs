@@ -88,8 +88,16 @@ fn resource_page(
         ""
     };
     let site_link = format!(r#"<a class="wordmark" href="{root}/">{site}</a>"#);
+    let logo_image = crate::media::branding::logo(c, None, false)?;
+    let site_logo = crate::media::branding::link(c, &logo_image);
+    let icons = crate::media::branding::head(c)?;
+    let identity = if site_logo.is_empty() {
+        site_link.clone()
+    } else {
+        format!(r#"<div class="site-identity">{site_logo}{site_link}</div>"#)
+    };
     let header = format!(
-        r#"<header class="mast">{site_link}<nav aria-label="Pages">{nav}<a href="{root}/feed/">RSS ↗</a></nav></header>"#
+        r#"<header class="mast">{identity}<nav aria-label="Pages">{nav}<a href="{root}/feed/">RSS ↗</a></nav></header>"#
     );
     let footer = format!(
         r#"<footer class="foot"><div><strong>{site}</strong><p>{desc}</p><a href="{root}/wp-admin/">Site admin</a></div>
@@ -104,6 +112,8 @@ fn resource_page(
             footer: &footer,
             navigation: &nav,
             site_link: &site_link,
+            site_logo: &site_logo,
+            site_logo_image: &logo_image,
             site_title: &site,
             description: &desc,
             title: &title,
@@ -112,7 +122,7 @@ fn resource_page(
     let style_link = crate::styles::link(c, &theme.slug)?;
     let page = format!(
         r##"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title}</title><meta name="description" content="{desc}">{robots}
+<title>{title}</title><meta name="description" content="{desc}">{robots}{icons}
 <link href="{root}/assets/style.css" rel="stylesheet"><link rel="alternate" type="application/rss+xml" href="{root}/feed/"><link rel="alternate" type="application/atom+xml" href="{root}/feed/atom/">{comments_feed}<link rel="https://api.w.org/" href="{root}/wp-json/">{alternate_head}{}{style_link}
 </head><body class="site {}"{}><a class="skip" href="#content">Skip to content</a>
 {}

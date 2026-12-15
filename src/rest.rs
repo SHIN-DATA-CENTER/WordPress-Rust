@@ -142,11 +142,11 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
     if namespace {
         return Ok(json!({"namespace":"wp/v2","routes":routes}));
     }
-    Ok(
-        json!({"name":c.opt("blogname","")?,"description":c.opt("blogdescription","")?,"url":c.base,"home":c.base,
+    let mut info = json!({"name":c.opt("blogname","")?,"description":c.opt("blogdescription","")?,"url":c.base,"home":c.base,
         "gmt_offset":c.clock.zone.hours(),"timezone_string":c.clock.zone.name(),"namespaces":["wp/v2"],"authentication":{},"routes":routes,
-        "site_icon":0,"site_icon_url":"","_links":{"help":[{"href":"https://developer.wordpress.org/rest-api/"}]}}),
-    )
+        "_links":{"help":[{"href":"https://developer.wordpress.org/rest-api/"}]}});
+    crate::media::branding::describe(c, &mut info, true)?;
+    Ok(info)
 }
 pub fn settings(c: &Ctx) -> Result<Value> {
     c.require(Role::Administrator)?;
@@ -183,6 +183,7 @@ pub fn settings(c: &Ctx) -> Result<Value> {
     ] {
         result[name] = json!(c.opt(name, "0")? == "1")
     }
+    crate::media::branding::describe(c, &mut result, false)?;
     Ok(result)
 }
 fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
@@ -209,6 +210,9 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                 "default_category" => {
                     let term = terms::get(c.db, "category", d.number(key, 0)?)?;
                     db::set(c.db, key, &term.id.to_string())?;
+                }
+                "site_logo" | "site_icon" => {
+                    crate::media::branding::set(c.db, key, d.number(key, -1)?)?
                 }
                 "primary_navigation" => {
                     let id = d.number(key, 0)?;

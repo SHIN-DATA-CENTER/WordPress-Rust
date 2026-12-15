@@ -74,6 +74,15 @@ const JAPANESE: &[(&str, &str, &str)] = &[
     ("settings", "Settings", "一般設定"),
     ("settings", "Site title", "サイトのタイトル"),
     ("settings", "Tagline", "キャッチフレーズ"),
+    ("settings", "Site logo ID", "サイトロゴの ID"),
+    ("settings", "Site icon ID", "サイトアイコンの ID"),
+    ("settings", "No image", "画像なし"),
+    ("settings", "Media library", "メディアライブラリ"),
+    (
+        "settings",
+        "Choose from recent public images or enter a media ID. Icons must be square and at least 512 × 512 pixels. Use 0 to remove.",
+        "最近の公開画像から選ぶかメディア ID を入力してください。アイコンは 512 × 512 ピクセル以上の正方形です。0 で解除できます。",
+    ),
     ("settings", "Administration email", "管理者メールアドレス"),
     ("settings", "Site timezone", "サイトのタイムゾーン"),
     (
