@@ -93,14 +93,20 @@ fn page_url(url: &str, page: i64) -> String {
     }
 }
 
+pub(crate) fn permalink(c: &Ctx, post: &Post, id: i64) -> Result<String> {
+    let page = page_of(c, post.id, id, page_size(c)?)?;
+    Ok(format!("{}#comment-{id}", page_url(&post.link(c)?, page)))
+}
 pub(super) fn submitted(c: &Ctx, item: &Comment) -> Result<Response> {
-    let url = posts::by_id(c.db, item.post)?.link(c)?;
+    let page = posts::link_preview(c.db, item.post)?;
     if item.status != "approved" {
         // Do not put a guest's email, moderation token or pending ID in URLs.
-        return redirect(&format!("{}#respond", with_arg(&url, "comment_pending=1")));
+        return redirect(&format!(
+            "{}#respond",
+            with_arg(&page.link(c)?, "comment_pending=1")
+        ));
     }
-    let page = page_of(c, item.post, item.id, page_size(c)?)?;
-    redirect(&format!("{}#comment-{}", page_url(&url, page), item.id))
+    redirect(&permalink(c, &page, item.id)?)
 }
 
 struct Entry {

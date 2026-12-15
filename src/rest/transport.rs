@@ -114,7 +114,9 @@ fn filter_key(c: &Ctx, key: &str) -> bool {
     )
 }
 pub(super) fn pagination(c: &Ctx, r: &Http, response: &mut Response) -> Result<()> {
-    if !r.read() {
+    // Don't echo address filters into Link headers, and don't supply a
+    // URL silently dropping that constraint. Totals remain available.
+    if !r.read() || (r.path == "/wp-json/wp/v2/comments" && r.q.has("author_email")) {
         return Ok(());
     }
     let Some(total) = response

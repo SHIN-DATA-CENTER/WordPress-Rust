@@ -13,6 +13,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 
 mod threads;
+pub(crate) use threads::permalink;
 pub use threads::requested_html;
 
 // Approval alone does not make editor notes, reactions, or plugin records
@@ -66,19 +67,75 @@ impl Comment {
         })
     }
     fn json(&self, c: &Ctx, edit: bool) -> Result<Value> {
+        self.representation(c, edit, &crate::rest::Selection::full(false))
+    }
+    fn representation(
+        &self,
+        c: &Ctx,
+        edit: bool,
+        select: &crate::rest::Selection,
+    ) -> Result<Value> {
+        use crate::rest::{Selection, embedded};
         let parent = if edit {
             self.parent
         } else {
             self.public_parent
         };
-        let mut v = json!({"id":self.id,"post":self.post,"parent":parent,"author":self.user,"author_name":self.name,"author_url":self.url,"date":c.clock.zone.local_iso(&self.date)?,"date_gmt":iso(&self.date),
-            "content":{"rendered":posts::render(&self.content)},"link":format!("{}/?p={}#comment-{}",c.base,self.post,self.id),"status":self.status,"type":self.kind,"meta":{},
-            "_links":{"self":[{"href":format!("{}/wp-json/wp/v2/comments/{}",c.base,self.id)}]}});
+        let page = posts::link_preview(c.db, self.post)?;
+        let api = format!("{}/wp-json/wp/v2", c.base);
+        let root = format!("{api}/comments");
+        let url = if self.status == "approved" {
+            threads::permalink(c, &page, self.id)?
+        } else {
+            // No link to an unpublished comment's position.
+            page.link(c)?
+        };
+        let mut value = json!({
+            "id":self.id,"post":self.post,"parent":parent,
+            "author":self.user,"author_name":self.name,"author_url":self.url,
+            "date":c.clock.zone.local_iso(&self.date)?,"date_gmt":iso(&self.date),
+            "content":{"rendered":posts::render(&self.content)},
+            "link":url,"status":self.status,"type":self.kind,"meta":{},
+            "_links":{"self":[{"href":format!("{root}/{}",self.id)}],"collection":[{"href":root}]}
+        });
         if edit {
-            v["author_email"] = json!(self.email);
-            v["content"]["raw"] = json!(self.content)
+            value["author_email"] = json!(self.email);
+            value["content"]["raw"] = json!(self.content);
         }
-        Ok(v)
+        let public = page.status == "publish" && page.unlocked(c) && c.registry.public(&page.kind);
+        if public {
+            let endpoint = posts::endpoint(&page.kind);
+            value["_links"]["up"] = json!([{"href":format!("{api}/{endpoint}/{}",self.post),"post_type":page.kind,"embeddable":true}]);
+            if select.relation("up") {
+                value["_embedded"]["up"] =
+                    json!([page.representation(c, false, &Selection::brief())?]);
+            }
+        }
+        if self.user > 0 && users::public_byline(c, self.user)? {
+            value["_links"]["author"] =
+                json!([{"href":format!("{api}/users/{}",self.user),"embeddable":true}]);
+            if select.relation("author") {
+                let author = users::get(c.db, self.user)?;
+                value["_embedded"]["author"] = json!([embedded("user", author.json(c, false)?)]);
+            }
+        }
+        if public && self.public_parent > 0 {
+            value["_links"]["in-reply-to"] =
+                json!([{"href":format!("{root}/{}",self.public_parent),"embeddable":true}]);
+            if select.relation("in-reply-to") {
+                let parent = get(c.db, self.public_parent)?;
+                value["_embedded"]["in-reply-to"] =
+                    json!([embedded("comment", parent.json(c, false)?)]);
+            }
+        }
+        if public && self.status=="approved" && c.db.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM {DISCUSSION} WHERE comment_parent=? AND comment_post_ID=? AND comment_approved='approved' AND comment_ID<>comment_parent)"),
+            params![self.id,self.post],|r|r.get::<_,bool>(0)
+        )?{
+            // Keep high-fanout collections linked, never recursively materialized.
+            value["_links"]["children"]=json!([{"href":format!("{root}?parent={}",self.id)}]);
+        }
+        Ok(value)
     }
 }
 fn get(db: &Connection, id: i64) -> Result<Comment> {
@@ -102,19 +159,50 @@ pub fn listing(c: &Ctx, q: &Data) -> Result<(i64, Vec<Comment>)> {
         }
     }
     f.any("c.comment_post_ID IN ({})", q.ids("post")?);
-    f.any("c.user_id IN ({})", q.ids("author")?);
-    if q.has("parent") {
-        let check = if q.text("context", "view") == "edit" {
-            "c.comment_parent=?"
-        } else {
-            "coalesce(a.comment_ID,0)=?"
-        };
-        f.one(check, q.number("parent", 0)?)
+    let edit = q.text("context", "view") == "edit";
+    let parent = if edit {
+        "c.comment_parent"
+    } else {
+        "coalesce(a.comment_ID,0)"
+    };
+    for (param, op) in [("parent", "IN"), ("parent_exclude", "NOT IN")] {
+        let values = q
+            .list(param)?
+            .iter()
+            .map(|raw| {
+                raw.parse::<i64>()
+                    .ok()
+                    .filter(|id| *id >= 0)
+                    .ok_or_else(|| Fault::bad("Expected a list of nonnegative parent IDs."))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        f.any(&format!("{parent} {op} ({{}})"), values);
+    }
+    let authors = q.ids("author")?;
+    let exclude = q.ids("author_exclude")?;
+    if !authors.is_empty() || !exclude.is_empty() {
+        c.require(Role::Contributor)?;
+    }
+    f.any("coalesce(c.user_id,0) IN ({})", authors);
+    f.any("coalesce(c.user_id,0) NOT IN ({})", exclude);
+    if q.has("author_email") {
+        c.require(Role::Editor)?;
+        let address = q.text("author_email", "").trim();
+        if !email(address) {
+            return Err(Fault::bad("Invalid author email."));
+        }
+        f.one(
+            "c.comment_author_email=? COLLATE NOCASE",
+            address.to_owned(),
+        );
     }
     if q.has("type") {
         match q.text("type", "") {
             "comment" => f.clause("c.comment_type IN ('', 'comment')"),
-            "pingback" | "trackback" => f.one("c.comment_type=?", q.text("type", "").to_owned()),
+            "pingback" | "trackback" => {
+                c.require(Role::Contributor)?;
+                f.one("c.comment_type=?", q.text("type", "").to_owned());
+            }
             _ => return Err(Fault::bad("Unsupported discussion type.")),
         }
     }
@@ -128,25 +216,47 @@ pub fn listing(c: &Ctx, q: &Data) -> Result<(i64, Vec<Comment>)> {
             c.post_access.unwrap_or(0),
         );
     }
-    let status = q.text("status", "approve");
-    if !matches!(status, "approve" | "approved") || q.text("context", "view") == "edit" {
+    let requested = q.list("status")?;
+    let all = requested.iter().any(|v| v == "all");
+    if all && requested.len() != 1 {
+        return Err(Fault::bad("Do not combine all and individual statuses."));
+    }
+    let mut states = Vec::new();
+    if !all {
+        for raw in requested {
+            let value = status(&raw)?;
+            if !states.contains(&value) {
+                states.push(value);
+            }
+        }
+        if states.is_empty() {
+            states.push("approved");
+        }
+    }
+    if edit || all || states != ["approved"] {
         c.require(Role::Editor)?;
     }
-    if !c.at_least(Role::Editor) || matches!(status, "approve" | "approved") {
-        f.clause("c.comment_approved='approved' AND p.post_status='publish'");
-        f.any("p.post_type IN ({})", c.registry.public_types())
-    } else if status != "all" {
-        f.one("c.comment_approved=?", status.to_owned())
+    if !all {
+        f.any(
+            "c.comment_approved IN ({})",
+            states.iter().copied().map(str::to_owned).collect(),
+        );
+    }
+    if !c.at_least(Role::Editor) || states == ["approved"] {
+        f.clause("p.post_status='publish'");
+        f.any("p.post_type IN ({})", c.registry.public_types());
     }
     let dir = query::direction(q, "desc")?;
-    f.page(
-        c.db,
-        FIELDS,
-        &joined(),
-        &format!("c.comment_date {dir},c.comment_ID {dir}"),
-        Page::new(q)?,
-        Comment::row,
-    )
+    let order = match q.text("orderby", "date_gmt") {
+        "date" | "date_gmt" => format!("c.comment_date {dir},c.comment_ID {dir}"),
+        "id" => format!("c.comment_ID {dir}"),
+        "post" => format!("c.comment_post_ID {dir},c.comment_ID {dir}"),
+        "parent" => format!("{parent} {dir},c.comment_ID {dir}"),
+        "type" => format!("coalesce(nullif(c.comment_type,''),'comment') {dir},c.comment_ID {dir}"),
+        "include" => f.explicit_order("c.comment_ID", q.ids("include")?)?,
+        _ => return Err(Fault::bad("Unsupported comment ordering.")),
+    };
+    f.page(c.db, FIELDS, &joined(), &order, Page::new(q)?, Comment::row)
 }
 fn status(s: &str) -> Result<&'static str> {
     Ok(match s {
@@ -231,6 +341,40 @@ pub fn submit_form(c: &Ctx, r: &Http) -> Result<Response> {
     }
     db::atomic(c.db, || threads::submitted(c, &create(c, &d)?))
 }
+/// Read only routing and authorization fields until visibility is established.
+/// This gate is shared by single-item GET and permission-aware OPTIONS.
+pub(crate) fn can_read(c: &Ctx, id: i64) -> Result<bool> {
+    let row =
+        c.db.query_row(
+            &format!(
+                "SELECT d.comment_approved,p.ID,p.post_type,p.post_status,p.post_author,
+        EXISTS(SELECT 1 FROM post_passwords WHERE post_id=p.ID)
+        FROM {DISCUSSION} d JOIN wp_posts p ON p.ID=d.comment_post_ID WHERE d.comment_ID=?"
+            ),
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    posts::Post {
+                        id: r.get(1)?,
+                        kind: r.get(2)?,
+                        status: r.get(3)?,
+                        author: r.get(4)?,
+                        protected: r.get(5)?,
+                        ..posts::Post::default()
+                    },
+                ))
+            },
+        )
+        .optional()?;
+    Ok(row.is_some_and(|(status, post)| {
+        c.at_least(Role::Editor)
+            || status == "approved"
+                && post.status == "publish"
+                && c.registry.public(&post.kind)
+                && post.unlocked(c)
+    }))
+}
 pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
     if parts.len() > 1 {
         return Err(Fault::not_found());
@@ -238,24 +382,19 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
     let id = parts.first().map(|s| positive(s)).transpose()?;
     let edit = r.q.only("context", &["view", "edit", "embed"], "view")? == "edit";
     if r.read() {
+        let select = crate::rest::Selection::from_query(&r.q)?;
         if edit {
             c.require(Role::Editor)?;
         }
         if let Some(id) = id {
-            let item = get(c.db, id)?;
-            let post = posts::by_id(c.db, item.post)?;
-            if !c.at_least(Role::Editor)
-                && (!post.unlocked(c)
-                    || item.status != "approved"
-                    || post.status != "publish"
-                    || !c.registry.public(&post.kind))
-            {
+            if !can_read(c, id)? {
                 return Err(Fault::not_found());
             }
+            let item = get(c.db, id)?;
             return Ok(ok(r.q.project(crate::rest::contextual(
                 &r.q,
                 "comment",
-                item.json(c, edit)?,
+                item.representation(c, edit, &select)?,
             ))?));
         }
         let (total, list) = listing(c, &r.q)?;
@@ -264,7 +403,13 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
             Page::new(&r.q)?,
             total,
             list.iter()
-                .map(|x| Ok(crate::rest::contextual(&r.q, "comment", x.json(c, edit)?)))
+                .map(|x| {
+                    Ok(crate::rest::contextual(
+                        &r.q,
+                        "comment",
+                        x.representation(c, edit, &select)?,
+                    ))
+                })
                 .collect::<Result<Vec<_>>>()?,
         );
     }

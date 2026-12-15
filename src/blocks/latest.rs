@@ -211,7 +211,7 @@ impl CommentText {
 fn comment_author(c: &Ctx, name: &str, url: &str, id: i64) -> Result<String> {
     let href = if !url.is_empty() && link(url).is_ok() {
         Some(url.to_owned())
-    } else if id > 0 && author::public_byline(c, id)? {
+    } else if id > 0 && crate::users::public_byline(c, id)? {
         let slug: Option<String> =
             c.db.query_row("SELECT user_nicename FROM wp_users WHERE ID=?", [id], |r| {
                 r.get(0)
@@ -294,11 +294,7 @@ impl Renderer<'_, '_> {
                 commenter.trim()
             };
             let author = comment_author(c, name, &row.get::<_, String>(2)?, row.get(3)?)?;
-            let target = literal(&format!(
-                "{}#comment-{}",
-                entry.link(c)?,
-                row.get::<_, i64>(0)?
-            ));
+            let target = literal(&crate::comments::permalink(c, &entry, row.get(0)?)?);
             let page = format!(
                 r#"<a class="wp-block-latest-comments__comment-link" href="{target}">{}</a>"#,
                 title(&entry.title, ja)

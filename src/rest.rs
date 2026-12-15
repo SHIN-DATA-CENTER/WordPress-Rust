@@ -1,6 +1,5 @@
 use crate::{
     auth::Role,
-    comments,
     data::email,
     db,
     error::{Fault, Result},
@@ -11,6 +10,7 @@ use axum::{http::HeaderValue, response::Response};
 use serde_json::{Value, json};
 
 mod batch;
+mod comment_routes;
 mod post_routes;
 mod post_schema;
 mod search;
@@ -80,6 +80,10 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
             .chain(c.registry.taxonomies.keys())
             .map(String::as_str),
     ) {
+        if ep == "comments" {
+            comment_routes::register(c, help, &mut routes);
+            continue;
+        }
         if matches!(ep, "posts" | "pages")
             && let Some(kind) = posts::type_name(ep)
         {
@@ -410,6 +414,9 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     let parts: Vec<_> = tail.split('/').collect();
     let ep = parts[0];
     let rest = &parts[1..];
+    if ep == "comments" {
+        return comment_routes::route(c, r, rest);
+    }
     if matches!(ep, "posts" | "pages")
         && let Some(kind) = posts::type_name(ep)
     {
@@ -478,7 +485,6 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
             if ep == "tags" { "post_tag" } else { "category" },
             rest,
         ),
-        "comments" => comments::route(c, r, rest),
         "users" => users::route(c, r, rest),
         "settings" if rest.is_empty() => {
             if r.read() {

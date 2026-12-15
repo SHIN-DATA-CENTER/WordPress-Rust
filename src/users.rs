@@ -56,6 +56,20 @@ impl User {
         Ok(value)
     }
 }
+pub(crate) fn public_byline(c: &Ctx, id: i64) -> Result<bool> {
+    let mut stmt = c.db.prepare_cached(
+        "SELECT DISTINCT post_type FROM wp_posts p
+        WHERE p.post_author=? AND p.post_status='publish'
+        AND NOT EXISTS(SELECT 1 FROM post_passwords WHERE post_id=p.ID)",
+    )?;
+    let mut rows = stmt.query([id])?;
+    while let Some(row) = rows.next()? {
+        if c.registry.public(&row.get::<_, String>(0)?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 pub fn get(db: &Connection, id: i64) -> Result<User> {
     db.query_row(
         &format!("SELECT {COLUMNS} FROM wp_users WHERE ID=?"),

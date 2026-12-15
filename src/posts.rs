@@ -335,13 +335,25 @@ pub fn by_id(db: &Connection, id: i64) -> Result<Post> {
 pub fn listing(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec<Post>)> {
     listing_select(c, kind, q, COLUMNS, true)
 }
-/// Bound memory when a block only needs a short excerpt, not entire articles.
-pub(crate) fn listing_preview(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec<Post>)> {
-    let columns = COLUMNS.replace(
+fn preview_columns() -> String {
+    COLUMNS.replace(
         "post_content,post_excerpt",
         "substr(post_content,1,4096),substr(post_excerpt,1,2048)",
-    );
-    listing_select(c, kind, q, &columns, false)
+    )
+}
+/// Bound memory when a block only needs a short excerpt, not entire articles.
+pub(crate) fn listing_preview(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec<Post>)> {
+    listing_select(c, kind, q, &preview_columns(), false)
+}
+/// Never materialize multi-megabyte article bodies to compute a comment link.
+pub(crate) fn link_preview(db: &Connection, id: i64) -> Result<Post> {
+    db.prepare_cached(&format!(
+        "SELECT {} FROM wp_posts WHERE ID=?",
+        preview_columns()
+    ))?
+    .query_row([id], Post::row)
+    .optional()?
+    .ok_or_else(Fault::not_found)
 }
 fn listing_select(
     c: &Ctx,
