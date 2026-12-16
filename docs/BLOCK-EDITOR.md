@@ -6,6 +6,17 @@ The original [WordPress 7.2](https://github.com/WordPress/WordPress/tree/7.2) br
 
 [Author and article blocks](AUTHOR-BLOCKS.md) cover public bylines, local initials, previous/next links and approved discussion counts. [Bulk list edits](BULK-ADMIN.md) keep separately saved working copies intact.
 
+## Search and insert existing library images
+
+While editing a post, page, supported custom type or synced pattern as an author with the relevant edit rights, open **Find library images**. Press **Search images** with no terms to browse all public images, twelve per page. The picker only uses the current site's [Media collection](https://developer.wordpress.org/rest-api/reference/media/), never an external image service. Search terms stay outside the post data. New file uploads remain on **Media**.
+
+- **Insert image** adds an unlinked, full-size `core/image` at the end, with the current library alt text. It does not split a paragraph at the caret. Review the alt text before publishing.
+- **Add to gallery** keeps up to 24 choices, including selections on other pages of results. Remove and re-add to change their order. **Insert gallery** requires two or more images; it uses `core/gallery` with nested `core/image` blocks. A changed original URL, a removed item or missing public media stops the insertion rather than adding an incomplete gallery.
+- **Set featured image** is separate from inserting a block. On a post or page the selected ID stays in the side panel even outside the latest 100 pictures. An unrelated save preserves it; choose **None** to remove it. Synced patterns have no such field.
+- Save the post to persist your changes. The gallery selection itself is temporary. Text-only working copies do not store a pending featured-image choice.
+
+Source mode writes the pinned 7.2 [image](../wp-includes/blocks/image/block.json) and [gallery](../wp-includes/blocks/gallery/block.json) comment shapes. In visual mode the picker dispatches through the mounted editor instead of directly replacing its hidden source buffer. The Node tests use the upstream serialization parser and a simulated provider, not a real-browser visual comparison. This is not the complete WordPress media modal, crop UI, caption editor or reorder-by-drag interface.
+
 ## Page Break and More
 
 Migrated posts and pages can use classic `<!--nextpage-->`, `<!--more Read the rest-->` and `<!--noteaser-->` markers or the corresponding serialized [Page Break](https://wordpress.org/documentation/article/page-break-block/) and [More](https://wordpress.org/documentation/article/more-block/) blocks. In the source editor:

@@ -329,6 +329,166 @@
       } finally { busy = false; }
     });
   }
+  const imageFields='id,status,media_type,title,source_url,alt_text,media_details.sizes.thumbnail.source_url';
+  function localImagePath(value){
+    if(typeof value!=='string'||!value)return false;
+    try{
+      const path=new URL(value,location.origin);
+      const base=root+'/wp-content/uploads/';
+      if(path.origin!==location.origin||!/^https?:$/.test(path.protocol)||path.username||path.password||
+         path.search||path.hash||!path.pathname.startsWith(base))return false;
+      const leaf=decodeURIComponent(path.pathname.slice(base.length));
+      return /^[\p{L}\p{N}_-]+\.(?:jpe?g|png|gif|webp)$/iu.test(leaf);
+    }catch{return false;}
+  }
+  function usableImage(item){
+    return Number.isSafeInteger(item?.id)&&item.id>0&&item.status==='inherit'&&
+      item.media_type==='image'&&localImagePath(item.source_url);
+  }
+  const imageLabel=entry=>decode(entry.title?.rendered||'')||'Image #'+entry.id;
+  function featuredChoices(photos,current){
+    const list=[[0,'None'],...photos.map(item=>[item.id,imageLabel(item)])];
+    // A title-only save must not clear a selection outside the first REST page.
+    if(current&&!list.some(([id])=>id===current)){
+      list.push([current,'#'+current+' (keep current image)']);
+    }
+    return select('featured_media','Featured image',list,current);
+  }
+  function imageTools(){
+    return `<details class="image-picker" data-image-picker><summary>Find library images</summary>
+      <p>Search all pages of public images. Inserting adds a block at the end, not at the caret.</p>
+      <div class="actions"><label>Search images<input type="search" data-picture-search maxlength="500"></label>
+      ${button('pictures-search','Search images')}</div>
+      <p role="status" data-picture-status></p>
+      <div data-picture-basket></div><div data-picture-list></div></details>`;
+  }
+  function appendImages(form,items){
+    const images=items.map(item=>({id:item.id,url:item.source_url,alt:item.alt_text||'',sizeSlug:'full',linkDestination:'none'}));
+    if(unmount){
+      if(!unmount.insertImages?.(images))throw new Error('The visual editor is not ready yet. Try again.');
+      return;
+    }
+    const area=form.elements.namedItem('content');
+    const bodyItems=images.map(attrs=>`<!-- wp:image ${JSON.stringify({id:attrs.id,sizeSlug:'full',linkDestination:'none'})} -->
+<figure class="wp-block-image size-full"><img src="${e(attrs.url)}" alt="${e(attrs.alt)}" class="wp-image-${attrs.id}"/></figure>
+<!-- /wp:image -->`).join('\n\n');
+    const body=images.length===1?bodyItems:`<!-- wp:gallery {"linkTo":"none","sizeSlug":"full"} -->
+<figure class="wp-block-gallery has-nested-images columns-default is-cropped">${bodyItems}</figure>
+<!-- /wp:gallery -->`;
+    area.value+=(area.value.trim()?'\n\n':'')+body;
+    area.dispatchEvent(new Event('input',{bubbles:true}));
+    area.focus();
+    area.setSelectionRange(area.value.length,area.value.length);
+  }
+  function imagePicker(form,story){
+    const box=form.querySelector('[data-image-picker]');
+    const search=box.querySelector('[data-picture-search]');
+    const status=box.querySelector('[data-picture-status]');
+    const list=box.querySelector('[data-picture-list]');
+    const featured=story?form.elements.namedItem('featured_media'):null;
+    let page=0,pages=0,query='',busy=false;
+    const available=new Map(),chosen=new Map();
+    const basket=box.querySelector('[data-picture-basket]');
+    const draw=()=>{
+      basket.innerHTML=chosen.size?`<h3>Gallery · ${chosen.size} of 24</h3>
+        <ol>${Array.from(chosen.values(),item=>`<li>${e(imageLabel(item))} · #${item.id}
+          ${button('pictures-remove:'+item.id,'Remove')}</li>`).join('')}</ol>
+        ${chosen.size>1?button('pictures-gallery','Insert gallery'):'<small>Add another image to insert a gallery.</small>'}`:'';
+    };
+    const current=()=>panel.querySelector('#editor')===form&&!form.dataset.busy;
+    const render=item=>{
+      const preview=item.media_details?.sizes?.thumbnail?.source_url;
+      const src=localImagePath(preview)?preview:item.source_url;
+      return `<article><img loading="lazy" src="${e(src)}" alt="${e(item.alt_text)}">
+        <span>${e(imageLabel(item))} · #${item.id}</span>
+        <div class="actions">${button('pictures-append:'+item.id,'Insert image')}
+          ${button('pictures-queue:'+item.id,'Add to gallery')}
+          ${featured?button('pictures-feature:'+item.id,'Set featured image'):''}</div></article>`;
+    };
+    async function run(op,id){
+      if(busy||!current())return;
+      busy=true;
+      list.setAttribute('aria-busy','true');
+      try{
+        if(['pictures-search','pictures-prev','pictures-next'].includes(op)){
+          const target=op==='pictures-search'?1:page+(op==='pictures-next'?1:-1);
+          if(op!=='pictures-search'&&(!page||target<1||target>pages))return;
+          const term=op==='pictures-search'?search.value.trim():query;
+          const filters={status:'inherit',media_type:'image',page:target,per_page:12,_fields:imageFields};
+          if(term)filters.search=term;
+          status.textContent='Searching…';
+          const result=await call(url('media',filters));
+          if(!current())return;
+          query=term;page=target;pages=result.pages||1;
+          available.clear();
+          for(const item of result.data)if(usableImage(item))available.set(item.id,item);
+          status.textContent=available.size?'Images · page '+page+' of '+pages:'No matching images.';
+          list.innerHTML=`<div class="image-results">${Array.from(available.values(),render).join('')}</div>
+             <div class="actions">${page>1?button('pictures-prev','Previous images'):''}
+               ${page<pages?button('pictures-next','Next images'):''}</div>`;
+          return;
+        }
+        if(op==='pictures-remove'){
+          chosen.delete(Number(id));draw();
+          status.textContent='Selected images: '+chosen.size;return;
+        }
+        if(op==='pictures-gallery'){
+          if(chosen.size<2)return;
+          const batch=Array.from(chosen.values());
+          const live=await get(url('media',{status:'inherit',media_type:'image',per_page:batch.length,
+            include:batch.map(item=>item.id).join(','),_fields:imageFields}));
+          if(!current())return;
+          const byId=new Map(live.filter(usableImage).map(item=>[item.id,item]));
+          if(batch.some(item=>byId.get(item.id)?.source_url!==item.source_url)){
+            status.textContent='An image changed or is no longer public. Remove it and search again.';
+            return;
+          }
+          appendImages(form,batch.map(item=>byId.get(item.id)));
+          chosen.clear();draw();status.textContent='Gallery inserted. Save to keep it.';return;
+        }
+        const selected=available.get(Number(id));
+        if(op==='pictures-queue'&&selected){
+          if(chosen.has(selected.id)){status.textContent='Already in the gallery.';return;}
+          if(chosen.size>=24){status.textContent='Choose up to 24 images per gallery.';return;}
+          chosen.set(selected.id,selected);draw();
+          status.textContent='Selected images: '+chosen.size;return;
+        }
+        if(!selected||!['pictures-append','pictures-feature'].includes(op))return;
+        const item=await get(url('media/'+selected.id,{_fields:imageFields}));
+        if(!current())return;
+        if(!usableImage(item)||item.id!==selected.id||item.source_url!==selected.source_url){
+          available.delete(selected.id);
+          status.textContent='Image changed or is no longer public. Search again.';
+          return;
+        }
+        if(op==='pictures-append'){
+          appendImages(form,[item]);
+          status.textContent='Image inserted. Save to keep it.';
+        }else if(featured){
+          if(!Array.from(featured.options).some(entry=>entry.value===String(item.id))){
+            const added=document.createElement('option');
+            added.value=String(item.id);added.textContent=imageLabel(item);featured.add(added);
+          }
+          featured.value=String(item.id);
+          featured.dispatchEvent(new Event('change',{bubbles:true}));
+          status.textContent='Featured image selected. Save to keep it.';
+        }
+      }catch(err){
+        status.textContent='Could not use this image. Check the library and try again.';
+        throw err;
+      }finally{
+        busy=false;
+        list.setAttribute('aria-busy','false');
+      }
+    }
+    search.addEventListener('keydown',event=>{
+      if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229){
+        event.preventDefault();
+        act(()=>run('pictures-search'));
+      }
+    });
+    return run;
+  }
   let editorBundle, unmount;
   function loadEditor(){
     if (!editorBundle) editorBundle = new Promise((resolve,reject) => {
@@ -468,7 +628,9 @@
     let copy=initialCopy, unresolved=!!copy, pending, closed=false, conflict=false, dirty=false;
     let previous=JSON.stringify(snapshot());
     const ask = event => {if(dirty){event.preventDefault();event.returnValue=true;}};
-    const changed = event => {if(!event?.target?.matches?.('[data-menu-field]')) dirty=true;};
+    const changed = event => {
+      if(!event?.target?.matches?.('[data-menu-field]')&&!event?.target?.matches?.('[data-picture-search]')) dirty=true;
+    };
     form.addEventListener('input',changed);
     form.addEventListener('change',changed);
     // Match core/editor/save on the editor form, not elsewhere in wp-admin.
@@ -671,17 +833,19 @@
     const taxKeys=definition.taxonomies.filter(k=>!['category','post_tag'].includes(k));
     const menu = type==='wp_navigation';
     const id = Number(params.get('post')) || 0;
-    const [p,categories,allTags,revisions,photos,copies,patterns,targets,library] = await Promise.all([
+    const [p,categories,allTags,revisions,images,copies,patterns,targets,library] = await Promise.all([
       id ? get(endpoint+'/'+id+'?context=edit') : {},
       type === 'post' ? get('categories?per_page=100') : [],
       type === 'post' ? get('tags?per_page=100') : [],
       id ? get(endpoint+'/'+id+'/revisions?per_page=20&_fields=id,date,title') : [],
-      canPublish && !menu ? get('media?per_page=100&media_type=image&_fields=id,title,source_url,alt_text') : [],
+      canPublish && !menu ? get('media?per_page=100&status=inherit&media_type=image&_fields='+imageFields) : [],
       id ? get(endpoint+'/'+id+'/autosaves') : [],
       canEdit && story ? get('blocks?per_page=100&status=publish&_fields=id,title') : [],
       menu ? get('pages?status=publish&per_page=100&_fields=id,title') : [],
       story && canWrite ? get('block-patterns/patterns?_fields=name,title,content,inserter').catch(()=>[]) : []
     ]);
+    const photos=images.filter(usableImage);
+    const currentImage=Number(p.featured_media)||0;
     const extraTaxes=await Promise.all(taxKeys.map(async key=>{
       const tax=await get('taxonomies/'+encodeURIComponent(key));
       const terms=await get(tax.rest_base+'?per_page=100');
@@ -706,7 +870,7 @@
       <div class="editor-grid"><div class="card">
       ${input('title','Title',p.title?.raw,'text','maxlength="4096"')}
       <div class="actions insert-tools">${controls}</div>
-      ${menu ? menuTools() : ''}
+      ${menu ? menuTools() : canPublish ? imageTools() : ''}
       <div class="wpr-editor" hidden></div>
       ${textarea('content',menu?'Menu · navigation block markup':'Content · blocks, HTML or plain text',p.content?.raw,17)}
       ${supportsNotes?(p.wpr_footnotes_unavailable?'<p>Imported footnote data needs review. No notes will be overwritten.</p>':noteTools()):''}
@@ -720,7 +884,7 @@
       ${input('date','Publish date ('+document.body.dataset.timezone+')',p.date || '','datetime-local','step="1"')}
       ${story ? select('comment_status','Comments',[['open','Open'],['closed','Closed']],p.comment_status || (type === 'page'?'closed':'open')):''}
       ${type === 'page' ? input('parent','Parent page ID',p.parent || 0,'number','min="0"') + input('menu_order','Menu order',p.menu_order || 0,'number'):''}
-      ${canPublish && story ? select('featured_media','Featured image',[[0,'None'],...photos.map(a=>[a.id,decode(a.title.rendered)])],p.featured_media || 0) : ''}
+      ${canPublish && story ? featuredChoices(photos,currentImage) : ''}
       ${checks('categories','Categories',categories,p.categories || [])}${checks('tags','Tags',allTags,p.tags || [])}
       ${extraTaxes.map(({key,tax,terms})=>checks(key,tax.name,terms,p[key]||[])).join('')}
       ${customFields(definition,p)}
@@ -729,6 +893,7 @@
       ${revisions.length ? '<h2>Revisions</h2>'+table(['Title','Saved',''],revisions.map(v=>row([e(v.title.raw),e(shortDate(v.date)),button('compare:'+v.id,'Compare')+' '+button('restore:'+v.id,'Restore')]))) : ''}
       <section id="comparison" tabindex="-1" hidden></section>`;
     const form=panel.querySelector('#editor');
+    const pictures=canPublish&&!menu?imagePicker(form,story):null;
     const notes=supportsNotes&&!p.wpr_footnotes_unavailable?footnoteEditor(form,p):null;
     const copiesApi=workingCopies(form,endpoint,p,copies[0],notes);
     submit('#editor',async (d,form) => {
@@ -752,6 +917,7 @@
       // Do not reinterpret unchanged timestamps during a DST fold.
       if (!d.date || d.date === p.date) delete d.date;
       if (d.template === assigned) delete d.template;
+      if (Number(d.featured_media)===currentImage) delete d.featured_media;
       const saved=(await call(endpoint+(id?'/'+id:''),d)).data;
       copiesApi.stop();
       params.set('post',saved.id);
@@ -765,6 +931,7 @@
       if(op==='note-remove'&&notes)return notes.remove();
       if(op==='preview-text'&&story) return previewText(form,type,id,id?p.version:0,notes);
       if(op==='visual') return visualMode(photos);
+      if(op.startsWith('pictures-')&&pictures)return pictures(op,rid);
       if(op==='compare') return copiesApi.compare(rid);
       if(op==='close-compare') {panel.querySelector('#comparison').hidden=true; return;}
       if(op==='recover') return copiesApi.recover();

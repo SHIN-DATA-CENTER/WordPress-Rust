@@ -272,3 +272,139 @@ async fn attachment_index_filters_and_permissions_use_native_file_policy() {
             .expect(400);
     }
 }
+
+#[tokio::test]
+async fn picker_find_and_insert_across_the_first_hundred_public_images() {
+    let s = Site::new(true);
+    let a = s.admin().await;
+    let original = image(&s, &a, "old-library-photo", 360, 240).await;
+    let id = original["id"].as_i64().unwrap();
+    let newer = image(&s, &a, "new-library-photo", 24, 24).await;
+    let other = newer["id"].as_i64().unwrap();
+    let fields =
+        "id,status,media_type,title,source_url,alt_text,media_details.sizes.thumbnail.source_url";
+    let post = s
+        .api(
+            &a,
+            "POST",
+            "posts",
+            json!({
+                "title":"Keep the photo","featured_media":id,"status":"publish"
+            }),
+        )
+        .await
+        .expect(201)
+        .json();
+    let post_route = format!("posts/{}", post["id"]);
+    // All writes use the attachment endpoint, including the images that push
+    // the feature off the initial screen. Do not seed incomplete DB rows.
+    for i in 0..99 {
+        image(&s, &a, &format!("unrelated-{i}"), 4, 4).await;
+    }
+    let filters = format!("status=inherit&media_type=image&_fields={fields}");
+    let first = s
+        .api(
+            &a,
+            "GET",
+            &format!("media?per_page=100&{filters}"),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(first.expect(200).headers["x-wp-total"], "101");
+    assert_eq!(first.headers["x-wp-totalpages"], "2");
+    assert!(
+        !first
+            .json()
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == id)
+    );
+    let second = read(&s, &a, &format!("media?per_page=12&page=9&{filters}")).await;
+    assert!(second.as_array().unwrap().iter().any(|r| r["id"] == id));
+    let matched = read(
+        &s,
+        &a,
+        &format!("media?per_page=12&search=old-library-photo&{filters}"),
+    )
+    .await;
+    assert_eq!(matched.as_array().unwrap().len(), 1);
+    assert_eq!(matched[0]["status"], "inherit");
+    assert_eq!(matched[0]["media_type"], "image");
+    assert_eq!(matched[0]["alt_text"], "Blue");
+    assert!(
+        matched[0]["media_details"]["sizes"]["thumbnail"]["source_url"]
+            .as_str()
+            .unwrap()
+            .contains("/wp-content/uploads/")
+    );
+    let original_url = original["source_url"].as_str().unwrap();
+    assert_eq!(matched[0]["source_url"], original_url);
+    let fetch = format!("media?per_page=2&include={id},{other}&{filters}");
+    let two = read(&s, &a, &fetch).await;
+    assert_eq!(two.as_array().unwrap().len(), 2);
+    let edited = s
+        .api(
+            &a,
+            "POST",
+            &post_route,
+            json!({
+                "title":"Still attached","version":post["version"]
+            }),
+        )
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(edited["featured_media"], id);
+    let markup = |item: &Value| {
+        format!(
+            "<!-- wp:image {{\"id\":{},\"sizeSlug\":\"full\",\"linkDestination\":\"none\"}} -->\n<figure class=\"wp-block-image size-full\"><img src=\"{}\" alt=\"Blue\" class=\"wp-image-{}\"/></figure>\n<!-- /wp:image -->",
+            item["id"],
+            item["source_url"].as_str().unwrap(),
+            item["id"]
+        )
+    };
+    let gallery = format!(
+        "<!-- wp:gallery {{\"linkTo\":\"none\",\"sizeSlug\":\"full\"}} -->\n<figure class=\"wp-block-gallery has-nested-images columns-default is-cropped\">{}\n\n{}</figure>\n<!-- /wp:gallery -->",
+        markup(&original),
+        markup(&newer)
+    );
+    let changed = s
+        .api(
+            &a,
+            "POST",
+            &post_route,
+            json!({
+                "version":edited["version"],"featured_media":other,"content":gallery
+            }),
+        )
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(changed["featured_media"], other);
+    let html = changed["content"]["rendered"].as_str().unwrap();
+    assert!(html.contains("wp-block-gallery") && html.contains("alt=\"Blue\""));
+    assert!(
+        html.find(original_url).unwrap()
+            < html.find(newer["source_url"].as_str().unwrap()).unwrap()
+    );
+    assert_eq!(
+        read(&s, &a, &format!("{post_route}?context=edit")).await["content"]["raw"],
+        gallery
+    );
+    // Simulate another editor removing one selected asset in this disposable site.
+    s.api(
+        &a,
+        "DELETE",
+        &format!("media/{id}?force=true&version={}", original["version"]),
+        Value::Null,
+    )
+    .await
+    .expect(200);
+    let remaining = read(&s, &a, &fetch).await;
+    assert_eq!(remaining.as_array().unwrap().len(), 1);
+    assert_eq!(remaining[0]["id"], other);
+    s.visit(original_url.strip_prefix(BASE).unwrap())
+        .await
+        .expect(404);
+}

@@ -32,11 +32,22 @@
   };
   const supported = items => items.every(block =>
     block.isValid && names.includes(block.name) && supported(block.innerBlocks));
-  function InsertButtons({photos}){
+  function InsertButtons({photos,commands}){
     const [index,choose] = useState(0);
     const image=photos[index];
     const { insertBlocks } = wp.data.useDispatch(blockEditor.store);
     const { getBlockCount } = wp.data.useSelect(blockEditor.store);
+    // Dispatch through the mounted provider. Writing to the source textarea
+    // here would be overwritten by the next React commit.
+    element.useLayoutEffect(()=>{
+      commands.insertImages=items=>{
+        const images=items.map(attrs=>blocks.createBlock('core/image',attrs));
+        const next=images.length===1?images[0]:blocks.createBlock('core/gallery',{linkTo:'none',sizeSlug:'full'},images);
+        insertBlocks([next],getBlockCount(),'');
+        return true;
+      };
+      return ()=>{delete commands.insertImages;};
+    },[commands,getBlockCount,insertBlocks]);
     const add = (kind, label, attr, inner) => h('button', {
       type:'button', className:'outline', onClick:() => insertBlocks([blocks.createBlock(kind, attr, inner)], getBlockCount(), '')
     }, label);
@@ -49,7 +60,7 @@
             photos.map((item,i)=>h('option',{key:item.id,value:i},item.title.rendered || 'Image '+item.id))),
           image && add('core/image','+ Image',{id:image.id,url:image.source_url,alt:image.alt_text || '',sizeSlug:'full',linkDestination:'none'}));
   }
-  function Editor({initial, area, photos}) {
+  function Editor({initial, area, photos, commands}) {
     const [value, change] = useState(initial);
     // Do not serialize from inside a Redux subscriber. WordPress save filters
     // may read other stores, so update the source only after React commits.
@@ -61,7 +72,7 @@
     }, [area, initial, value]);
     return h(SlotFillProvider, null,
       h(BlockEditorProvider, {value, onInput:change, onChange:change, settings},
-        h(InsertButtons,{photos}),
+        h(InsertButtons,{photos,commands}),
         h('div',{className:'wpr-toolbar'},h(BlockToolbar)),
         h('div',{className:'wpr-canvas editor-styles-wrapper'},
           h(BlockTools,null,h(WritingFlow,null,h(ObserveTyping,null,h(BlockList))))),
@@ -86,7 +97,8 @@
       }
     } else value = [blocks.createBlock('core/paragraph')];
     const renderRoot = createRoot(container);
-    renderRoot.render(h(Boundary,{report},h(Editor,{initial:value,area,photos})));
-    return () => renderRoot.unmount();
+    const close=()=>renderRoot.unmount();
+    renderRoot.render(h(Boundary,{report},h(Editor,{initial:value,area,photos,commands:close})));
+    return close;
   };
 })();

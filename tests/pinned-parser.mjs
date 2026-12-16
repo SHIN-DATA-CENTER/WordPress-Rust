@@ -13,6 +13,13 @@ const window = {};
 runInNewContext(source, {window}, {filename:filename.pathname,timeout:2000,
   contextCodeGeneration:{strings:false,wasm:false}});
 
+export function parseImage(markup,kind='core/image') {
+  const parsed=window.wp.blockSerializationDefaultParser.parse(markup);
+  assert.equal(parsed.length,1);
+  assert.equal(parsed[0].blockName,kind);
+  return parsed[0];
+}
+
 export function parseStarter(starter) {
   const parsed = window.wp.blockSerializationDefaultParser.parse(starter.content);
   const blocks = Array.from(parsed).filter(block => {

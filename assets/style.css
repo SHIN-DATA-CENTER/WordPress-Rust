@@ -293,6 +293,21 @@ td button,.photos button {padding:.35rem .55rem;font-size:.85rem}
 .insert-tools {align-items:end; flex-wrap:wrap}
 .insert-tools label {margin:0;max-width:16rem}
 .insert-tools select {text-overflow:ellipsis}
+.image-picker {border:1px solid var(--rule);border-radius:.5rem;padding:.9rem}
+.image-picker summary {cursor:pointer;font-weight:600}
+.image-picker [role=status] {font-size:.9rem;color:var(--muted)}
+.image-results {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(13rem,100%),1fr));gap:.9rem;margin-bottom:1rem}
+.image-results article {display:grid;gap:.65rem;align-content:start;overflow-wrap:anywhere}
+.image-results img {height:7.5rem;width:100%;object-fit:contain;background:var(--paper)}
+.image-results .actions {gap:.4rem}
+.image-results button {font-size:.84rem}
+.image-picker [aria-busy=true] {opacity:.7}
+.image-picker li {overflow-wrap:anywhere;margin-bottom:.4rem}
+.image-picker [data-picture-basket] button {padding:.25rem .5rem;font-size:.8rem}
+.image-picker [data-picture-basket]:not(:empty) {padding:.85rem 0;border-block:1px solid var(--rule);margin-bottom:1rem}
+.prose .wp-block-gallery.has-nested-images.columns-default {display:grid;gap:.65rem;grid-template-columns:repeat(auto-fit,minmax(min(11rem,100%),1fr));margin-inline:0}
+.prose .wp-block-gallery.has-nested-images.columns-default > .wp-block-image {margin:0}
+.prose .wp-block-gallery.has-nested-images.columns-default.is-cropped > .wp-block-image img {display:block;width:100%;height:100%;object-fit:cover}
 .recovery {margin-bottom:1.2rem;border-left:.35rem solid var(--accent)}
 #comparison pre {white-space:pre-wrap;overflow-wrap:anywhere;min-width:14rem;max-height:24rem;overflow:auto}
 .mast nav ul {padding:0;margin:0;display:flex;flex-wrap:wrap;gap:1rem;list-style:none}

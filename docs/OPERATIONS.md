@@ -219,6 +219,8 @@ The icon generates 32/180/192/270-pixel renditions on selection, not on each pag
 
 ## Media library
 
+The editor can [search the public image library](BLOCK-EDITOR.md#search-and-insert-existing-library-images) across pages, insert an image or ordered gallery and select a featured image without leaving the post. A title-only edit preserves an existing featured ID even when absent from the first hundred results.
+
 Use **Media → Upload** as an author or higher. Files are **public**, even when attached to a draft or private post. Do not use this for confidential material. The administration form uses multipart; REST clients can also send a raw body with its MIME type and a `Content-Disposition: attachment; filename="example.png"` header. The file limit is 10 MiB. See the [WordPress media reference](https://developer.wordpress.org/rest-api/reference/media/).
 
 | Files | Handling |
