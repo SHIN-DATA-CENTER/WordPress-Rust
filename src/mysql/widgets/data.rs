@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 #[derive(Debug)]
 pub(super) enum Field<'a> {
     Scalar(&'a str),
+    Flag(&'a str),
     Array(BTreeMap<&'a str, Field<'a>>),
     Null,
 }
@@ -18,7 +19,7 @@ impl<'a> Field<'a> {
     }
     pub fn text(&self) -> Option<&'a str> {
         match self {
-            Self::Scalar(s) => Some(s),
+            Self::Scalar(s) | Self::Flag(s) => Some(s),
             _ => None,
         }
     }
@@ -38,6 +39,23 @@ pub(super) fn parse(input: &str) -> Option<Field<'_>> {
     let result = reader.value(0)?;
     (reader.remaining.is_empty() && result.fields().is_some()).then_some(result)
 }
+// The settings projection accepts an integer or canonical decimal string,
+// never a boolean, object, class, reference, nested value or duplicate key.
+pub(in crate::mysql) fn logo(input: &str) -> Result<Option<&str>, ()> {
+    let fields = parse(input).ok_or(())?;
+    match fields.get("custom_logo") {
+        None => Ok(None),
+        Some(Field::Scalar(id))
+            if id
+                .parse::<i64>()
+                .is_ok_and(|n| n >= 0 && n.to_string() == *id) =>
+        {
+            Ok(Some(*id))
+        }
+        Some(_) => Err(()),
+    }
+}
+
 struct Reader<'a> {
     remaining: &'a str,
     budget: usize,
@@ -92,7 +110,7 @@ impl<'a> Reader<'a> {
             b'b' => {
                 self.take("b:")?;
                 let raw = self.digits(';')?;
-                matches!(raw, "0" | "1").then_some(Field::Scalar(raw))
+                matches!(raw, "0" | "1").then_some(Field::Flag(raw))
             }
             b'a' => {
                 self.take("a:")?;

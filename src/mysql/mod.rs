@@ -29,6 +29,8 @@ pub struct Report {
     pub network_referenced_users: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blog_plan_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_logo_source: Option<&'static str>,
     pub content: wxr::Report,
     pub core_rows: usize,
     pub ignored_inserts: usize,
@@ -525,6 +527,7 @@ fn settings_values<'a>(
             }
             "default_post_format" if matches!(val, "0" | "standard") => Some("0".into()),
             "default_post_format" if crate::posts::FORMATS.contains(&val) => Some(val.into()),
+            "site_logo" | "site_icon" if val.is_empty() => None,
             "site_logo" | "site_icon" if val == "0" => Some(val.into()),
             "site_logo" | "site_icon" => {
                 if let Some(id) = mapped(db, source, "post", val)?
@@ -671,6 +674,9 @@ fn source_options<'a>(
             ));
         }
     }
+    if let Some(id) = dump.legacy_logo.as_deref() {
+        opts.entry("site_logo").or_insert(id);
+    }
     let source = source_url
         .or_else(|| opts.get("home").copied())
         .or_else(|| opts.get("siteurl").copied())
@@ -699,6 +705,7 @@ fn selected(
     source_url: Option<&str>,
     links: bool,
     blog: Option<u32>,
+    settings: bool,
 ) -> Result<Dump> {
     if let Some(id) = blog {
         if source_url.is_some() {
@@ -706,7 +713,9 @@ fn selected(
                 "Do not override an explicitly selected network site's source URL.",
             ));
         }
-        sql::network::select(sql, prefix, id, links)
+        sql::network::select(sql, prefix, id, links, settings)
+    } else if settings {
+        sql::read_for_settings(sql, prefix, links)
     } else if links {
         sql::read_for_links(sql, prefix)
     } else {
@@ -719,7 +728,7 @@ pub(crate) fn discussion_input(
     source_url: Option<&str>,
     blog: Option<u32>,
 ) -> Result<(String, Option<crate::clock::Zone>)> {
-    let dump = selected(sql, prefix, source_url, false, blog)?;
+    let dump = selected(sql, prefix, source_url, false, blog, false)?;
     let (opts, source) = source_options(&dump, source_url)?;
     let posts = keyed(dump.rows("posts"), "id")?;
     for row in dump.rows("comments") {
@@ -768,7 +777,7 @@ pub(crate) fn audit_source(
     check_settings: bool,
     blog: Option<u32>,
 ) -> Result<AuditInput> {
-    let dump = selected(sql, prefix, source_url, permalinks, blog)?;
+    let dump = selected(sql, prefix, source_url, permalinks, blog, check_settings)?;
     let (opts, source) = source_options(&dump, source_url)?;
     let mut report = Report::default();
     let xml = to_wxr(&dump, source, &opts, &mut report, permalinks)?;
@@ -846,7 +855,7 @@ pub(crate) fn redirect_input(
     source_url: Option<&str>,
     blog: Option<u32>,
 ) -> Result<crate::legacy_links::Input> {
-    let dump = selected(sql, prefix, source_url, true, blog)?;
+    let dump = selected(sql, prefix, source_url, true, blog, false)?;
     let (opts, source) = source_options(&dump, source_url)?;
     let xml = to_wxr(&dump, source, &opts, &mut Report::default(), true)?;
     wxr::redirect_input(&xml)
@@ -869,8 +878,10 @@ fn import_selected(
         options.source_url,
         options.source_permalinks,
         blog,
+        options.settings,
     )?;
     let mut report = Report {
+        site_logo_source: dump.legacy_logo.as_ref().map(|_| "theme_mods"),
         network_referenced_users: blog.map(|_| dump.rows("users").len()),
         core_rows: dump.rows,
         ignored_inserts: dump.ignored_inserts,

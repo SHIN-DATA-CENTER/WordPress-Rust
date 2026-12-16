@@ -1,5 +1,6 @@
 //! A bounded reader of *data literals*, not an SQL interpreter. No source text
 //! is ever passed to SQLite or to a shell. See docs/MYSQL-IMPORT.md.
+mod logo;
 pub(super) mod network;
 use crate::{
     error::{Fault, Result},
@@ -70,6 +71,8 @@ pub(super) struct Dump {
     pub ignored_inserts: usize,
     pub ignored_statements: usize,
     pub discarded_options: usize,
+    // Selected, canonical ID; empty means a logo hint failed review.
+    pub legacy_logo: Option<String>,
     pub rows: usize,
     pub network_blog: Option<u32>,
 }
@@ -303,6 +306,7 @@ impl Reader<'_> {
         prefix: &str,
         mut inventory: Option<&mut Mysql>,
         widgets: bool,
+        mut logos: Option<&mut logo::Source>,
     ) -> Result<()> {
         if !self.word()?.eq_ignore_ascii_case("INTO") {
             return Err(self.error());
@@ -448,6 +452,11 @@ impl Reader<'_> {
             } else {
                 !OPTIONS.contains(&row.text("option_name"))
             };
+            if name == "options"
+                && let Some(ref mut source) = logos
+            {
+                source.visit(&row);
+            }
             if name == "options" && excluded {
                 dump.discarded_options += 1;
                 if let Some(info) = inventory.as_deref_mut()
@@ -479,13 +488,16 @@ pub(super) fn read(input: &str, prefix: &str) -> Result<Dump> {
     read_mode(input, prefix, None)
 }
 pub(super) fn read_mode(input: &str, prefix: &str, inventory: Option<&mut Mysql>) -> Result<Dump> {
-    project(input, prefix, inventory, false, false, None)
+    project(input, prefix, inventory, false, false, false, None)
 }
 pub(super) fn read_widgets(input: &str, prefix: &str) -> Result<Dump> {
-    project(input, prefix, None, true, false, None)
+    project(input, prefix, None, true, false, false, None)
 }
 pub(super) fn read_for_links(input: &str, prefix: &str) -> Result<Dump> {
-    project(input, prefix, None, false, true, None)
+    project(input, prefix, None, false, true, false, None)
+}
+pub(super) fn read_for_settings(input: &str, prefix: &str, links: bool) -> Result<Dump> {
+    project(input, prefix, None, false, links, true, None)
 }
 fn project(
     input: &str,
@@ -493,6 +505,7 @@ fn project(
     mut inventory: Option<&mut Mysql>,
     widgets: bool,
     source_links: bool,
+    settings: bool,
     network: Option<network::Scope<'_>>,
 ) -> Result<Dump> {
     if input.len() as u64 > FILE_LIMIT
@@ -513,6 +526,7 @@ fn project(
         at: 0,
     };
     let mut dump = Dump::default();
+    let mut logos = settings.then(logo::Source::default);
     reader.space()?;
     while reader.current().is_some() {
         if reader.take(b';') {
@@ -520,7 +534,13 @@ fn project(
             continue;
         }
         match reader.word()?.to_ascii_uppercase().as_str() {
-            "INSERT" => reader.insert(&mut dump, prefix, inventory.as_deref_mut(), widgets)?,
+            "INSERT" => reader.insert(
+                &mut dump,
+                prefix,
+                inventory.as_deref_mut(),
+                widgets,
+                logos.as_mut(),
+            )?,
             "SET" | "LOCK" | "UNLOCK" | "DROP" | "ALTER" | "CREATE" | "START" | "COMMIT"
             | "BEGIN" => {
                 reader.skip_statement()?;
@@ -538,6 +558,7 @@ fn project(
             "No WordPress posts found for this table prefix.",
         ));
     }
+    dump.legacy_logo = logos.and_then(logo::Source::resolve);
     Ok(dump)
 }
 #[cfg(test)]

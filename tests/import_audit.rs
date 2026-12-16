@@ -350,6 +350,103 @@ fn reply_identity_type_and_time_are_checked_without_ever_reporting_saved_values(
 }
 
 #[test]
+fn mysql_projected_theme_logo_is_reviewed_opt_in_order_independent_and_audited() {
+    use serde_json::json;
+    use wordpress_rust::db;
+    let input = r#"INSERT INTO wp_options(option_value,option_name) VALUES ('https://canary.example.test','home'),
+      ('a:2:{s:11:"custom_logo";s:2:"12";s:7:"private";s:6:"Canary";}','theme_mods_current'),
+      ('a:1:{s:11:"custom_logo";i:99;}','theme_mods_other'),
+      ('current','stylesheet');
+    INSERT INTO wp_posts(ID,post_type,post_status,post_password,post_name,post_title,post_date_gmt) VALUES(12,'attachment','inherit','','logo','Canary logo','2026-03-14 10:20:30');
+    INSERT INTO wp_postmeta(post_id,meta_key,meta_value) VALUES(12,'_wp_attached_file','logo.png');"#;
+    let site = Site::new(true);
+    let folder = site.temp.path();
+    let db = site.db();
+    fs::create_dir(folder.join("img")).unwrap();
+    image::DynamicImage::new_rgb8(100, 37)
+        .save(folder.join("img/logo.png"))
+        .unwrap();
+    fs::write(folder.join("logo.sql"), input).unwrap();
+    let plain = run(
+        &site,
+        &["import-mysql", "logo.sql", "--uploads", "img", "--dry-run"],
+        true,
+    );
+    assert!(plain.get("site_logo_source").is_none());
+    let import = [
+        "import-mysql",
+        "logo.sql",
+        "--uploads",
+        "img",
+        "--settings",
+        "--dry-run",
+    ];
+    let report = run(&site, &import, true);
+    assert_eq!(report["site_logo_source"], "theme_mods");
+    assert!(
+        report["applied_settings"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("site_logo"))
+    );
+    assert_eq!(db::opt(&db, "site_logo", "0").unwrap(), "0");
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM wp_posts", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    let missing = run(
+        &site,
+        &["import-mysql", "logo.sql", "--settings", "--dry-run"],
+        true,
+    );
+    assert!(
+        missing["unsupported_settings"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("site_logo"))
+    );
+    let explicit = format!(
+        "{input} INSERT INTO wp_options(option_name,option_value) VALUES ('site_logo','0');"
+    );
+    fs::write(folder.join("logo.sql"), explicit).unwrap();
+    let report = run(&site, &import, true);
+    assert!(report.get("site_logo_source").is_none());
+    fs::write(
+        folder.join("logo.sql"),
+        input.replace(r#"s:2:"12";"#, "b:1;"),
+    )
+    .unwrap();
+    let ambiguous = run(&site, &import, true);
+    assert!(
+        ambiguous["unsupported_settings"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("site_logo"))
+    );
+    fs::write(folder.join("logo.sql"), input).unwrap();
+    run(&site, &import[..5], true);
+    assert_eq!(db::opt(&db, "site_logo", "0").unwrap(), "12");
+    assert_ne!(db::opt(&db, "stylesheet", "paper").unwrap(), "current");
+    assert_eq!(db.query_row("SELECT count(*) FROM wp_options WHERE option_name LIKE 'theme_mods_%' OR option_value LIKE '%Canary%'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    let args = [
+        "audit-import",
+        "mysql",
+        "logo.sql",
+        "--uploads",
+        "img",
+        "--settings",
+        "--strict",
+    ];
+    let verified = run(&site, &args, true);
+    assert_eq!(verified["checks"]["sql_history"]["checked_options"], 1);
+    db::set(&db, "site_logo", "0").unwrap();
+    let drift = run(&site, &args, false);
+    assert_eq!(drift["checks"]["differences"]["option_changes"], 1);
+    assert_eq!(db::opt(&db, "site_logo", "0").unwrap(), "0");
+}
+
+#[test]
 fn active_site_icon_sizes_are_checked_as_expected_outputs_not_regenerated() {
     let site = Site::new(true);
     let root = site.temp.path();

@@ -2,7 +2,7 @@
 //! Never run against the source server. Only a reviewed digest can write,
 //! and the normal MySQL content importer does not consume these settings.
 mod convert;
-mod data;
+pub(super) mod data;
 use self::data::Field;
 use super::sql::{self, Fields};
 use crate::{

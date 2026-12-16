@@ -175,7 +175,13 @@ fn references(dump: &Dump) -> Result<BTreeSet<i64>> {
     Ok(ids)
 }
 
-pub(in crate::mysql) fn select(input: &str, base: &str, blog: u32, links: bool) -> Result<Dump> {
+pub(in crate::mysql) fn select(
+    input: &str,
+    base: &str,
+    blog: u32,
+    links: bool,
+    settings: bool,
+) -> Result<Dump> {
     let prefix = if blog == 1 {
         base.to_owned()
     } else {
@@ -190,13 +196,22 @@ pub(in crate::mysql) fn select(input: &str, base: &str, blog: u32, links: bool) 
         None,
         false,
         links,
+        settings,
         Some(Scope::Site { base, id: blog }),
     )?;
     validate_site(&local, blog)?;
     local.tables.remove("blogs");
     let needed = references(&local)?;
     if !needed.is_empty() {
-        let mut global = project(input, base, None, false, links, Some(Scope::Users(&needed)))?;
+        let mut global = project(
+            input,
+            base,
+            None,
+            false,
+            links,
+            false,
+            Some(Scope::Users(&needed)),
+        )?;
         if global.rows + local.rows > ROW_LIMIT {
             return Err(Fault::bad(
                 "Dump exceeds the row limit including shared tables.",

@@ -42,6 +42,8 @@ wordpress-rust audit-import mysql original.sql --source-permalinks --public-path
 
 The `checks.sql_history` section compares revision mappings, parent and author, normalized timestamp, remapped body, excerpt, title, supported footnote metadata and autosave policy. The importer turns an exported autosave into ordinary history; it must never become a working copy in the destination. Missing mappings, shared targets, invalid or unverified dates, unresolvable block references and unhandled revision notes count as differences. Earlier imports that retained literal source URLs in historical bodies or excerpts may also differ: existing history is **never** overwritten on retry.
 
+Supported site logos include a matching active source theme's `custom_logo` ID when `site_logo` is absent. The [fallback policy](MYSQL-IMPORT.md#procedure) is the same in review, import and comparison. An inactive theme does not select a logo, and a changed destination option is reported, not repaired.
+
 Use `--settings` for SQL only when the matching import used the same flag. It compares normalized, allow-listed options, respecting ID mapping, the timezone, settings validation and path collision rules. Unsupported values in this subset cause review, as do missing or changed expected options. It never replaces settings or builds icon sizes. Without this flag the option set is deliberately skipped. Source-only URL, sticky and upload-root parameters are used for interpretation rather than copied. The report does not echo names of private plugin options, identities, actual settings or history text.
 
 ## Compare original uploads
