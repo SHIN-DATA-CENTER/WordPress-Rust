@@ -149,3 +149,50 @@ pub(crate) fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
     }
     Ok(ok(r.q.project(entries)?))
 }
+
+// The 7.2 blocks controller exposes this single-valued meta at the top
+// level for reads. An absent value is the normal, fully synced setting.
+pub(crate) const SYNC: &str = "wp_pattern_sync_status";
+pub(crate) fn sync_status(db: &rusqlite::Connection, id: i64) -> Result<Option<String>> {
+    let (count, known): (usize, Option<String>) = db.query_row(
+        "SELECT COUNT(*),MIN(CASE WHEN meta_value IN ('','partial','unsynced') THEN meta_value END)
+         FROM wp_postmeta WHERE post_id=? AND meta_key=?",
+        rusqlite::params![id, SYNC],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(match count {
+        0 => Some(String::new()),
+        1 => known,
+        _ => None,
+    })
+}
+pub(crate) fn set_sync_status(db: &rusqlite::Connection, id: i64, value: &Value) -> Result<()> {
+    let next = match value {
+        Value::Null => "",
+        Value::String(raw) if matches!(raw.as_str(), "unsynced" | "partial") => raw,
+        _ => {
+            return Err(Fault::bad(
+                "Set wp_pattern_sync_status to unsynced or partial, or send null to reset.",
+            ));
+        }
+    };
+    let Some(previous) = sync_status(db, id)? else {
+        return Err(Fault::conflict(
+            "Resolve duplicate or unknown pattern synchronization metadata before changing this setting.",
+        ));
+    };
+    if previous == next {
+        return Ok(());
+    }
+    db.execute(
+        "DELETE FROM wp_postmeta WHERE post_id=? AND meta_key=?",
+        rusqlite::params![id, SYNC],
+    )?;
+    if !next.is_empty() {
+        db.execute(
+            "INSERT INTO wp_postmeta(post_id,meta_key,meta_value) VALUES(?,?,?)",
+            rusqlite::params![id, SYNC, next],
+        )?;
+    }
+    Ok(())
+}

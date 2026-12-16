@@ -19,6 +19,7 @@ Authors: user imported-authors SOURCE_URL | user reassign-import SOURCE_URL FROM
 Inventory: plugin-inventory wxr FILE | plugin-inventory mysql FILE [--prefix wp_]
 Later replies: import-comments wxr|mysql FILE [--prefix wp_] [--source-url URL] [--dry-run | --apply PLAN_SHA256]
 Old paths: import-redirects wxr|mysql FILE [--prefix wp_] [--source-url URL] [--old-slugs] [--remove] [--dry-run | --apply PLAN_SHA256]
+Pattern files: pattern export ID NEW_FILE.json | pattern import FILE.json --author ADMIN_ID [--dry-run | --apply PLAN_SHA256]
 Widget drafts: import-widgets FILE --author ADMIN_ID [--prefix wp_] [--dry-run | --apply SHA256 [--allow-partial]]
 wordpress-rust reconcile-attachments DIR [--prepare SOURCE_URL | --dry-run | --apply MANIFEST_SHA256]
 Configuration: WP_DATA_DIR (var), WP_LISTEN (127.0.0.1:8787), WP_ORIGIN (http://127.0.0.1:8787).
@@ -259,6 +260,12 @@ async fn execute() -> Result<()> {
             &args.collect::<Vec<_>>(),
         )?,
         "import-redirects" => wordpress_rust::legacy_links::command(
+            &db::open(&path, false)?,
+            &url,
+            &root,
+            &args.collect::<Vec<_>>(),
+        )?,
+        "pattern" => wordpress_rust::pattern_files::command(
             &db::open(&path, false)?,
             &url,
             &root,

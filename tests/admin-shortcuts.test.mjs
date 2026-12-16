@@ -6,16 +6,19 @@ import { setImmediate as flush } from 'node:timers/promises';
 import { Script } from 'node:vm';
 
 const admin = new Script(readFileSync(new URL('../assets/admin.js', import.meta.url), 'utf8'));
-async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', starters = [], notes, recoveredNotes, blockedNotes=false, secure=true } = {}) {
+async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', starters = [], savedPatterns=[], selectedPattern, patternMode, notes, recoveredNotes, blockedNotes=false, secure=true } = {}) {
   const notice = {}, writes = [], previews=[];
+  const isPattern=patternMode!==undefined;
   const record = { id:42, status, template, version:7, title:{raw:'Title'}, content:{raw:'Body'}, excerpt:{raw:''},
     date:'2026-12-01T10:00:00', slug:'title', link:'/title/' };
+  if(isPattern)record.wp_pattern_sync_status=patternMode;
   if(notes)record.meta={footnotes:JSON.stringify(notes)};
   if(blockedNotes)record.wpr_footnotes_unavailable=true;
   const noteFields={labels:[],replaceChildren(...labels){this.labels=labels;}};
   const noteTools={querySelector:()=>noteFields};
   const values = { title:'Title', content:'Body', excerpt:'', status, date:existing ? '2026-12-01T10:00' : '',
     password:'', remove_password:'' };
+  if(isPattern)values.pattern_sync=patternMode;
   if(templates.length || template) values.template=template;
   const fields = Object.fromEntries(Object.entries(values).map(([name,value])=>[name,{value}]));
   const save = { focus(){ this.focused=true; } };
@@ -27,7 +30,10 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
       this.html=html;
       this.form=Object.assign(new EventTarget(), {
         dataset:{}, elements:{namedItem:name=>fields[name]}, submits:0,
-        querySelector:sel=>sel==='#starter-pattern' ? {value:starters[0]?.name} : sel==='[data-save]' ? save : sel==='[data-note-tools]'?noteTools:{},
+        querySelector:sel=>sel==='[data-image-picker]'?{querySelector:()=>new EventTarget()}:
+          sel==='#copy-pattern'?{value:String(savedPatterns.find(p=>p.wp_pattern_sync_status==='unsynced')?.id)}:
+          sel==='#insert-source'?{value:String(savedPatterns.find(p=>p.wp_pattern_sync_status!=='unsynced')?.id)}:
+          sel==='#starter-pattern' ? {value:starters[0]?.name} : sel==='[data-save]' ? save : sel==='[data-note-tools]'?noteTools:{},
         querySelectorAll:()=>[],
         requestSubmit(button) {
           assert.equal(button,save);
@@ -40,7 +46,7 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     setAttribute(){}
   };
   const document = {
-    body:{dataset:{page:'editor',role:'contributor',root:'/test',nonce:'test-nonce',timezone:'UTC'}},
+    body:{dataset:{page:'editor',role:savedPatterns.length||isPattern?'editor':'contributor',root:'/test',nonce:'test-nonce',timezone:'UTC'}},
     querySelector:sel=>sel==='#panel' ? panel : notice
   };
   document.createElement=tag=>tag==='textarea'?{focus(){this.focused=true;}}:tag==='label'?{append(child){this.child=child;}}:tag==='input'?{}:{
@@ -56,7 +62,12 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
   }
   async function fetch(url,request) {
     const route=url.slice('/test/wp-json/wp/v2/'.length);
+    if(route.startsWith('blocks/13?')||route.startsWith('blocks/15?')){
+      return {ok:true,headers:{get:()=>null},json:async()=>selectedPattern};
+    }
     const reads = {
+      'blocks?per_page=100&status=publish&context=edit&_fields=id,title,wp_pattern_sync_status,wpr_pattern_sync_unavailable':savedPatterns,
+      'types/wp_block':{rest_base:'blocks',taxonomies:[]},'blocks/42?context=edit':record,
       'block-patterns/patterns?_fields=name,title,content,inserter':starters,
       'types/post':{rest_base:'posts',taxonomies:[],wpr_templates:templates,wpr_footnotes:!!notes}, 'posts/42?context=edit':record,
       'posts/42/autosaves':recovery ? [{...record,id:8,...(recoveredNotes?{meta:{footnotes:JSON.stringify(recoveredNotes)}}:{})}] : []
@@ -67,7 +78,7 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
   let sequence=0;
   const crypto=secure?{randomUUID:()=> '0401556f-71aa-42dd-bd8b-'+String(++sequence).padStart(12,'0')}:undefined;
   admin.runInNewContext({document,window:new EventTarget(),fetch,FormData,File:class {},URLSearchParams,Event,crypto,confirm:()=>true,
-    location:{search:existing ? '?post=42' : ''},history:{replaceState(){}},setInterval:()=>1,clearInterval(){}});
+    location:{search:isPattern?'?post=42&post_type=wp_block':existing ? '?post=42' : ''},history:{replaceState(){}},setInterval:()=>1,clearInterval(){}});
   await flush();
   assert.match(panel.html,/data-save aria-keyshortcuts="Control\+S Meta\+S"/);
   const form=panel.form;
@@ -272,4 +283,40 @@ test('custom or repeated footnote references and unsuitable caret positions are 
   await insecure.act('note-add');
   assert.match(insecure.notice.textContent,/HTTPS/);
   assert.equal(insecure.fields.content.value,'Body');
+});
+
+const independent={id:13,status:'publish',title:{raw:'Notice <sample>'},wp_pattern_sync_status:'unsynced',
+  content:{raw:'<!-- wp:paragraph --><p>Snapshot</p><!-- /wp:paragraph -->'}};
+const synced={id:15,status:'publish',title:{rendered:'Brief'},wp_pattern_sync_status:'partial'};
+test('Local unsynced patterns copy only the currently published raw body and keep the post unsaved',async()=>{
+  const ui=await editor({savedPatterns:[independent,synced],selectedPattern:independent});
+  assert.ok(ui.panel.html.includes('Notice &lt;sample&gt;'));
+  await ui.act('insert-copy');
+  assert.equal(ui.fields.content.value,'Body\n\n'+independent.content.raw);
+  assert.equal(ui.writes.length,0);
+  const ref=await editor({savedPatterns:[independent,synced],selectedPattern:synced});
+  await ref.act('insert-pattern');
+  assert.equal(ref.fields.content.value,'Body\n\n<!-- wp:block {"ref":15} /-->');
+  assert.equal(ref.writes.length,0);
+});
+test('Changed pattern modes or visibility require a fresh review before inserting',async()=>{
+  for(const patch of [{status:'private'},{wp_pattern_sync_status:''},{wpr_pattern_sync_unavailable:true}]){
+    const ui=await editor({savedPatterns:[independent],selectedPattern:{...independent,...patch}});
+    await ui.act('insert-copy');
+    assert.equal(ui.fields.content.value,'Body');
+    assert.equal(ui.notice.className,'error');
+    assert.deepEqual(ui.writes,[]);
+  }
+});
+test('Pattern editor writes only explicit metadata changes including the sync reset',async()=>{
+  for(const [before,after] of [['','unsynced'],['partial',''],['unsynced','unsynced']]){
+    const ui=await editor({patternMode:before});
+    ui.fields.pattern_sync.value=after;
+    ui.edit();ui.key();await flush();
+    assert.equal(ui.writes.length,1,ui.notice.textContent);
+    const [{body}]=ui.writes;
+    assert.equal(body.pattern_sync,undefined);
+    if(before!==after)assert.deepEqual(body.meta,{wp_pattern_sync_status:after||null});
+    else assert.equal(body.meta,undefined);
+  }
 });

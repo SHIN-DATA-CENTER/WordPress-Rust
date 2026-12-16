@@ -312,6 +312,43 @@ INSERT INTO wp_posts(ID,post_author,post_type,post_status,post_password,post_par
 
 // Each input independently puts a child BEFORE its parent. Waiting for an
 // already-normalized Rust WXR export would hide the original slug collision.
+test('pattern file: 7.2 parser → preview → isolated draft → four-field JSON export', t => {
+  const {cwd,run,report,fingerprint,rows}=sandbox(t);
+  const pattern={
+    __file:'wp_block',title:'よくある質問',content:
+      '<!-- wp:heading --><h2 class="wp-block-heading">FAQ</h2><!-- /wp:heading -->\n\n'+
+      '<!-- wp:details --><details class="wp-block-details"><summary>営業時間</summary>'+
+      '<!-- wp:paragraph --><p>9:00–17:00</p><!-- /wp:paragraph --></details><!-- /wp:details -->',
+    syncStatus:'unsynced',
+  };
+  const parse=record=>parseStarter({content:record.content,name:record.title,block_count:2});
+  const original=parse(pattern);
+  writeFileSync(join(cwd,'faq.json'),JSON.stringify(pattern,null,2));
+  run('',['install']);
+  const before=fingerprint('');
+  const args=['pattern','import','faq.json','--author','1'];
+  const plan=report('',...args,'--dry-run');
+  assert.equal(plan.blocks,3); // includes nested paragraph
+  assert.equal(plan.syncStatus,'unsynced');
+  assert.equal(fingerprint(''),before);
+  const approved=[...args,'--apply',plan.plan_sha256];
+  const imported=report('',...approved);
+  const after=fingerprint('');
+  assert.notEqual(after,before);
+  assert.equal(report('',...approved).existing,true);
+  assert.equal(fingerprint(''),after);
+  const row=rows('').find(record=>record.ID===imported.id);
+  assert.equal(row.post_status,'draft');
+  assert.equal(row.post_content,pattern.content);
+  const output=report('','pattern','export',String(imported.id),'result.json');
+  const bytes=readFileSync(join(cwd,'result.json'));
+  assert.equal(output.sha256,createHash('sha256').update(bytes).digest('hex'));
+  const exchange=JSON.parse(bytes.toString('utf8'));
+  assert.deepEqual(exchange,pattern);
+  assert.deepEqual(parse(exchange),original);
+  assert.equal(fingerprint(''),after);
+});
+
 const cases = [
   [5, 6, 'north', 'Map north'], [6, 0, 'map', 'Map root'],
   [30, 31, 'north', 'Atlas north'], [31, 0, 'atlas', 'Atlas root'],

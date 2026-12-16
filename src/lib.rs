@@ -20,6 +20,7 @@ pub mod mysql;
 pub mod network;
 mod oembed;
 mod paths;
+pub mod pattern_files;
 pub mod permalink;
 pub mod plugin_inventory;
 pub mod post_access;

@@ -431,6 +431,10 @@ impl Registry {
             .as_object()
             .ok_or_else(|| Fault::bad("Expected an object of registered fields."))?;
         for (key, value) in changes {
+            if key == crate::blocks::patterns::SYNC && p.kind == "wp_block" {
+                crate::blocks::patterns::set_sync_status(db, p.id, value)?;
+                continue;
+            }
             if key == "footnotes" && self.core_notes(&p.kind) {
                 crate::footnotes::save(db, p, d)?;
                 continue;

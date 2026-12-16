@@ -64,6 +64,8 @@ wordpress-rust backup PATH        新規ファイルに DB をバックアップ
 
 管理画面の投稿・固定ページで **Visual editor** を選ぶと、WordPress 7.2 同梱の Gutenberg を読み込みます。段落・見出しなどの編集、標準ブロック記法との切り替え、Rust 側の一部動的ブロック描画に対応しています。既存の HTML や未対応ブロックはソースモードのまま扱います。[範囲と制約](docs/BLOCK-EDITOR.md)
 
+**Patterns** では、同期パターン・一部上書き・挿入時に独立するコピーを選べます。[WordPress 標準のパターン JSON](docs/BLOCK-EDITOR.md#exchange-standalone-pattern-json) は管理画面・CLI のどちらからも受け渡せます。インポートは内容を確認してから下書きを作成し、他サイトの ID を含むパターンはそのまま取り込みません。
+
 [カテゴリ・分類アーカイブ](docs/OPERATIONS.md#hierarchical-archive-links) では親子の階層を URL に反映し、親の一覧やフィードにも子の投稿が出ます。旧形式の単一スラッグ URL も利用できます。
 
 [クエリーループ](docs/BLOCK-EDITOR.md#paginated-query-loops) は記事本文や同期パターンに配置できます。複数のループごとにページ番号を保持し、件数・範囲・前後リンクを Rust で描画します。アーカイブ全体の継承や JavaScript による部分更新は未対応です。
@@ -113,7 +115,7 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 node --check assets/admin.js
-node --test tests/admin-shortcuts.test.mjs tests/admin-locale.test.mjs tests/admin-bulk.test.mjs tests/admin-menus.test.mjs
+node --test tests/admin-shortcuts.test.mjs tests/admin-locale.test.mjs tests/admin-bulk.test.mjs tests/admin-menus.test.mjs tests/admin-tools.test.mjs tests/admin-media.test.mjs tests/admin-comments.test.mjs tests/admin-sessions.test.mjs tests/admin-themes.test.mjs tests/admin-image-picker.test.mjs tests/admin-patterns.test.mjs
 node --check assets/editor.js
 node --test tests/migration-acceptance.mjs
 ```

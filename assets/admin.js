@@ -210,6 +210,73 @@
     });
     sync();
   }
+  function patternFiles(){
+    return `<section class="card"><h2>Import a WordPress pattern</h2>
+      <p>Select a standalone JSON pattern (up to 1 MiB). Check its links and contents before publishing. Imports create drafts only.</p>
+      <label>Pattern file<input type="file" accept=".json,application/json" data-pattern-file></label>
+      <div class="actions">${button('pattern-review','Review file')}</div>
+      <div data-pattern-report role="status" tabindex="-1"></div></section>`;
+  }
+  function bindPatternFiles(){
+    const input=panel.querySelector('[data-pattern-file]');
+    const report=panel.querySelector('[data-pattern-report]');
+    let plan;
+    function clear(){plan=undefined;report.textContent='';}
+    input.addEventListener('change',clear);
+    return async op=>{
+      const file=input.files[0];
+      if(op==='pattern-review'){
+        clear();
+        if(!file||!file.size||file.size>1048576||!file.name.toLowerCase().endsWith('.json')){
+          throw new Error('Select a .json file of up to 1 MiB.');
+        }
+        const json=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());
+        if(input.files[0]!==file)return;
+        const {data}=await call('blocks/wpr-pattern-import',{json});
+        if(input.files[0]!==file||panel.querySelector('[data-pattern-report]')!==report)return;
+        if(data.dry_run!==true||!(/^[a-f0-9]{64}$/).test(data.plan_sha256)||!Number.isSafeInteger(data.blocks)){
+          throw new Error('Unable to verify the preview.');
+        }
+        const preview=JSON.parse(json);
+        const title=`<strong>${e(data.title)}</strong> · ${data.blocks} blocks · ${e(data.syncStatus||'synced')}`;
+        if(data.existing&&Number.isSafeInteger(data.id)){
+          report.innerHTML=`<p>${title}</p><p>Already imported. ${link(editUrl('wp_block',data.id),'Review existing pattern')}</p>`;
+        }else{
+          report.innerHTML=`<p>${title}</p><details><summary>Review source</summary><pre>${e(preview.content)}</pre></details>
+            <p><code>${e(data.plan_sha256)}</code></p>${button('pattern-apply','Create draft')}`;
+          plan={file,json,apply:data.plan_sha256};
+        }
+        report.focus();
+        return;
+      }
+      if(!plan||plan.file!==file)throw new Error('Review the selected file first.');
+      const {json,apply}=plan;
+      clear();
+      const {data}=await call('blocks/wpr-pattern-import',{json,apply});
+      if(data.dry_run!==false||data.plan_sha256!==apply||!Number.isSafeInteger(data.id)||data.id<1){
+        throw new Error('Draft not confirmed. Review the pattern list before trying again.');
+      }
+      if(input.files[0]===file){
+        report.innerHTML=`<p>${data.existing?'Already imported.':'Draft created.'} ${link(editUrl('wp_block',data.id),'Open pattern')}</p>`;
+        report.focus();
+      }else show('Import completed. Refresh the pattern list.');
+    };
+  }
+  async function exportPattern(item){
+    if(!Number.isSafeInteger(item.version)||item.version<1)throw new Error('Refresh before exporting.');
+    const data=await get(url('blocks/'+item.id+'/wpr-pattern-export',{version:item.version}));
+    if(data.__file!=='wp_block'||typeof data.content!=='string'||typeof data.title!=='string'||!['','unsynced','partial'].includes(data.syncStatus)){
+      throw new Error('Unable to verify pattern JSON.');
+    }
+    // Recreate exactly the portable fields in the order of the core JS exporter.
+    const {__file,title,content,syncStatus}=data;
+    const file=new Blob([JSON.stringify({__file,title,content,syncStatus},null,2)],{type:'application/json'});
+    const href=URL.createObjectURL(file);
+    const a=document.createElement('a');
+    a.href=href;a.download='pattern-'+item.id+'.json';
+    document.body.append(a);
+    try{a.click();}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(href),1000);}
+  }
   async function posts() {
     const type=page==='custom_posts' ? params.get('post_type') : Object.keys(contentKinds).find(key=>contentKinds[key][0]===page);
     const details=await get('types/'+encodeURIComponent(type));
@@ -217,9 +284,11 @@
     const heading=details.name;
     const canView=type!=='wp_navigation' && type!=='wp_block';
     const managed = page === 'posts' || page === 'pages';
+    const exchange=page==='blocks'&&canEdit;
+    let patternAction;
     const status = params.get('post_status') || 'any';
     const search = params.get('s') || '';
-    const fields = 'id,title,status,modified,link' + (managed ? ',version,parent' : '');
+    const fields = 'id,title,status,modified,link' + (managed ? ',version,parent' : exchange ? ',version' : '');
     const { data, count, pages } = await call(url(endpoint, { context: 'edit', per_page: 20, page: params.get('paged') || 1, status, search, _fields: fields }));
     const statuses = [['any','All'],['publish','Published'],['draft','Draft'],['pending','Pending review'],['future','Scheduled'],['private','Private'],['trash','Trash']];
     let busy = false;
@@ -238,6 +307,7 @@
         `<form class="filter" method="get"><input type="hidden" name="post_type" value="${e(type)}">
         ${select('post_status','Status',statuses,status)}${input('s','Search',search,'search')}<button class="outline">Filter</button></form>` +
         (removed.size ? `<p>${link(url(admin+'edit.php',refresh),'Refresh the filtered list')}</p>` : '') +
+        (exchange ? patternFiles() : '') +
         (bulk ? bulkControls(actions) : '') +
         table([...(bulk ? ['Select'] : []),'Title','Status','Last change','Actions'],rows.map(p => {
           const name = p.title.raw || '(untitled)';
@@ -249,9 +319,11 @@
               (error ? `<small id="bulk-error-${p.id}" class="bulk-error">${e(error)}</small>` : ''),
             pill(p.status),e(shortDate(p.modified)),
             p.status === 'trash' ? button('restore:'+p.id,'Restore')+' '+button('purge:'+p.id,'Delete permanently','danger') :
+              (exchange&&['publish','draft'].includes(p.status)?button('pattern-export:'+p.id,'Export JSON')+' ':'')+
               (canView ? link(p.link,'View')+' ': '')+button('trash:'+p.id,'Trash','danger')
           ]);
         })) + (Number(params.get('paged')) > last ? '' : nav(last));
+      if (exchange)patternAction=bindPatternFiles();
       if (bulk) bindBulk(rows, actions, batch);
     }
     function guard(p) {
@@ -316,8 +388,19 @@
     }
     draw();
     handle(async (op,id) => {
+      if(busy)return;
+      if(exchange&&['pattern-review','pattern-apply'].includes(op)){
+        busy=true;
+        try{await patternAction(op);}finally{busy=false;}
+        return;
+      }
       const item = data.find(p => String(p.id) === id);
-      if (busy || !item || removed.has(item.id)) return;
+      if (!item || removed.has(item.id)) return;
+      if(exchange&&op==='pattern-export'){
+        busy=true;
+        try{await exportPattern(item);}finally{busy=false;}
+        return;
+      }
       const allowed = item.status === 'trash' ? ['restore','purge'] : ['trash'];
       if (!allowed.includes(op)) return;
       if (op !== 'restore' && !confirm(op === 'purge' ? 'Permanently delete this item?' : 'Move this item to the trash?')) return;
@@ -840,7 +923,7 @@
       id ? get(endpoint+'/'+id+'/revisions?per_page=20&_fields=id,date,title') : [],
       canPublish && !menu ? get('media?per_page=100&status=inherit&media_type=image&_fields='+imageFields) : [],
       id ? get(endpoint+'/'+id+'/autosaves') : [],
-      canEdit && story ? get('blocks?per_page=100&status=publish&_fields=id,title') : [],
+      canEdit && story ? get('blocks?per_page=100&status=publish&context=edit&_fields=id,title,wp_pattern_sync_status,wpr_pattern_sync_unavailable') : [],
       menu ? get('pages?status=publish&per_page=100&_fields=id,title') : [],
       story && canWrite ? get('block-patterns/patterns?_fields=name,title,content,inserter').catch(()=>[]) : []
     ]);
@@ -860,11 +943,17 @@
     const checks = (key,label,list,chosen) => list.length ? `<fieldset><legend>${e(label)}</legend>${list.map(t =>
       `<label class="check"><input type="checkbox" name="${key}" value="${t.id}" ${chosen.includes(t.id)?'checked':''}>${e(t.name)}</label>`).join('')}</fieldset>` : '';
     const insert = (list,label,action) => list.length ? `<label>${label}<select id="insert-source">${list.map(t=>option(t.id,decode(t.title.rendered)||'#'+t.id,'')).join('')}</select></label>${button(action,'Insert')}` : '';
+    const synced=patterns.filter(p=>!p.wpr_pattern_sync_unavailable&&['','partial'].includes(p.wp_pattern_sync_status));
+    const independent=patterns.filter(p=>!p.wpr_pattern_sync_unavailable&&p.wp_pattern_sync_status==='unsynced');
+    const copyChooser=independent.length ? `<label>Unsynced pattern<select id="copy-pattern">${independent.map(p=>option(p.id,p.title.raw||decode(p.title.rendered)||'#'+p.id,'')).join('')}</select></label>${button('insert-copy','Insert copy')}` : '';
+    const mode=type==='wp_block'?(p.wpr_pattern_sync_unavailable
+      ? '<p>Imported sync data needs review. This setting will not be overwritten.</p>'
+      : select('pattern_sync','Pattern behavior',[['','Synced'],['partial','Synced with overrides'],['unsynced','Unsynced · insert a copy']],p.wp_pattern_sync_status||'')):'';
     const starters=library.filter(p=>p.inserter&&p.name&&p.title&&p.content);
     const patternChooser=starters.length ? `<label>Starter pattern<select id="starter-pattern">${starters.map(p=>option(p.name,p.title,'')).join('')}</select></label>${button('insert-starter','Insert copy')}` : '';
     const controls = menu
       ? `${button('insert-home','+ Home')}${insert(targets,'Published page','insert-page')}<small>Add links here, publish, then select the menu under Settings.</small>`
-      : `${button('visual','Visual editor')}${insert(patterns,'Synced pattern','insert-pattern')}${patternChooser}<small>Gutenberg · WordPress 7.2</small>`;
+      : `${button('visual','Visual editor')}${insert(synced,'Synced pattern','insert-pattern')}${copyChooser}${patternChooser}<small>Gutenberg · WordPress 7.2</small>`;
     panel.innerHTML = `<form id="editor">${intro((id ? 'Edit ' : 'New ') + label, (story ? button('preview-text','Preview text ↗') : '') + (id && story ? link(p.link,'View saved ↗') : '') + '<button type="submit" data-save aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S or Command+S)">Save</button>')}
       ${copies.length?`<div class="card recovery" data-recovery><strong>Previous working copy · ${e(shortDate(copies[0].date))} UTC</strong><p>${e(copies[0].title.raw)}</p><div class="actions">${button('recover','Recover in editor')}${button('discard','Discard','danger')}</div></div>`:''}
       <div class="editor-grid"><div class="card">
@@ -877,6 +966,7 @@
       ${story ? textarea('excerpt','Excerpt',p.excerpt?.raw,3) : textarea('excerpt','Description',p.excerpt?.raw,2)}</div>
       <div class="card">${select('status','Visibility',status,p.status || 'draft')}
       ${input('slug','Permalink slug',p.slug)}
+      ${mode}
       ${story && templates.length > 1 ? select('template','Template',templates,assigned) : ''}
       ${story ? `${input('password',p.content?.protected?'Change post password':'Post password (optional)','','password','minlength="12" maxlength="1024" autocomplete="new-password"')}
       ${p.content?.protected?'<label class="check"><input type="checkbox" name="remove_password">Remove password protection</label>':''}
@@ -904,6 +994,12 @@
       }else if(!d.password) delete d.password;
       delete d.remove_password;
       collectFields(d,definition,p);
+      if(type==='wp_block'&&typeof d.pattern_sync==='string'){
+        if(!p.wpr_pattern_sync_unavailable&&d.pattern_sync!==(p.wp_pattern_sync_status||'')){
+          d.meta={...d.meta,wp_pattern_sync_status:d.pattern_sync||null};
+        }
+        delete d.pattern_sync;
+      }
       notes?.collect(d);
       for (const key of ['categories','tags',...taxKeys]) {
         const choices=[...form.querySelectorAll('input[name="'+key+'"]')];
@@ -925,8 +1021,9 @@
       await editor();
       show('Saved as '+saved.status+'.');
     });
+    let loadingPattern=false;
     handle(async (op,rid) => {
-      if(form.dataset.busy) return;
+      if(form.dataset.busy||loadingPattern) return;
       if(op==='note-add'&&notes)return notes.add();
       if(op==='note-remove'&&notes)return notes.remove();
       if(op==='preview-text'&&story) return previewText(form,type,id,id?p.version:0,notes);
@@ -944,16 +1041,35 @@
       if(op.startsWith('insert-')){
         const starter=op==='insert-starter' ? starters.find(p=>p.name===form.querySelector('#starter-pattern')?.value) : null;
         if(op==='insert-starter'&&!starter){show('Choose a starter pattern first.',true);return;}
+        const copy=op==='insert-copy';
+        const selector=copy?'#copy-pattern':'#insert-source';
+        const id=Number(form.querySelector(selector)?.value);
+        let copied='';
+        if(copy||op==='insert-pattern'){
+          const choice=(copy?independent:synced).find(item=>item.id===id);
+          if(!choice){show('Choose a published pattern first.',true);return;}
+          loadingPattern=true;
+          try{
+            const selected=await get('blocks/'+id+'?context=edit&_fields=id,status,wp_pattern_sync_status,wpr_pattern_sync_unavailable'+(copy?',content.raw':''));
+            if(panel.querySelector('#editor')!==form||form.dataset.busy||Number(form.querySelector(selector)?.value)!==id)return;
+            if(selected.id!==id||selected.status!=='publish'||selected.wpr_pattern_sync_unavailable||selected.wp_pattern_sync_status!==choice.wp_pattern_sync_status){
+              show('The pattern changed. Reload before inserting it.',true);return;
+            }
+            if(copy){
+              copied=selected.content?.raw||'';
+              if(!copied.trim()){show('The pattern is empty.',true);return;}
+            }
+          }finally{loadingPattern=false;}
+        }
         sourceMode();
-        const id=Number(form.querySelector('#insert-source')?.value);
-        const snippet=starter ? starter.content : op==='insert-home'?'<!-- wp:home-link /-->':op==='insert-page'
+        const snippet=copy?copied:starter ? starter.content : op==='insert-home'?'<!-- wp:home-link /-->':op==='insert-page'
           ? '<!-- wp:navigation-link '+JSON.stringify({kind:'post-type',type:'page',id})+' /-->'
           : '<!-- wp:block '+JSON.stringify({ref:id})+' /-->';
         const area=form.elements.namedItem('content');
         area.value+= (area.value.trim() ? '\n\n' : '')+snippet;
         area.dispatchEvent(new Event('input',{bubbles:true}));
         area.focus();area.setSelectionRange(area.value.length,area.value.length);
-        if(starter) show('Inserted an editable copy in source mode. Save to keep it.');
+        if(starter||copy) show('Inserted an editable copy in source mode. Save to keep it.');
         if(op==='insert-pattern') show('Synced pattern added. This block uses source editing.');
       }
     });

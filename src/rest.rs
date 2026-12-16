@@ -85,6 +85,7 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
     ) {
         if ep == "block-patterns" {
             crate::blocks::patterns::register(help, &mut routes);
+            crate::pattern_files::register(c, &mut routes);
             continue;
         }
         if ep == "themes" {
@@ -486,6 +487,9 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     let parts: Vec<_> = tail.split('/').collect();
     let ep = parts[0];
     let rest = &parts[1..];
+    if ep == "blocks" && crate::pattern_files::handles(rest) {
+        return crate::pattern_files::route(c, r, rest);
+    }
     if ep == "block-patterns" {
         return crate::blocks::patterns::route(c, r, rest);
     }

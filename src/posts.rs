@@ -238,6 +238,13 @@ impl Post {
             v["permalink_template"] = json!(format!("{}/%postname%/", c.base));
             v["generated_slug"] = json!(slug(&self.title));
         }
+        if self.kind == "wp_block" {
+            let state = crate::blocks::patterns::sync_status(c.db, self.id)?;
+            if edit && state.is_none() {
+                v["wpr_pattern_sync_unavailable"] = json!(true)
+            }
+            v[crate::blocks::patterns::SYNC] = json!(state);
+        }
         if self.kind == "post" {
             v["sticky"] = json!(self.sticky);
             v["format"] = json!(self.format);

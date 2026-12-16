@@ -252,6 +252,30 @@ Run `cargo test --test accordion --test theme_starters`.
 
 Editors and administrators can use **Patterns** to publish a synchronized block (`wp_block`). On a post or page choose it in **Synced pattern** and press **Insert**. The source will reference the pattern ID; updates to its published content appear wherever it is referenced. Unsupported dynamic references remain in source mode.
 
+### Synced or independent
+
+In **Patterns**, choose **Pattern behavior**. A **Synced** pattern or one using **Synced with overrides** is inserted by reference. **Unsynced** patterns are offered separately in the **Unsynced pattern** chooser. Inserting a copy appends the current raw blocks to the unsaved editor source. Later source edits, a switch between modes or deletion do not change that copy. Previously inserted references remain references. The editor rechecks publication and mode before insertion. Up to 100 recently published local patterns are offered here.
+
+For the [WordPress 7.2 block controller](../wp-includes/rest-api/endpoints/class-wp-rest-blocks-controller.php) convention, read `wp_pattern_sync_status` at the top level of `/wp-json/wp/v2/blocks`. Post `{"meta":{"wp_pattern_sync_status":"unsynced"}}` or use `"partial"` for synchronized overrides. Set the metadata value to JSON null to return to ordinary synchronization (an empty string on read). Only editors and administrators have access. WXR and SQL preserve the field as post metadata. Unknown or duplicate imported values remain untouched, return a null status with `wpr_pattern_sync_unavailable` in edit context, and keep that pattern out of both choosers. Working copies and revision restores do not replace this setting. The native response retains its own rendered fields; this is not an identical copy of every upstream controller property.
+
+### Exchange standalone pattern JSON
+
+The [core pattern manager](https://wordpress.org/documentation/article/site-editor-patterns/) and the [bundled WordPress 7.2 exporter](../wp-includes/js/dist/list-reusable-blocks.js) use an object with `__file: "wp_block"`, `title`, serialized Gutenberg `content` and `syncStatus`. The last field may be omitted for synchronized patterns. This port preserves `""`, `"unsynced"` and `"partial"`. The bundled legacy JS importer only sets metadata for `"unsynced"`; do not count on it to restore partial status.
+
+Under **Patterns**, editors and administrators can choose a local file, **Review file**, inspect the escaped source and digest, then **Create draft**. Review never publishes. Use **Export JSON** on an unprotected published or draft row to download only those four fields at the listed version, not post IDs, database metadata or user records. A file can contain private text and external links. Keep it outside any public directory.
+
+The equivalent offline CLI uses the selected `WP_DATA_DIR`, `WP_ORIGIN` and optional `WP_SITE`. For example:
+
+```sh
+wordpress-rust pattern export 35 ./new-pattern.json
+wordpress-rust pattern import ./new-pattern.json --author 1 --dry-run
+wordpress-rust pattern import ./new-pattern.json --author 1 --apply PLAN_SHA256
+```
+
+Choose an existing administrator ID. Review the exact file locally before substituting the digest. The digest covers its bytes, destination origin with site path and local author. New output only; no overwrite. Reimport of the same normalized fields on this site returns the earlier item, never updates or republishes it, and refuses to resurrect a trashed or deleted draft.
+
+Use UTF-8 JSON, up to 1 MiB including pretty-printed export, with nonempty names and serialized blocks. No PHP, uploads, assets, application passwords or remote downloads. Standalone exchange rejects linked patterns, navigations, template parts and ID references recognized by the block/shortcode remapper. Use WXR or SQL migration for relationships. Review links, shortcode text and custom blocks: this is not a complete portability audit, URL rewrite or a plugin importer. For an interactive session with a REST nonce, POST `blocks/wpr-pattern-import` with `{"json":"..."}` and then the same string plus `"apply":"PLAN_SHA256"`. GET `blocks/ID/wpr-pattern-export?version=N` under `/wp-json/wp/v2/` for export.
+
 ### Starter patterns
 
 In a post or page, select a **Starter pattern** and choose **Insert copy**. This appends an independent copy of the blocks to the unsaved editor source. Edit the query count or styling there, preview, then save. These Query Loop blocks use source mode, not the visual editor. Unlike a synced pattern, editing one copy does not affect existing copies.
@@ -260,7 +284,7 @@ The local [block patterns](https://developer.wordpress.org/rest-api/reference/bl
 
 Imported pages may retain a named reference such as `<!-- wp:pattern {"slug":"core/query-standard-posts"} /-->`. Known names resolve through the same local registry and the native Query Loop. Unknown references render nothing and stay in the saved source for review. The insertion menu deliberately makes a copy instead of a reference. Runtime HTML still uses the normal sanitization and public visibility rules: layouts and inline styles can differ from WordPress. Navigation overlays, third-party patterns, the remote pattern directory and dynamic PHP callbacks are not included here.
 
-The active TS or JS theme can add [plain text starters](THEMES.md#local-starter-patterns) to the same menu. Fieldnotes includes **Field report**; After Hours includes **Late notes**. Inserting a copy preserves the blocks through a theme switch. A named reference, for example `<!-- wp:pattern {"slug":"fieldnotes/field-report"} /-->`, instead shows the current theme's version when available. Switching themes does not rewrite the saved source.
+The active TS or JS theme can add [text and reviewed local image starters](THEMES.md#local-starter-patterns) to the same menu. Fieldnotes includes **Field report**; After Hours includes **Late notes**. Inserting a copy preserves the blocks through a theme switch. A named reference, for example `<!-- wp:pattern {"slug":"fieldnotes/field-report"} /-->`, instead shows the current theme's version when available. Switching themes does not rewrite the saved source.
 
 Run `cargo test --test pattern_catalog --test theme_starters` and `node --test tests/admin-shortcuts.test.mjs`.
 
