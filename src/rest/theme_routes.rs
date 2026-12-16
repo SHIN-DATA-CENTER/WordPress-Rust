@@ -12,6 +12,73 @@ fn interactive(c: &Ctx) -> bool {
         .as_ref()
         .is_some_and(|a| !a.application && a.role == Role::Administrator)
 }
+// Use only capabilities and links the Rust server can actually handle. A
+// flattened package is not a PHP child theme or a directory on this host.
+fn item_schema() -> Value {
+    let readonly = |kind: &str| json!({"type":kind,"readonly":true});
+    let text = readonly("string");
+    let rich = |raw: Value| {
+        json!({"type":"object","readonly":true,
+        "properties":{"raw":raw,"rendered":text}})
+    };
+    let directory = json!({"type":"string","readonly":true,"format":"uri"});
+    let objects = |keys: &[&str]| {
+        let fields = keys
+            .iter()
+            .map(|k| ((*k).to_string(), text.clone()))
+            .collect::<serde_json::Map<String, Value>>();
+        json!({"type":"array","readonly":true,"items":{"type":"object","properties":fields}})
+    };
+    json!({"$schema":"http://json-schema.org/draft-04/schema#","title":"theme","type":"object",
+        "properties":{
+            "stylesheet":text,"template":text,"stylesheet_uri":directory,"template_uri":directory,
+            "name":rich(text.clone()),"author":rich(text.clone()),"description":rich(text.clone()),
+            "author_uri":rich(text.clone()),"theme_uri":rich(text.clone()),
+            "tags":rich(json!({"type":"array","items":{"type":"string"},"readonly":true})),
+            "textdomain":text,"version":text,"requires_php":text,"requires_wp":text,"screenshot":text,
+            "status":{"type":"string","readonly":true,"enum":["inactive","active"]},
+            "is_block_theme":readonly("boolean"),"theme_supports":readonly("object"),
+            "default_template_types":objects(&["slug","title","description"]),
+            "default_template_part_areas":objects(&["area","label","description","icon","area_tag"]),
+            "wpr_api_version":readonly("integer"),"wpr_builtin":readonly("boolean"),
+            "wpr_revision":{"type":"string","readonly":true,"pattern":"^[a-f0-9]{64}$"}
+        }
+    })
+}
+fn decorate(c: &Ctx, mut item: Value) -> Result<Value> {
+    let slug = item["stylesheet"]
+        .as_str()
+        .ok_or_else(|| Fault::internal("Invalid native catalog slug."))?;
+    let collection = format!("{}/wp-json/wp/v2/themes", c.base);
+    let url = format!("{collection}/{slug}");
+    let asset = if item["status"] == "active" {
+        item["wpr_revision"]
+            .as_str()
+            .map(|revision| format!("{}/assets/themes/{slug}/{revision}", c.base))
+    } else {
+        None
+    };
+    item["_links"] = json!({"self":[{"href":url}],"collection":[{"href":collection}]});
+    for key in ["author_uri", "theme_uri"] {
+        item[key] = json!({"raw":"","rendered":""});
+    }
+    item["tags"] = json!({"raw":[],"rendered":""});
+    for key in ["requires_php", "requires_wp", "screenshot"] {
+        item[key] = json!("");
+    }
+    if item["status"] == "active" {
+        // The native contract doesn't activate PHP theme features.
+        item["theme_supports"] = json!({});
+        item["default_template_types"] = crate::layouts::template_types();
+        item["default_template_part_areas"] = crate::layouts::part_areas();
+        if let Some(uri) = asset {
+            item["stylesheet_uri"] = json!(uri);
+            item["template_uri"] = json!(uri);
+        }
+    }
+    Ok(item)
+}
+
 fn schema(kind: &str, help: bool) -> Value {
     let methods = if kind == ROLLBACK {
         json!(["POST"])
@@ -31,6 +98,9 @@ fn schema(kind: &str, help: bool) -> Value {
             _ => json!({}),
         };
         out["endpoints"] = json!([{"methods":methods,"args":args}]);
+        if matches!(kind, "collection" | "item") {
+            out["schema"] = item_schema();
+        }
     }
     out
 }
@@ -132,12 +202,16 @@ pub(super) fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
                     Fault::denied()
                 }
             })?;
-        return Ok(ok(r.q.project(item)?));
+        return Ok(ok(r.q.project(decorate(c, item)?)?));
     }
     if !statuses.is_empty() {
         items.retain(|it| statuses.iter().any(|s| it["status"] == *s));
     }
     let total = HeaderValue::from_str(&items.len().to_string()).map_err(Fault::internal)?;
+    let items = items
+        .into_iter()
+        .map(|item| decorate(c, item))
+        .collect::<Result<Vec<_>>>()?;
     let mut out = ok(r.q.project(Value::Array(items))?);
     out.headers_mut().insert("x-wp-total", total);
     out.headers_mut()

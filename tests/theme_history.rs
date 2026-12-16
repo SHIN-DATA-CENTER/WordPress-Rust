@@ -132,6 +132,151 @@ async fn discovery_and_status_filter_respect_active_only_readers() {
 }
 
 #[tokio::test]
+async fn active_theme_metadata_tracks_the_editor_and_only_references_real_asset_directories() {
+    let s = Site::new(true);
+    let a = s.admin().await;
+    let digest = install(&s, "1.2");
+    let writer = user(&s, &a, "author").await;
+    let schema = s
+        .api(&Client::default(), "OPTIONS", "themes", Value::Null)
+        .await
+        .expect(200)
+        .json()["schema"]
+        .clone();
+    assert_eq!(schema["title"], "theme");
+    assert_eq!(
+        schema["properties"]["tags"]["properties"]["raw"]["items"]["type"],
+        "string"
+    );
+    assert_eq!(
+        schema["properties"]["status"]["enum"],
+        json!(["inactive", "active"])
+    );
+    assert_eq!(
+        s.api(&a, "OPTIONS", "themes/paper", Value::Null)
+            .await
+            .expect(200)
+            .json()["schema"],
+        schema
+    );
+    let builtin = s
+        .api(&writer, "GET", "themes/paper", Value::Null)
+        .await
+        .expect(200)
+        .json();
+    let url = format!("{}/wp-json/wp/v2/themes", common::BASE);
+    assert_eq!(builtin["_links"]["self"][0]["href"], format!("{url}/paper"));
+    assert_eq!(builtin["_links"]["collection"][0]["href"], url);
+    assert!(builtin.get("stylesheet_uri").is_none());
+    assert_eq!(builtin["theme_supports"], json!({}));
+    assert_eq!(builtin["tags"], json!({"raw":[],"rendered":""}));
+    assert_eq!(builtin["requires_php"], "");
+    assert_eq!(builtin["requires_wp"], "");
+    for (route, field, slug, label) in [
+        ("templates", "default_template_types", "slug", "title"),
+        (
+            "template-parts",
+            "default_template_part_areas",
+            "area",
+            "label",
+        ),
+    ] {
+        let actual = s
+            .api(
+                &a,
+                "GET",
+                &format!("{route}?per_page=100&_fields=slug,title.raw"),
+                Value::Null,
+            )
+            .await
+            .expect(200)
+            .json();
+        let choices = builtin[field].as_array().unwrap();
+        assert!(!choices.is_empty());
+        assert_eq!(actual.as_array().unwrap().len(), choices.len());
+        for choice in choices {
+            let found = actual
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["slug"] == choice[slug])
+                .unwrap();
+            assert_eq!(found["title"]["raw"], choice[label]);
+            if slug == "area" {
+                assert_eq!(choice["area_tag"], choice[slug]);
+                assert_eq!(choice["icon"], choice[slug]);
+            }
+        }
+    }
+    let inactive = s
+        .api(&a, "GET", "themes/fieldnotes", Value::Null)
+        .await
+        .expect(200)
+        .json();
+    for key in [
+        "stylesheet_uri",
+        "template_uri",
+        "theme_supports",
+        "default_template_types",
+        "default_template_part_areas",
+    ] {
+        assert!(inactive.get(key).is_none(), "{key}");
+    }
+    s.api(
+        &a,
+        "POST",
+        "settings",
+        json!({"theme":"fieldnotes","theme_expected_active":"paper","theme_revision":digest}),
+    )
+    .await
+    .expect(200);
+    let changed = s
+        .api(
+            &a,
+            "GET",
+            "themes?status=active&_fields=stylesheet_uri,template_uri,name.raw,_links.self",
+            Value::Null,
+        )
+        .await
+        .expect(200)
+        .json();
+    let dir = format!("/assets/themes/fieldnotes/{digest}");
+    let uri = format!("{}{dir}", common::BASE);
+    assert_eq!(changed[0]["stylesheet_uri"], uri);
+    assert_eq!(changed[0]["template_uri"], uri);
+    assert_eq!(
+        changed[0]["_links"]["self"][0]["href"],
+        format!("{url}/fieldnotes")
+    );
+    assert!(changed[0]["_links"].get("collection").is_none());
+    assert!(changed[0]["name"].get("rendered").is_none());
+    s.visit(&format!("{dir}/style.css")).await.expect(200);
+    let projection = s
+        .api(&writer, "GET", "themes/fieldnotes", Value::Null)
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(
+        projection["_links"]["self"][0]["href"],
+        format!("{url}/fieldnotes")
+    );
+    assert!(!projection.to_string().contains(&digest));
+    assert!(!projection.to_string().contains("trusted test build"));
+    s.api(
+        &a,
+        "POST",
+        "settings",
+        json!({"theme":"midnight","theme_expected_active":"fieldnotes"}),
+    )
+    .await
+    .expect(200);
+    s.visit(&format!("{dir}/style.css")).await.expect(404);
+    s.api(&writer, "GET", "themes/fieldnotes", Value::Null)
+        .await
+        .expect(403);
+}
+
+#[tokio::test]
 async fn guarded_activation_and_rollback_hold_across_changes_and_restarts() {
     let mut s = Site::new(false);
     let a = s.admin().await;

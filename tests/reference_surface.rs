@@ -119,6 +119,7 @@ async fn key_routes_discoverable_options_and_read_permissions_are_distinct() {
         "block-types",
         "blocks",
         "navigation",
+        "themes",
     ] {
         let path = format!("/wp/v2/{key}");
         assert!(
@@ -158,6 +159,7 @@ async fn key_routes_discoverable_options_and_read_permissions_are_distinct() {
         "block-types",
         "blocks",
         "navigation",
+        "themes",
         "templates",
         "template-parts",
         "site-design-imports/transfer",
@@ -184,13 +186,58 @@ async fn key_routes_discoverable_options_and_read_permissions_are_distinct() {
             "{key}"
         );
     }
-    for key in ["settings", "plugins", "block-types", "blocks", "navigation"] {
+    for key in [
+        "themes",
+        "settings",
+        "plugins",
+        "block-types",
+        "blocks",
+        "navigation",
+    ] {
         s.api(&g, "GET", key, Value::Null).await.expect(401);
         s.api(&a, "GET", key, Value::Null).await.expect(200);
     }
     println!(
         "{}",
         json!({"surface":"wp72/native-discovery","anonymous_patterns":public.len(),
-        "admin_patterns":authorized.len(),"controller_pairs_checked":23,"full_reference_route_equivalence_tested":false})
+        "admin_patterns":authorized.len(),"controller_pairs_checked":24,"full_reference_route_equivalence_tested":false})
     );
+}
+
+#[tokio::test]
+async fn pinned_theme_property_names_are_discoverable_without_executing_the_controller() {
+    // Count top-level schema names only. Types, nested values, support and
+    // role-specific behavior still require separate fixtures.
+    let file =
+        fs::read_to_string("wp-includes/rest-api/endpoints/class-wp-rest-themes-controller.php")
+            .unwrap();
+    let schema = file
+        .split_once("public function get_item_schema()")
+        .unwrap()
+        .1
+        .split_once("public function get_collection_params()")
+        .unwrap()
+        .0;
+    let reference = schema
+        .lines()
+        .filter_map(|line| {
+            let (name, rest) = line.strip_prefix("\t\t\t\t'")?.split_once('\'')?;
+            rest.trim().starts_with("=> array(").then_some(name)
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(reference.len(), 20);
+    let s = Site::new(true);
+    let schema = s
+        .api(&Client::default(), "OPTIONS", "themes", Value::Null)
+        .await
+        .expect(200)
+        .json();
+    let actual = schema["schema"]["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !key.starts_with("wpr_"))
+        .collect::<BTreeSet<_>>();
+    assert_eq!(actual, reference);
 }

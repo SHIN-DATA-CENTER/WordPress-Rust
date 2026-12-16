@@ -52,6 +52,21 @@ pub(crate) fn template_views() -> impl Iterator<Item = (&'static str, &'static s
     VIEWS.iter().map(|&(file, _)| (file, view(file)))
 }
 
+/// Advertise the same set of templates and fixed areas editable by this
+/// server, not additional layouts supported only by a PHP theme.
+pub(crate) fn template_types() -> Value {
+    Value::Array(
+        VIEWS
+            .iter()
+            .map(|&(slug, title)| json!({"slug":slug,"title":title,"description":""}))
+            .collect(),
+    )
+}
+
+pub(crate) fn part_areas() -> Value {
+    Value::Array(PARTS.iter().map(|&(area,label)|json!({"area":area,"label":label,"icon":area,"area_tag":area,"description":""})).collect())
+}
+
 // WordPress checks the first matching template at each level, consulting
 // the site's edits before the package at that *same* level. Never treat
 // query values as template names. "front-static" is an internal route only.
