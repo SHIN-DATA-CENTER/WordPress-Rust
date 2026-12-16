@@ -573,6 +573,9 @@ pub fn install(db: &Connection, raw: &[u8]) -> Result<()> {
             if crate::classic::ROUTES.contains(&slug.as_str()) {
                 return Err(Fault::conflict("This route is used by classic menus."));
             }
+            if crate::fonts::ROOTS.contains(&slug.as_str()) {
+                return Err(Fault::conflict("This route is used by the font library."));
+            }
             if crate::rest::views::ROOTS.contains(&slug.as_str()) {
                 return Err(Fault::conflict("This route is used by DataViews."));
             }

@@ -38,6 +38,7 @@ fn sample(pattern: &str) -> String {
         (r"(?P<id>[\d]+)", "1"),
         (r"(?P<parent>[\d]+)", "1"),
         ("(?P<id>[0-9]+)", "1"),
+        (r"(?P<font_family_id>[\d]+)", "1"),
         ("(?P<parent>[0-9]+)", "1"),
         ("(?P<id>block-[1-9][0-9]*)", "block-1"),
         ("(?P<id>block)", "block"),

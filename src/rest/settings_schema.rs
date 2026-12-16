@@ -98,6 +98,11 @@ pub(super) fn descriptor(c: &Ctx, help: bool) -> Value {
             .unwrap()
             .remove("classic_primary");
     }
+    if crate::fonts::available(c) {
+        for key in ["wpr_fonts_version", "wpr_body_font", "wpr_heading_font"] {
+            properties[key] = json!({"type":"integer","minimum":0});
+        }
+    }
     let mut args = properties.clone();
     args.as_object_mut().unwrap().remove("url");
     args["theme_revision"] = json!({"type":"string","pattern":"^[a-f0-9]{64}$"});

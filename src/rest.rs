@@ -60,6 +60,7 @@ pub(crate) const ENDPOINTS: &[&str] = &[
 ];
 fn wp_routes(c: &Ctx, help: bool) -> Result<Value> {
     let mut routes = json!({});
+    crate::fonts::register(c, help, &mut routes);
     views::register(c, help, &mut routes);
     widgets::register(c, help, &mut routes);
     if crate::classic::available(c) {
@@ -209,6 +210,7 @@ pub fn settings(c: &Ctx) -> Result<Value> {
                 .map_err(Fault::internal)?
         );
     }
+    crate::fonts::settings(c, &mut result)?;
     crate::media::branding::describe(c, &mut result, false)?;
     Ok(result)
 }
@@ -220,6 +222,11 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
             return Err(Fault::bad(
                 "Select either a classic menu or a block navigation menu.",
             ));
+        }
+        if d.has("wpr_body_font") || d.has("wpr_heading_font") {
+            crate::fonts::configure(c, d)?;
+        } else if d.has("wpr_fonts_version") {
+            return Err(Fault::bad("Select a font with the library version."));
         }
         if d.has("theme_expected_active") {
             let expected = d.required("theme_expected_active", 48)?;
@@ -351,6 +358,7 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                     db::set(c.db, key, text)?
                 }
                 "theme" => crate::themes::activate_checked(c.db, text, revision)?,
+                "wpr_fonts_version" | "wpr_body_font" | "wpr_heading_font" => {}
                 "theme_revision" | "theme_expected_active" => {}
                 "category_base" | "tag_base" if raw.is_string() => {
                     db::set(c.db, key, &crate::terms::bases::normalize(key, text)?)?;
@@ -415,6 +423,9 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     let parts: Vec<_> = tail.split('/').collect();
     let ep = parts[0];
     let rest = &parts[1..];
+    if crate::fonts::ROOTS.contains(&ep) && crate::fonts::available(c) {
+        return crate::fonts::route(c, r, ep, rest);
+    }
     if views::handles(c, ep) {
         return views::route(c, r, ep, rest);
     }

@@ -45,6 +45,10 @@ The route index and OPTIONS now describe the [block type](https://developer.word
 
 Use `context=help` on the **index** to include schemas and `context=view` or `context=edit` on a resource. A renderer accepts an attributes object in POST or flat `attributes[key]` query strings in GET. `_fields` also projects the rendered response. Native schemas describe the implemented metadata, not every upstream script handle, callback, nested query or attribute validation rule. An empty preview is not evidence of frontend parity. No PHP template or plugin code is run.
 
+## Local font library
+
+Administrators can [install bundled fonts, select body and heading families, and roll them back](FONT-LIBRARY.md). The collection, families and nested faces are local-only. No arbitrary CSS, file URLs, downloads, uploads or PHP are accepted.
+
 ## Icon library
 
 `GET /wp-json/wp/v2/icon-collections` and `/icon-collections/core` describe the pinned public collection. `GET /wp-json/wp/v2/icons`, `/icons/core` and `/icons/core/arrow-down` read its 91 public icons. As in the [registered icon controller](https://developer.wordpress.org/reference/classes/wp_rest_icons_controller/), editing permission is required (native Contributor or above). A collection being public means that its **selected icons can be rendered on the published site**, not that anonymous callers have catalog access. Private `core-admin` entries are neither exposed nor rendered. OPTIONS lists the schema separately from the calling user's Allow header.

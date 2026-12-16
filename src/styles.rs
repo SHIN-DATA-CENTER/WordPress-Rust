@@ -213,10 +213,12 @@ fn css(v: &Value) -> String {
 pub fn stylesheet(c: &Ctx) -> Result<Response> {
     let theme = themes::active(c.db)?.slug;
     let data = model(&layouts::selected(c.db, &theme, KEY)?)?;
-    Ok(content("text/css; charset=utf-8", css(&data)))
+    let mut stylesheet = css(&data);
+    stylesheet.push_str(&crate::fonts::css(c));
+    Ok(content("text/css; charset=utf-8", stylesheet))
 }
 pub fn link(c: &Ctx, theme: &str) -> Result<String> {
-    if layouts::selected(c.db, theme, KEY)?.raw.is_none() {
+    if layouts::selected(c.db, theme, KEY)?.raw.is_none() && crate::fonts::css(c).is_empty() {
         return Ok(String::new());
     }
     Ok(format!(

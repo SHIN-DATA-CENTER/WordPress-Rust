@@ -379,6 +379,9 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
             "image/png",
             include_bytes!("../wp-includes/images/w-logo-gray-white-bg.png").as_slice(),
         )),
+        p if p.starts_with("/assets/native-fonts/") && r.read() => {
+            crate::fonts::asset(&p["/assets/native-fonts/".len()..])
+        }
         "/assets/site-style.css" if r.read() => crate::styles::stylesheet(&c),
         p if p.starts_with("/assets/themes/") && r.read() => {
             crate::themes::asset(&c, &p["/assets/themes/".len()..])

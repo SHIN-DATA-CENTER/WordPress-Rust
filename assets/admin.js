@@ -2089,6 +2089,104 @@
       }
     });
   }
+  // Deliberately load this panel on demand. Library writes and public
+  // selection are separate; a stale view cannot remove a family or swap fonts.
+  function fontManager(say){
+    let state;
+    const launch=()=>panel.querySelector('#native-fonts');
+    const choices=slot=>['body','heading'].map(kind=>Number(slot.querySelector('[name="font-'+kind+'"]').value));
+    const current=(slot,data)=>choices(slot).every((id,i)=>id===data.selected[i]);
+    const normal=face=>face.fontStyle==='normal'&&['400','300 900'].includes(face.fontWeight);
+    const label=face=>(face.fontStyle==='italic'?t('Italic'):t('Normal'))+' · '+face.fontWeight;
+    const op=(name,slug,text)=>button('font-'+name+':'+slug,t(text));
+    async function load(slot){
+      const settings=await get('settings?_fields=wpr_body_font,wpr_heading_font,wpr_fonts_version');
+      const version=settings.wpr_fonts_version;
+      if(!Number.isSafeInteger(version)||version<0){
+        slot.textContent=t('The local font library is not available on this site.');
+        slot.hidden=false;slot.focus();return false;
+      }
+      const [catalog,installed]=await Promise.all([
+        get('font-collections/bundled'),get('font-families?_embed=font_faces&per_page=100')
+      ]);
+      if(installed.some(item=>item.wpr_fonts_version!==version))throw Object.assign(new Error(),{status:409});
+      const selected=[settings.wpr_body_font,settings.wpr_heading_font];
+      const families=new Map();
+      const options=[[0,t('Theme default')]];
+      const cards=catalog.font_families.map(entry=>{
+        const {fontFace,...family}=entry.font_family_settings;
+        const slug=family.slug;
+        if(!['inter','cardo'].includes(slug)||families.has(slug))throw new Error();
+        const item=installed.find(row=>row.font_family_settings.slug===slug);
+        const faces=item?item._embedded?.font_faces?.map(face=>face.font_face_settings)||[]:[];
+        const next=fontFace.find(face=>!faces.some(f=>f.src[0]===face.src[0]));
+        const active=!!item&&selected.includes(item.id);
+        if(item&&faces.some(normal))options.push([item.id,family.name]);
+        families.set(slug,{family,item,next,active});
+        let actions='';
+        if(!item)actions=op('install',slug,'Install locally');
+        else if(active)actions=pill(t('In use'));
+        else{
+          if(next)actions+=button('font-face:'+slug,t('Add face')+' · '+label(next));
+          actions+=op('remove',slug,'Remove family');
+        }
+        const list=faces.map(label).join(' / ')||t('No faces installed');
+        return `<article class="card"><h3>${e(family.name)}</h3><p>${e(list)}</p>
+          <div class="actions">${actions}${link(root+'/assets/native-fonts/'+slug+'-LICENSE.txt',t('Font license'))}</div></article>`;
+      });
+      if(selected.some(id=>!options.some(([key])=>id===key)))throw Object.assign(new Error(),{status:409});
+      slot.innerHTML=`<h2>${e(t('Font library'))}</h2>
+        <p>${e(t('Fonts are bundled locally. Installation alone does not change the site.'))}</p>
+        <div class="theme-grid">${cards.join('')}</div>
+        <div class="card">${select('font-body',t('Body font'),options,selected[0])}
+        ${select('font-heading',t('Heading font'),options,selected[1])}
+        ${button('font-apply',t('Apply fonts to site'))}</div>`;
+      state={selected,families,version};
+      slot.hidden=false;slot.focus();
+      return true;
+    }
+    return async (action,slug)=>{
+      const slot=launch();
+      if(!slot)return;
+      let changed=false;
+      try{
+        if(state&&action!=='font-apply'&&!current(slot,state)){
+          say('Apply or undo your font choices first.',true);return;
+        }
+        if(action==='font-open'){
+          state=null;await load(slot);return;
+        }
+        if(!state)return;
+        const {version,families,selected}=state;
+        const record=families.get(slug);
+        if(action==='font-apply'){
+          if(current(slot,state))return;
+          const [body,heading]=choices(slot);
+          const supported=id=>id===0||[...families.values()].some(row=>row.item?.id===id);
+          if(!supported(body)||!supported(heading))return;
+          await call('settings',{wpr_fonts_version:version,wpr_body_font:body,wpr_heading_font:heading});
+        }else if(record&&!record.active){
+          const {item,family,next}=record;
+          if(action==='font-install'&&!item){
+            await call('font-families',{font_family_settings:JSON.stringify(family),wpr_install_faces:true,wpr_fonts_version:version});
+          }else if(action==='font-face'&&item&&next){
+            await call('font-families/'+item.id+'/font-faces',{font_face_settings:JSON.stringify(next),wpr_fonts_version:version});
+          }else if(action==='font-remove'&&item&&!selected.includes(item.id)){
+            if(!confirm(t('Remove this family and its installed faces?')+'\n'+family.name))return;
+            await call('font-families/'+item.id+'?force=true&wpr_fonts_version='+version,undefined,'DELETE');
+          }else{return;}
+        }else{return;}
+        changed=true;
+        state=null;
+        if(await load(slot))say(action==='font-apply'?'Fonts applied.':'Font library updated.');
+      }catch(err){
+        state=null;slot.hidden=true;
+        say(changed?'Change saved. Reopen the font library to verify.':
+          err.status===409?'The font library changed. Reopen it before trying again.':'Could not verify the font library. Reopen it and check.',true);
+      }
+    };
+  }
+
   async function themes(){
     const items=await get('themes');
     const active=items.find(item=>item.status==='active')?.stylesheet;
@@ -2115,9 +2213,19 @@
         ${item.wpr_builtin?'':`<section class="theme-history" id="revisions-${e(id)}" tabindex="-1" aria-label="${text('Package history')}" hidden></section>`}
       </article>`;
     };
-    panel.innerHTML=intro(t('Appearance'),link(root+'/',t('Visit site ↗')))+`<div class="theme-grid">${items.map(card).join('')}</div>`;
+    panel.innerHTML=intro(t('Appearance'),link(root+'/',t('Visit site ↗')))+`<div class="theme-grid">${items.map(card).join('')}</div>
+      <div class="actions">${button('font-open',t('Manage local fonts'))}</div>
+      <section id="native-fonts" tabindex="-1" hidden aria-label="${text('Font library')}"></section>`;
+    const manageFonts=fontManager(say);
     let busy=false;
     handle(async (op,id)=>{
+      if(op.startsWith('font-')){
+        if(busy)return;
+        busy=true;panel.setAttribute('aria-busy','true');
+        try{await manageFonts(op,id);}
+        finally{busy=false;panel.setAttribute('aria-busy','false');}
+        return;
+      }
       const item=items.find(it=>it.stylesheet===id);
       if(!item||busy)return;
       busy=true;
