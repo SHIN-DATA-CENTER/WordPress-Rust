@@ -4,6 +4,11 @@
   const panel = document.querySelector('#panel');
   const strings=JSON.parse(document.body.dataset[page+'Catalog'] || '{}');
   const t=message=>Object.hasOwn(strings,message) ? strings[message] : message;
+  const editorLang=page==='editor'&&document.body.dataset.editorCatalog?'ja':'en';
+  const editorError=message=>Object.assign(new Error(message),{editorMessage:true});
+  // Callback replacements preserve literal $ sequences in an author's label.
+  const listMessage=(key,label)=>t(key).replace('{block}',()=>label);
+  const listNotice=(key,label)=>show(listMessage(key,label),false,editorLang);
   const notification = document.querySelector('#notice');
   const params = new URLSearchParams(location.search);
   const admin = root + '/wp-admin/';
@@ -55,7 +60,10 @@
   const get = async route => (await call(route)).data;
   const act = async fn => {
     show();
-    try { await fn(); } catch (err) { show(err.message, true); }
+    try { await fn(); } catch (err) {
+      if(err.editorMessage===true&&page==='editor')show(t(err.message),true,editorLang);
+      else show(err.message,true);
+    }
   };
   function submit(selector, fn) {
     panel.querySelector(selector)?.addEventListener('submit', event => {
@@ -428,27 +436,27 @@
     return Number.isSafeInteger(item?.id)&&item.id>0&&item.status==='inherit'&&
       item.media_type==='image'&&localImagePath(item.source_url);
   }
-  const imageLabel=entry=>decode(entry.title?.rendered||'')||'Image #'+entry.id;
+  const imageLabel=entry=>decode(entry.title?.rendered||'')||t('Image #{id}').replace('{id}',entry.id);
   function featuredChoices(photos,current){
-    const list=[[0,'None'],...photos.map(item=>[item.id,imageLabel(item)])];
+    const list=[[0,t('None')],...photos.map(item=>[item.id,imageLabel(item)])];
     // A title-only save must not clear a selection outside the first REST page.
     if(current&&!list.some(([id])=>id===current)){
-      list.push([current,'#'+current+' (keep current image)']);
+      list.push([current,'#'+current+t(' (keep current image)')]);
     }
-    return select('featured_media','Featured image',list,current);
+    return select('featured_media',t('Featured image'),list,current);
   }
   function imageTools(){
-    return `<details class="image-picker" data-image-picker><summary>Find library images</summary>
-      <p>Search all pages of public images. Inserting adds a block at the end, not at the caret.</p>
-      <div class="actions"><label>Search images<input type="search" data-picture-search maxlength="500"></label>
-      ${button('pictures-search','Search images')}</div>
+    return `<details class="image-picker" data-image-picker><summary>${e(t('Find library images'))}</summary>
+      <p>${e(t('Search all pages of public images. Inserting adds a block at the end, not at the caret.'))}</p>
+      <div class="actions"><label>${e(t('Search images'))}<input type="search" data-picture-search maxlength="500"></label>
+      ${button('pictures-search',t('Search images'))}</div>
       <p role="status" data-picture-status></p>
       <div data-picture-basket></div><div data-picture-list></div></details>`;
   }
   function appendImages(form,items){
     const images=items.map(item=>({id:item.id,url:item.source_url,alt:item.alt_text||'',sizeSlug:'full',linkDestination:'none'}));
     if(unmount){
-      if(!unmount.insertImages?.(images))throw new Error('The visual editor is not ready yet. Try again.');
+      if(!unmount.insertImages?.(images))throw editorError('The visual editor is not ready yet. Try again.');
       return;
     }
     const area=form.elements.namedItem('content');
@@ -473,10 +481,10 @@
     const available=new Map(),chosen=new Map();
     const basket=box.querySelector('[data-picture-basket]');
     const draw=()=>{
-      basket.innerHTML=chosen.size?`<h3>Gallery · ${chosen.size} of 24</h3>
+      basket.innerHTML=chosen.size?`<h3>${e(t('Gallery · {n} of 24').replace('{n}',chosen.size))}</h3>
         <ol>${Array.from(chosen.values(),item=>`<li>${e(imageLabel(item))} · #${item.id}
-          ${button('pictures-remove:'+item.id,'Remove')}</li>`).join('')}</ol>
-        ${chosen.size>1?button('pictures-gallery','Insert gallery'):'<small>Add another image to insert a gallery.</small>'}`:'';
+          ${button('pictures-remove:'+item.id,t('Remove'))}</li>`).join('')}</ol>
+        ${chosen.size>1?button('pictures-gallery',t('Insert gallery')):'<small>'+e(t('Add another image to insert a gallery.'))+'</small>'}`:'';
     };
     const current=()=>panel.querySelector('#editor')===form&&!form.dataset.busy;
     const render=item=>{
@@ -484,9 +492,9 @@
       const src=localImagePath(preview)?preview:item.source_url;
       return `<article><img loading="lazy" src="${e(src)}" alt="${e(item.alt_text)}">
         <span>${e(imageLabel(item))} · #${item.id}</span>
-        <div class="actions">${button('pictures-append:'+item.id,'Insert image')}
-          ${button('pictures-queue:'+item.id,'Add to gallery')}
-          ${featured?button('pictures-feature:'+item.id,'Set featured image'):''}</div></article>`;
+        <div class="actions">${button('pictures-append:'+item.id,t('Insert image'))}
+          ${button('pictures-queue:'+item.id,t('Add to gallery'))}
+          ${featured?button('pictures-feature:'+item.id,t('Set featured image')):''}</div></article>`;
     };
     async function run(op,id){
       if(busy||!current())return;
@@ -499,21 +507,21 @@
           const term=op==='pictures-search'?search.value.trim():query;
           const filters={status:'inherit',media_type:'image',page:target,per_page:12,_fields:imageFields};
           if(term)filters.search=term;
-          status.textContent='Searching…';
+          status.textContent=t('Searching…');
           const result=await call(url('media',filters));
           if(!current())return;
           query=term;page=target;pages=result.pages||1;
           available.clear();
           for(const item of result.data)if(usableImage(item))available.set(item.id,item);
-          status.textContent=available.size?'Images · page '+page+' of '+pages:'No matching images.';
+          status.textContent=available.size?t('Images · page {page} of {pages}').replace('{page}',page).replace('{pages}',pages):t('No matching images.');
           list.innerHTML=`<div class="image-results">${Array.from(available.values(),render).join('')}</div>
-             <div class="actions">${page>1?button('pictures-prev','Previous images'):''}
-               ${page<pages?button('pictures-next','Next images'):''}</div>`;
+             <div class="actions">${page>1?button('pictures-prev',t('Previous images')):''}
+               ${page<pages?button('pictures-next',t('Next images')):''}</div>`;
           return;
         }
         if(op==='pictures-remove'){
           chosen.delete(Number(id));draw();
-          status.textContent='Selected images: '+chosen.size;return;
+          status.textContent=t('Selected images: {n}').replace('{n}',chosen.size);return;
         }
         if(op==='pictures-gallery'){
           if(chosen.size<2)return;
@@ -523,30 +531,30 @@
           if(!current())return;
           const byId=new Map(live.filter(usableImage).map(item=>[item.id,item]));
           if(batch.some(item=>byId.get(item.id)?.source_url!==item.source_url)){
-            status.textContent='An image changed or is no longer public. Remove it and search again.';
+            status.textContent=t('An image changed or is no longer public. Remove it and search again.');
             return;
           }
           appendImages(form,batch.map(item=>byId.get(item.id)));
-          chosen.clear();draw();status.textContent='Gallery inserted. Save to keep it.';return;
+          chosen.clear();draw();status.textContent=t('Gallery inserted. Save to keep it.');return;
         }
         const selected=available.get(Number(id));
         if(op==='pictures-queue'&&selected){
-          if(chosen.has(selected.id)){status.textContent='Already in the gallery.';return;}
-          if(chosen.size>=24){status.textContent='Choose up to 24 images per gallery.';return;}
+          if(chosen.has(selected.id)){status.textContent=t('Already in the gallery.');return;}
+          if(chosen.size>=24){status.textContent=t('Choose up to 24 images per gallery.');return;}
           chosen.set(selected.id,selected);draw();
-          status.textContent='Selected images: '+chosen.size;return;
+          status.textContent=t('Selected images: {n}').replace('{n}',chosen.size);return;
         }
         if(!selected||!['pictures-append','pictures-feature'].includes(op))return;
         const item=await get(url('media/'+selected.id,{_fields:imageFields}));
         if(!current())return;
         if(!usableImage(item)||item.id!==selected.id||item.source_url!==selected.source_url){
           available.delete(selected.id);
-          status.textContent='Image changed or is no longer public. Search again.';
+          status.textContent=t('Image changed or is no longer public. Search again.');
           return;
         }
         if(op==='pictures-append'){
           appendImages(form,[item]);
-          status.textContent='Image inserted. Save to keep it.';
+          status.textContent=t('Image inserted. Save to keep it.');
         }else if(featured){
           if(!Array.from(featured.options).some(entry=>entry.value===String(item.id))){
             const added=document.createElement('option');
@@ -554,10 +562,10 @@
           }
           featured.value=String(item.id);
           featured.dispatchEvent(new Event('change',{bubbles:true}));
-          status.textContent='Featured image selected. Save to keep it.';
+          status.textContent=t('Featured image selected. Save to keep it.');
         }
       }catch(err){
-        status.textContent='Could not use this image. Check the library and try again.';
+        status.textContent=t('Could not use this image. Check the library and try again.');
         throw err;
       }finally{
         busy=false;
@@ -577,8 +585,8 @@
     if (!editorBundle) editorBundle = new Promise((resolve,reject) => {
       const css=document.createElement('link');css.rel='stylesheet';css.href=admin+'editor.css';
       const script=document.createElement('script');script.src=admin+'editor.js';
-      script.onload=()=>window.wprMount ? resolve(window.wprMount) : reject(new Error('Block editor failed to initialize.'));
-      script.onerror=()=>reject(new Error('Block editor unavailable. The source editor is still usable.'));
+      script.onload=()=>window.wprMount ? resolve(window.wprMount) : reject(editorError('Block editor failed to initialize.'));
+      script.onerror=()=>reject(editorError('Block editor unavailable. The source editor is still usable.'));
       document.head.append(css,script);
     });
     return editorBundle;
@@ -587,7 +595,7 @@
     unmount?.();unmount=undefined;
     const button=panel.querySelector('[data-action="visual"]');
     if (button) {
-      button.textContent='Visual editor';button.setAttribute('aria-pressed','false');
+      button.textContent=t('Visual editor');button.setAttribute('aria-pressed','false');
       panel.querySelector('textarea[name="content"]').closest('label').hidden=false;
       panel.querySelector('.wpr-editor').hidden=true;
     }
@@ -606,16 +614,16 @@
       const chooser=panel.querySelector('[data-block-outline]');
       if(chooser) chooser.hidden=true;
       area.closest('label').hidden=true;container.hidden=false;
-      button.setAttribute('aria-pressed','true');button.textContent='Edit source';
+      button.setAttribute('aria-pressed','true');button.textContent=t('Edit source');
     }finally{button.disabled=false;}
   }
   let stopEditor;
   function noteTools() {
-    return `<details data-note-tools><summary>Footnotes</summary>
+    return `<details data-note-tools><summary>${e(t('Footnotes'))}</summary>
       <p>In source view, put the caret after the text to annotate, after any earlier note references. Your article and notes save together.</p>
-      <div class="actions">${button('note-add','Add footnote at caret')}${button('note-remove','Remove last footnote','danger')}</div>
+      <div class="actions">${button('note-add',t('Add footnote at caret'))}${button('note-remove',t('Remove last footnote'),'danger')}</div>
       <div data-note-fields></div>
-      <small>Plain text or basic inline HTML. Preview before saving. Only the last standard reference can be removed here.</small>
+      <small>${e(t('Plain text or basic inline HTML. Preview before saving. Only the last standard reference can be removed here.'))}</small>
     </details>`;
   }
   function footnoteEditor(form,record){
@@ -630,7 +638,7 @@
       const labels=[];
       inputs=list.map(({id,content},index)=>{
         const label=document.createElement('label');
-        label.textContent='Footnote '+(index+1);
+        label.textContent=t('Footnote {n}').replace('{n}',index+1);
         const box=document.createElement('textarea');
         box.rows=2;
         box.value=content;
@@ -649,9 +657,9 @@
       tools.open=true;
     }
     function add(){
-      if(unmount) throw new Error('Switch to source view and place the caret in the text first.');
-      if(!globalThis.crypto?.randomUUID) throw new Error('Creating a footnote needs HTTPS or localhost.');
-      if(inputs.length>=128) throw new Error('The maximum is 128 notes per article.');
+      if(unmount) throw editorError('Switch to source view and place the caret in the text first.');
+      if(!globalThis.crypto?.randomUUID) throw editorError('Creating a footnote needs HTTPS or localhost.');
+      if(inputs.length>=128) throw editorError('The maximum is 128 notes per article.');
       const pos=area.selectionStart;
       const before=area.value.slice(0,pos), after=area.value.slice(pos);
       if(!before.trim() || pos!==area.selectionEnd || before.lastIndexOf('<')>before.lastIndexOf('>') ||
@@ -659,14 +667,14 @@
          /<!--\s*wp:(?:core\/)?footnotes\b/.test(before) ||
          /<sup\b[^>]*\bdata-fn\s*=/i.test(after) ||
          inputs.some(({id})=>!before.includes('href="#'+id+'"'))){
-        throw new Error('Place the caret after the last reference, in text before the footnote list. Do not select text or edit inside markup.');
+        throw editorError('Place the caret after the last reference, in text before the footnote list. Do not select text or edit inside markup.');
       }
       // A new anchor must never be inserted in a link, a code example or
       // the source of another non-text control.
       for(const tag of ['a','pre','code','sup','script','style','textarea','button']){
         const lower=before.toLowerCase();
         if(Math.max(lower.lastIndexOf('<'+tag+'>'),lower.lastIndexOf('<'+tag+' '))>lower.lastIndexOf('</'+tag+'>')){
-          throw new Error('Move the caret outside the current link, note or code sample first.');
+          throw editorError('Move the caret outside the current link, note or code sample first.');
         }
       }
       const id=globalThis.crypto.randomUUID();
@@ -677,15 +685,15 @@
       inputs.at(-1).box.focus();
     }
     function remove(){
-      if(unmount) throw new Error('Switch to source view to remove a reference.');
-      if(!inputs.length) throw new Error('No footnotes to remove.');
+      if(unmount) throw editorError('Switch to source view to remove a reference.');
+      if(!inputs.length) throw editorError('No footnotes to remove.');
       const {id}=inputs.at(-1);
       const pair=reference(id,inputs.length);
       const [before,after,...extra]=area.value.split(pair);
       if(after===undefined||extra.length||before.includes(id)||after.includes(id)){
-        throw new Error('The original reference is custom, missing or repeated. No text or note was removed.');
+        throw editorError('The original reference is custom, missing or repeated. No text or note was removed.');
       }
-      if(!confirm('Remove footnote '+inputs.length+' and its reference from this draft?'))return;
+      if(!confirm(t('Remove footnote {n} and its reference from this draft?').replace('{n}',inputs.length)))return;
       // Keep the block in place. An empty list renders nothing and the
       // block may carry deliberate alignment or other editor settings.
       replace(before+after,values().slice(0,-1));
@@ -731,13 +739,13 @@
       // This editor combines publishing and saving in one form. A shortcut
       // must not silently change visibility, scheduling or password access.
       if(hold){
-        show('Automatic saves paused. Review the current text, then choose Save or Save working copy.');
+        show(t('Automatic saves paused. Review the current text, then choose Save or Save working copy.'),false,editorLang);
         save.focus();
         return;
       }
       if(field('status').value!==(p.status || 'draft') || field('date').value!==initialDate ||
          field('password')?.value || field('remove_password')?.checked){
-        show('Visibility, publish date or password changed. Review these settings, then choose Save.');
+        show(t('Visibility, publish date or password changed. Review these settings, then choose Save.'),false,editorLang);
         save.focus();
         return;
       }
@@ -745,17 +753,17 @@
     });
     window.addEventListener('beforeunload',ask);
     const safeToReplace = () => {
-      if(unresolved) throw new Error('Recover or discard the previous working copy first.');
-      if(conflict) throw new Error('Another editor changed this draft. Copy your edits before reloading.');
+      if(unresolved) throw editorError('Recover or discard the previous working copy first.');
+      if(conflict) throw editorError('Another editor changed this draft. Copy your edits before reloading.');
     };
     function failed(error){
       if(error.status===409){
         conflict=true;
-        stamp.textContent='Edit conflict. Download a local copy before reloading this item.';
+        stamp.textContent=t('Edit conflict. Download a local copy before reloading this item.');
       }else if(error.status===401||error.status===403){
         hold=true;
-        stamp.textContent='Permission changed. Automatic saves paused; download a local copy before leaving.';
-      }else stamp.textContent='Save not confirmed. Check your connection and keep a local copy.';
+        stamp.textContent=t('Permission changed. Automatic saves paused; download a local copy before leaving.');
+      }else stamp.textContent=t('Save not confirmed. Check your connection and keep a local copy.');
       throw error;
     }
     const clearLocal=window.wprLocalCopy?.({
@@ -770,7 +778,7 @@
         if(notes&&Object.hasOwn(changes,'footnotes'))notes.restore(changes.footnotes);
         for(const name of fields)if(Object.hasOwn(changes,name))field(name).value=changes[name];
         field('content').dispatchEvent(new Event('input',{bubbles:true}));
-        stamp.textContent='Local changes in editor. Automatic saves paused until explicit save.';
+        stamp.textContent=t('Local changes in editor. Automatic saves paused until explicit save.');
       }
     });
     async function autosave(manual) {
@@ -780,17 +788,17 @@
       safeToReplace();
       const body=snapshot();
       if(!manual && previous===JSON.stringify(body)) return;
-      stamp.textContent='Saving a working copy…';
+      stamp.textContent=t('Saving a working copy…');
       pending=call(route+'/autosaves',{...body,version:p.version,autosave_id:copy?.id||0})
         .then(({data})=>{
           copy=data;
           hold=false;
           previous=JSON.stringify(body);
-          stamp.textContent='Working copy saved · '+shortDate(copy.date_gmt)+' UTC';
+          stamp.textContent=t('Working copy saved')+' · '+shortDate(copy.date_gmt)+' UTC';
         }).catch(failed).finally(()=>{pending=undefined;});
       return pending;
     }
-    const timer=p.id && setInterval(()=>autosave(false).catch(err=>show(err.message,true)),30000);
+    const timer=p.id && setInterval(()=>autosave(false).catch(err=>err.editorMessage===true?show(t(err.message),true,editorLang):show(err.message,true)),30000);
     function stop(){
       closed=true;
       if(timer) clearInterval(timer);
@@ -808,20 +816,20 @@
         if(p.id){ d.version=p.version;d.autosave_id=copy?.id||0; }
       },
       async discard(){
-        if(!copy || !confirm('Discard your previous working copy? The saved post will not change.')) return;
+        if(!copy || !confirm(t('Discard your previous working copy? The saved post will not change.'))) return;
         await call(route+'/autosaves/'+copy.id,undefined,'DELETE');
         copy=undefined;unresolved=false;recovery.hidden=true;
-        stamp.textContent='Previous working copy discarded.';
+        stamp.textContent=t('Previous working copy discarded.');
       },
       recover(){
-        if(!copy || (dirty && !confirm('Replace editor text and available footnotes with the working copy?'))) return;
+        if(!copy || (dirty && !confirm(t('Replace editor text and available footnotes with the working copy?')))) return;
         sourceMode();
         const fields=fromRecord(copy);
         for(const [key,value] of Object.entries(fields)) form.elements.namedItem(key).value=value;
         if(notes&&typeof copy.meta?.footnotes==='string')notes.restore(copy.meta.footnotes);
         previous=JSON.stringify(snapshot());
         unresolved=false;dirty=true;recovery.hidden=true;
-        stamp.textContent='Working copy recovered into the editor. Save to apply.';
+        stamp.textContent=t('Working copy recovered into the editor. Save to apply.');
       },
       async compare(id){
         const revision=await get(route+'/revisions/'+id);
@@ -831,24 +839,24 @@
         const cell=value=>`<pre>${e(value)}</pre>`;
         const names=[...fields];
         if(notes){
-          old.footnotes=revision.meta?.footnotes??'No snapshot (keeps current footnotes)';
+          old.footnotes=revision.meta?.footnotes??t('No snapshot (keeps current footnotes)');
           now.footnotes=now.meta.footnotes;
           names.push('footnotes');
         }
-        details.innerHTML='<h2>Compare with current editor</h2>'+table(['Field','Revision','Current'],names.map(key=>
-          row([e(key),old[key]===now[key]?'Unchanged':cell(old[key]),old[key]===now[key]?'':cell(now[key])])
-        ))+button('close-compare','Close');
+        details.innerHTML='<h2>'+e(t('Compare with current editor'))+'</h2>'+table([t('Field'),t('Revision'),t('Current')],names.map(key=>
+          row([e(t(key)),old[key]===now[key]?e(t('Unchanged')):cell(old[key]),old[key]===now[key]?'':cell(now[key])])
+        ))+button('close-compare',t('Close'));
         details.hidden=false;details.focus();
       }
     };
   }
   function menuTools() {
-    return `<fieldset class="menu-tools"><legend>Custom links and submenus</legend>
-      <label>Link or group label<input data-menu-field="label" maxlength="2048"></label>
-      <label>Destination (optional for groups)<input data-menu-field="url" maxlength="4096" inputmode="url" placeholder="https://… /path/ or #section"></label>
-      <label class="check"><input type="checkbox" data-menu-field="tab">Open in a new tab</label>
-      <div class="actions">${button('insert-custom','Add link') }${button('insert-submenu','Group selected links')}</div>
-      <small>To group entries, select complete blocks in the menu source below, then choose Group selected links. Review the source before saving.</small>
+    return `<fieldset class="menu-tools"><legend>${e(t('Custom links and submenus'))}</legend>
+      <label>${e(t('Link or group label'))}<input data-menu-field="label" maxlength="2048"></label>
+      <label>${e(t('Destination (optional for groups)'))}<input data-menu-field="url" maxlength="4096" inputmode="url" placeholder="https://… /path/ or #section"></label>
+      <label class="check"><input type="checkbox" data-menu-field="tab"> ${e(t('Open in a new tab'))}</label>
+      <div class="actions">${button('insert-custom',t('Add link')) }${button('insert-submenu',t('Group selected links'))}</div>
+      <small>${e(t('To group entries, select complete blocks in the menu source below, then choose Group selected links. Review the source before saving.'))}</small>
     </fieldset>`;
   }
   function wholeMenuEntries(source){
@@ -882,13 +890,13 @@
     const field=name=>form.querySelector('[data-menu-field="'+name+'"]');
     const label=field('label').value.trim(), url=field('url').value.trim();
     const bytes=s=>new TextEncoder().encode(s).length;
-    if(!label || bytes(label)>2048 || /[\p{Cc}]/u.test(label)) throw new Error('Enter a label of 1–2,048 bytes without control characters.');
+    if(!label || bytes(label)>2048 || /[\p{Cc}]/u.test(label)) throw editorError('Enter a label of 1–2,048 bytes without control characters.');
     if(url || !group) {
       let valid=url.startsWith('#') || (url.startsWith('/') && !url.startsWith('//'));
       if(/^https?:\/\//i.test(url)){
         try{const u=new URL(url);valid=!!u.hostname && !u.username && !u.password;}catch{valid=false;}
       }
-      if(!valid || bytes(url)>4096 || /[\\\s\p{Cc}]/u.test(url)) throw new Error('Use an HTTP(S) address without credentials, a /path or a #fragment.');
+      if(!valid || bytes(url)>4096 || /[\\\s\p{Cc}]/u.test(url)) throw editorError('Use an HTTP(S) address without credentials, a /path or a #fragment.');
     }
     const attrs={kind:'custom',type:'custom',label};
     if(url) attrs.url=url;
@@ -899,7 +907,7 @@
     let next, cursor;
     if(group){
       const selected=area.value.slice(start,end);
-      if(!wholeMenuEntries(selected)) throw new Error('Select complete menu blocks first. The selection was not changed.');
+      if(!wholeMenuEntries(selected)) throw editorError('Select complete menu blocks first. The selection was not changed.');
       const wrapped='<!-- wp:navigation-submenu '+encoded+' -->\n'+selected+'\n<!-- /wp:navigation-submenu -->';
       next=area.value.slice(0,start)+wrapped+area.value.slice(end);
       cursor=start+wrapped.length;
@@ -907,7 +915,7 @@
       next=area.value+(area.value.trim()?'\n\n':'')+'<!-- wp:navigation-link '+encoded+' /-->';
       cursor=next.length;
     }
-    if(bytes(next)>131072) throw new Error('Menu is over the 128 KiB rendering limit.');
+    if(bytes(next)>131072) throw editorError('Menu is over the 128 KiB rendering limit.');
     area.value=next;
     area.dispatchEvent(new Event('input',{bubbles:true}));
     area.focus();area.setSelectionRange(cursor,cursor);
@@ -1052,11 +1060,14 @@
     const definition=await get('types/'+encodeURIComponent(type));
     const endpoint=definition.rest_base;
     const label=contentKinds[type]?.[1] || type;
+    const id = Number(params.get('post')) || 0;
+    // Only translate built-in keys. Custom type slugs and imported labels are data.
+    const heading=Object.hasOwn(contentKinds,type)?t((id?'Edit ':'New ')+label)
+      :(id?t('Edit {type}'):t('New {type}')).replace('{type}',()=>type);
     const story=type!=='wp_block' && type!=='wp_navigation';
     const supportsNotes=story&&definition.wpr_footnotes===true;
     const taxKeys=definition.taxonomies.filter(k=>!['category','post_tag'].includes(k));
     const menu = type==='wp_navigation';
-    const id = Number(params.get('post')) || 0;
     const [p,categories,allTags,revisions,images,copies,patterns,targets,library] = await Promise.all([
       id ? get(endpoint+'/'+id+'?context=edit') : {},
       type === 'post' ? call('categories?per_page=100') : null,
@@ -1077,74 +1088,74 @@
     }));
     const choices = definition.wpr_templates || [];
     const assigned = p.template === 'default' ? '' : p.template || '';
-    const templates = [['','Default template'],...choices.map(t=>[t.name,t.title+(t.generated?' (replaces page body)':'')])];
-    if (assigned && !choices.some(t=>t.name===assigned)) templates.push([assigned,'Not available in this theme (keep current)']);
-    const status = [['draft','Draft'],['pending','Pending review']];
-    if (canPublish) status.push(['publish','Published'],['future','Scheduled'],['private','Private']);
+    const templates = [['',t('Default template')],...choices.map(item=>[item.name,item.title+(item.generated?t(' (replaces page body)'):'')])];
+    if (assigned && !choices.some(t=>t.name===assigned)) templates.push([assigned,t('Not available in this theme (keep current)')]);
+    const status = [['draft',t('Draft')],['pending',t('Pending review')]];
+    if (canPublish) status.push(['publish',t('Published')],['future',t('Scheduled')],['private',t('Private')]);
     const localized=document.documentElement?.lang==='ja';
     const groups=[
       ...(type==='post'?[['categories','categories',localized?'カテゴリー':'Categories',categories],
         ['tags','tags',localized?'タグ':'Tags',allTags]]:[]),...extraTaxes
     ].filter(([key,,,result])=>result.data.length||p[key]?.length)
       .map(([key,base,label,result])=>termGroup(key,base,label,result,p[key]||[]));
-    const insert = (list,label,action) => list.length ? `<label>${label}<select id="insert-source">${list.map(t=>option(t.id,decode(t.title.rendered)||'#'+t.id,'')).join('')}</select></label>${button(action,'Insert')}` : '';
+    const insert = (list,label,action) => list.length ? `<label>${e(label)}<select id="insert-source">${list.map(t=>option(t.id,decode(t.title.rendered)||'#'+t.id,'')).join('')}</select></label>${button(action,t('Insert'))}` : '';
     const extensionBlocks=story?(definition.wpr_blocks||[]).filter(b=>
       typeof b?.name==='string'&&/^[a-z][a-z0-9-]{0,63}\/[a-z][a-z0-9-]{0,63}$/.test(b.name)&&!b.name.includes('--')&&b.title):[];
-    const extensionChooser=extensionBlocks.length?`<label>Extension block<select id="extension-block">${extensionBlocks.map(b=>option(b.name,b.title,'')).join('')}</select></label>${button('insert-extension','Insert block')}`:'';
+    const extensionChooser=extensionBlocks.length?`<label>${e(t('Extension block'))}<select id="extension-block">${extensionBlocks.map(b=>option(b.name,b.title,'')).join('')}</select></label>${button('insert-extension',t('Insert block'))}`:'';
     const synced=patterns.filter(p=>!p.wpr_pattern_sync_unavailable&&['','partial'].includes(p.wp_pattern_sync_status));
     const independent=patterns.filter(p=>!p.wpr_pattern_sync_unavailable&&p.wp_pattern_sync_status==='unsynced');
-    const copyChooser=independent.length ? `<label>Unsynced pattern<select id="copy-pattern">${independent.map(p=>option(p.id,p.title.raw||decode(p.title.rendered)||'#'+p.id,'')).join('')}</select></label>${button('insert-copy','Insert copy')}` : '';
+    const copyChooser=independent.length ? `<label>${e(t('Unsynced pattern'))}<select id="copy-pattern">${independent.map(p=>option(p.id,p.title.raw||decode(p.title.rendered)||'#'+p.id,'')).join('')}</select></label>${button('insert-copy',t('Insert copy'))}` : '';
     const mode=type==='wp_block'?(p.wpr_pattern_sync_unavailable
-      ? '<p>Imported sync data needs review. This setting will not be overwritten.</p>'
-      : select('pattern_sync','Pattern behavior',[['','Synced'],['partial','Synced with overrides'],['unsynced','Unsynced · insert a copy']],p.wp_pattern_sync_status||'')):'';
+      ? '<p>'+e(t('Imported sync data needs review. This setting will not be overwritten.'))+'</p>'
+      : select('pattern_sync',t('Pattern behavior'),[['',t('Synced')],['partial',t('Synced with overrides')],['unsynced',t('Unsynced · insert a copy')]],p.wp_pattern_sync_status||'')):'';
     const starters=library.filter(p=>p.inserter&&p.name&&p.title&&p.content);
-    const patternChooser=starters.length ? `<label>Starter pattern<select id="starter-pattern">${starters.map(p=>option(p.name,p.title,'')).join('')}</select></label>${button('insert-starter','Insert copy')}` : '';
+    const patternChooser=starters.length ? `<label>${e(t('Starter pattern'))}<select id="starter-pattern">${starters.map(p=>option(p.name,p.title,'')).join('')}</select></label>${button('insert-starter',t('Insert copy'))}` : '';
     const controls = menu
-      ? `${button('insert-home','+ Home')}${insert(targets,'Published page','insert-page')}<small>Add links here, publish, then select the menu under Settings.</small>`
-      : `${button('visual','Visual editor')}${button('outline','Browse blocks')}${insert(synced,'Synced pattern','insert-pattern')}${copyChooser}${patternChooser}${extensionChooser}<small>Gutenberg · WordPress 7.2</small>`;
-    panel.innerHTML = `<form id="editor">${intro((id ? 'Edit ' : 'New ') + label, (story ? button('preview-text','Preview text ↗') : '') + (id && story ? link(p.link,'View saved ↗') : '') + '<button type="submit" data-save aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S or Command+S)">Save</button>')}
-      ${copies.length?`<div class="card recovery" data-recovery><strong>Previous working copy · ${e(shortDate(copies[0].date))} UTC</strong><p>${e(copies[0].title.raw)}</p><div class="actions">${button('recover','Recover in editor')}${button('discard','Discard','danger')}</div></div>`:''}
+      ? `${button('insert-home',t('+ Home'))}${insert(targets,t('Published page'),'insert-page')}<small>${e(t('Add links here, publish, then select the menu under Settings.'))}</small>`
+      : `${button('visual',t('Visual editor'))}${button('outline',t('Browse blocks'))}${insert(synced,t('Synced pattern'),'insert-pattern')}${copyChooser}${patternChooser}${extensionChooser}<small>Gutenberg · WordPress 7.2</small>`;
+    panel.innerHTML = `<form id="editor">${intro(heading, (story ? button('preview-text',t('Preview text ↗')) : '') + (id && story ? link(p.link,t('View saved ↗')) : '') + '<button type="submit" data-save aria-keyshortcuts="Control+S Meta+S" title="'+e(t('Save (Ctrl+S or Command+S)'))+'">'+e(t('Save'))+'</button>')}
+      ${copies.length?`<div class="card recovery" data-recovery><strong>${e(t('Previous working copy'))} · ${e(shortDate(copies[0].date))} UTC</strong><p>${e(copies[0].title.raw)}</p><div class="actions">${button('recover',t('Recover in editor'))}${button('discard',t('Discard'),'danger')}</div></div>`:''}
       <div class="editor-grid"><div class="card">
-      ${input('title','Title',p.title?.raw,'text','maxlength="4096"')}
+      ${input('title',t('Title'),p.title?.raw,'text','maxlength="4096"')}
       <div class="actions insert-tools">${controls}</div>
       ${menu ? menuTools() : canPublish ? imageTools() : ''}
-      ${menu?'':`<div class="card" data-block-outline hidden>
-        <label>Document blocks<select data-outline-index></select></label>
-        <div class="actions"><label>List label <input data-outline-name type="text" maxlength="128" autocomplete="off" placeholder="Clear to reset"></label>${button('outline-rename','Apply label')}</div>
+      ${menu?'':`<div class="card" data-block-outline hidden lang="${editorLang}">
+        <label>${e(t('Document blocks'))}<select data-outline-index></select></label>
+        <div class="actions"><label>${e(t('List label'))} <input data-outline-name type="text" maxlength="128" autocomplete="off" placeholder="${e(t('Clear to reset'))}"></label>${button('outline-rename',t('Apply label'))}</div>
         <small data-outline-hint></small>
-        <div class="actions">${button('outline-select','Select in source')}${button('outline-visual','Edit this block visually')}${button('outline-up','Move up')}${button('outline-down','Move down')}</div>
-        <div class="actions">${button('outline-copy','Duplicate') }${button('outline-remove','Remove','danger')}${button('outline-undo','Undo list edit')}</div>
+        <div class="actions">${button('outline-select',t('Select in source'))}${button('outline-visual',t('Edit this block visually'))}${button('outline-up',t('Move up'))}${button('outline-down',t('Move down'))}</div>
+        <div class="actions">${button('outline-copy',t('Duplicate')) }${button('outline-remove',t('Remove'),'danger')}${button('outline-undo',t('Undo list edit'))}</div>
         <div class="actions">
-          <label>Block type <select data-outline-type></select></label>${button('outline-transform','Switch type')}
-          <label>New block text <input data-outline-text type="text" maxlength="2048" autocomplete="off"></label>
-          ${button('outline-before','Insert before')}${button('outline-after','Insert after')}
+          <label>${e(t('Block type'))} <select data-outline-type></select></label>${button('outline-transform',t('Switch type'))}
+          <label>${e(t('New block text'))} <input data-outline-text type="text" maxlength="2048" autocomplete="off"></label>
+          ${button('outline-before',t('Insert before'))}${button('outline-after',t('Insert after'))}
         </div>
-        <small>Insert one line of plain text. Switch type changes only an existing plain paragraph or heading, without losing formatting on other blocks.</small>
+        <small>${e(t('Insert one line of plain text. Switch type changes only an existing plain paragraph or heading, without losing formatting on other blocks.'))}</small>
         <small data-outline-status role="status"></small>
-        <small>Only supported blocks can open visually. The rest of your source stays intact. Save still saves the whole document.</small>
+        <small>${e(t('Only supported blocks can open visually. The rest of your source stays intact. Save still saves the whole document.'))}</small>
       </div>`}
-      <div class="wpr-editor" hidden></div>
-      ${textarea('content',menu?'Menu · navigation block markup':'Content · blocks, HTML or plain text',p.content?.raw,17)}
-      ${supportsNotes?(p.wpr_footnotes_unavailable?'<p>Imported footnote data needs review. No notes will be overwritten.</p>':noteTools()):''}
-      ${story ? textarea('excerpt','Excerpt',p.excerpt?.raw,3) : textarea('excerpt','Description',p.excerpt?.raw,2)}</div>
-      <div class="card">${select('status','Visibility',status,p.status || 'draft')}
-      ${input('slug','Permalink slug',p.slug)}
-      ${type==='post'?select('format','Post format',formatChoices(false),p.format||definition.wpr_default_post_format||'standard'):''}
+      <div class="wpr-editor" hidden lang="en"></div>
+      ${textarea('content',menu?t('Menu · navigation block markup'):t('Content · blocks, HTML or plain text'),p.content?.raw,17)}
+      ${supportsNotes?(p.wpr_footnotes_unavailable?'<p>'+e(t('Imported footnote data needs review. No notes will be overwritten.'))+'</p>':noteTools()):''}
+      ${story ? textarea('excerpt',t('Excerpt'),p.excerpt?.raw,3) : textarea('excerpt',t('Description'),p.excerpt?.raw,2)}</div>
+      <div class="card">${select('status',t('Visibility'),status,p.status || 'draft')}
+      ${input('slug',t('Permalink slug'),p.slug)}
+      ${type==='post'?select('format',t('Post format'),formatChoices(false),p.format||definition.wpr_default_post_format||'standard'):''}
       ${mode}
-      ${story && templates.length > 1 ? select('template','Template',templates,assigned) : ''}
-      ${story ? `${input('password',p.content?.protected?'Change post password':'Post password (optional)','','password','minlength="12" maxlength="1024" autocomplete="new-password"')}
-      ${p.content?.protected?'<label class="check"><input type="checkbox" name="remove_password">Remove password protection</label>':''}
-      <small>A password hides the text, not linked media files.</small>`:''}
-      ${input('date','Publish date ('+document.body.dataset.timezone+')',p.date || '','datetime-local','step="1"')}
-      ${story ? select('comment_status','Comments',[['open','Open'],['closed','Closed']],p.comment_status || (type === 'page'?'closed':'open')):''}
-      ${type === 'page' ? input('parent','Parent page ID',p.parent || 0,'number','min="0"') + input('menu_order','Menu order',p.menu_order || 0,'number'):''}
+      ${story && templates.length > 1 ? select('template',t('Template'),templates,assigned) : ''}
+      ${story ? `${input('password',p.content?.protected?t('Change post password'):t('Post password (optional)'),'','password','minlength="12" maxlength="1024" autocomplete="new-password"')}
+      ${p.content?.protected?'<label class="check"><input type="checkbox" name="remove_password">'+e(t('Remove password protection'))+'</label>':''}
+      <small>${e(t('A password hides the text, not linked media files.'))}</small>`:''}
+      ${input('date',t('Publish date ({zone})').replace('{zone}',()=>document.body.dataset.timezone),p.date || '','datetime-local','step="1"')}
+      ${story ? select('comment_status',t('Comments'),[['open',t('Open')],['closed',t('Closed')]],p.comment_status || (type === 'page'?'closed':'open')):''}
+      ${type === 'page' ? input('parent',t('Parent page ID'),p.parent || 0,'number','min="0"') + input('menu_order',t('Menu order'),p.menu_order || 0,'number'):''}
       ${canPublish && story ? featuredChoices(photos,currentImage) : ''}
       ${groups.map((group,i)=>group.markup(i)).join('')}
       ${customFields(definition,p)}
-      ${id ? button('autosave','Save working copy') : ''}<small role="status" data-copy-status>${id ? 'Text and supported footnotes autosave every 30 seconds after changes.' : 'Save a draft once to start autosaving.'}</small>
+      ${id ? button('autosave',t('Save working copy')) : ''}<small role="status" data-copy-status>${e(id ? t('Text and supported footnotes autosave every 30 seconds after changes.') : t('Save a draft once to start autosaving.'))}</small>
       </div></div></form>
       ${story?'<details class="card" data-local-copy hidden></details>':''}
-      ${revisions.length ? '<h2>Revisions</h2>'+table(['Title','Saved',''],revisions.map(v=>row([e(v.title.raw),e(shortDate(v.date)),button('compare:'+v.id,'Compare')+' '+button('restore:'+v.id,'Restore')]))) : ''}
+      ${revisions.length ? '<h2>'+e(t('Revisions'))+'</h2>'+table([t('Title'),t('Saved'),''],revisions.map(v=>row([e(v.title.raw),e(shortDate(v.date)),button('compare:'+v.id,t('Compare'))+' '+button('restore:'+v.id,t('Restore'))]))) : ''}
       <section id="comparison" tabindex="-1" hidden></section>`;
     const form=panel.querySelector('#editor');
     groups.forEach((group,i)=>group.bind(form,i));
@@ -1152,10 +1163,10 @@
     const notes=supportsNotes&&!p.wpr_footnotes_unavailable?footnoteEditor(form,p):null;
     const copiesApi=workingCopies(form,endpoint,p,copies[0],notes);
     submit('#editor',async (d,form) => {
-      if(chooser?.querySelector?.('[data-outline-text]')?.value&&!confirm('New block text was not inserted. Save without it and discard that line?'))return;
+      if(chooser?.querySelector?.('[data-outline-text]')?.value&&!confirm(t('New block text was not inserted. Save without it and discard that line?')))return;
       await copiesApi.prepare(d);
       if(d.remove_password) {
-        if(d.password)throw new Error('Change or remove the password, not both.');
+        if(d.password)throw editorError('Change or remove the password, not both.');
         d.password='';
       }else if(!d.password) delete d.password;
       delete d.remove_password;
@@ -1179,7 +1190,8 @@
       params.set('post',saved.id);
       history.replaceState({},'',editUrl(type,saved.id));
       await editor();
-      show('Saved as '+saved.status+'.');
+      const savedLabel=status.find(([key])=>key===saved.status)?.[1];
+      show(t('Saved as {status}.').replace('{status}',()=>editorLang==='ja'?(savedLabel||saved.status):saved.status),false,editorLang);
     });
     let loadingPattern=false, outline, undoList;
     const chooser=form.querySelector('[data-block-outline]');
@@ -1201,15 +1213,15 @@
         label.value=outline.label(index.selectedIndex);
         label.disabled=apply.disabled=!outline.canRename(index.selectedIndex);
         chooser.querySelector('[data-outline-hint]').textContent=label.disabled
-          ? 'Name unavailable for this block, context or binding. Source is unchanged.'
-          : 'This label appears only in the editor. Apply it before saving. Clear to reset.';
+          ? t('Name unavailable for this block, context or binding. Source is unchanged.')
+          : t('This label appears only in the editor. Apply it before saving. Clear to reset.');
         const up=chooser.querySelector('[data-action="outline-up"]'),down=chooser.querySelector('[data-action="outline-down"]');
         up.disabled=!outline.canMove(index.selectedIndex,-1);
         down.disabled=!outline.canMove(index.selectedIndex,1);
         const kind=chooser.querySelector('[data-outline-type]');
         const types=outline.textTypes(index.selectedIndex);
         const selected=types.includes(kind.value)?kind.value:types[0];
-        const title=type=>type==='paragraph'?'Paragraph':type==='list-item'?'List item':'Heading '+type[1];
+        const title=type=>type==='paragraph'?t('Paragraph'):type==='list-item'?t('List item'):t('Heading {level}').replace('{level}',type[1]);
         kind.innerHTML=types.map(type=>option(type,title(type),selected)).join('');
         kind.disabled=!types.length;
         const transform=chooser.querySelector('[data-action="outline-transform"]');
@@ -1231,7 +1243,7 @@
         chooser.querySelector('[data-action="outline-remove"]').disabled=!outline.canRemove(index.selectedIndex);
         chooser.querySelector('[data-action="outline-undo"]').disabled=!undoList||area.value!==undoList.after;
         chooser.querySelector('[data-outline-status]').textContent=up.disabled&&down.disabled
-          ? 'No unlocked adjacent content block at this level.' : 'Move swaps adjacent blocks without saving.';
+          ? t('No unlocked adjacent content block at this level.') : t('Move swaps adjacent blocks without saving.');
       };
       index.onchange=()=>act(update);
       chooser.hidden=false;
@@ -1254,12 +1266,12 @@
         return showOutline();
       }
       if(op==='outline-undo'&&outline&&chooser&&!chooser.hidden){
-        if(!undoList||area.value!==undoList.after)throw new Error('The source changed. Undo is unavailable.');
+        if(!undoList||area.value!==undoList.after)return show(t('The source changed. Undo is unavailable.'),true,editorLang);
         const {before,at}=undoList;
         undoList=undefined;
         area.value=before;
         area.dispatchEvent(new Event('input',{bubbles:true}));
-        showOutline(at);show('Restored the previous list edit in source. Save to keep it.');
+        showOutline(at);listNotice('Restored the previous list edit in source. Save to keep it.');
         return;
       }
       if(['outline-before','outline-after','outline-transform'].includes(op)&&outline&&chooser&&!chooser.hidden){
@@ -1267,33 +1279,33 @@
         const kind=chooser.querySelector('[data-outline-type]').value;
         const text=chooser.querySelector('[data-outline-text]');
         const before=area.value,transform=op==='outline-transform';
-        if(transform&&text.value)throw new Error('Clear new block text before changing an existing block.');
+        if(transform&&text.value)return show(t('Clear new block text before changing an existing block.'),true,editorLang);
         const selected=transform?outline.transform(at,kind)
           :outline.insertText(at,op==='outline-before'?'before':'after',kind,text.value);
         undoList={before,after:area.value,at};
         text.value='';
         showOutline(selected);
-        show((transform?'Changed ':'Inserted ')+outline.labels[selected]+'. Save to keep the change.');
+        listNotice(transform?'Changed {block}. Save to keep the change.':'Inserted {block}. Save to keep the change.',outline.labels[selected]);
         return;
       }
       if((op==='outline-copy'||op==='outline-remove')&&outline&&chooser&&!chooser.hidden){
         const at=chooser.querySelector('[data-outline-index]').selectedIndex;
         const before=area.value,copy=op==='outline-copy';
-        if(!copy&&!confirm('Remove '+outline.labels[at]+' and its contents from this draft?'))return;
+        if(!copy&&!confirm(listMessage('Remove {block} and its contents from this draft?',outline.labels[at])))return;
         const selected=copy?outline.duplicate(at):outline.remove(at);
         undoList={before,after:area.value,at};
         showOutline(selected);
-        show(copy?'Duplicated the block. Save to keep the copy.':'Removed from the source buffer only. Save to keep the change.');
+        listNotice(copy?'Duplicated the block. Save to keep the copy.':'Removed from the source buffer only. Save to keep the change.');
         return;
       }
       if(op==='outline-rename'&&outline&&chooser&&!chooser.hidden){
         const at=chooser.querySelector('[data-outline-index]').selectedIndex;
         const label=chooser.querySelector('[data-outline-name]');
         const before=area.value;
-        if(!outline.rename(at,label.value)) {show('Label unchanged.');return;}
+        if(!outline.rename(at,label.value)) {listNotice('Label unchanged.');return;}
         undoList={before,after:area.value,at};
         showOutline(at);
-        show('Updated '+outline.labels[at]+'. Save to keep the change.');
+        listNotice('Updated {block}. Save to keep the change.',outline.labels[at]);
         return;
       }
       if((op==='outline-up'||op==='outline-down')&&outline&&chooser&&!chooser.hidden){
@@ -1302,7 +1314,7 @@
         const moved=outline.move(at,op==='outline-up'?-1:1);
         if(before!==area.value)undoList={before,after:area.value,at};
         showOutline(moved);
-        show('Moved '+outline.labels[moved]+'. Save to keep this order.');
+        listNotice('Moved {block}. Save to keep this order.',outline.labels[moved]);
         return;
       }
       if((op==='outline-select'||op==='outline-visual')&&outline&&chooser&&!chooser.hidden){
@@ -1316,24 +1328,24 @@
       if(op==='recover') return copiesApi.recover();
       if(op==='discard') return copiesApi.discard();
       if(op==='autosave') return copiesApi.autosave(true);
-      if(op==='restore'&&confirm('Restore this revision immediately? Unsaved edits will be discarded.')) {
-        await call(endpoint+'/'+id+'/revisions/'+rid+'/restore',{version:p.version}).catch(copiesApi.failed);await editor();show('Revision restored.');
+      if(op==='restore'&&confirm(t('Restore this revision immediately? Unsaved edits will be discarded.'))) {
+        await call(endpoint+'/'+id+'/revisions/'+rid+'/restore',{version:p.version}).catch(copiesApi.failed);await editor();show(t('Revision restored.'),false,editorLang);
       }
       if(menu && (op==='insert-custom' || op==='insert-submenu')) return insertMenuEntry(form,op==='insert-submenu');
       if(op.startsWith('insert-')){
         const starter=op==='insert-starter' ? starters.find(p=>p.name===form.querySelector('#starter-pattern')?.value) : null;
-        if(op==='insert-starter'&&!starter){show('Choose a starter pattern first.',true);return;}
+        if(op==='insert-starter'&&!starter){show(t('Choose a starter pattern first.'),true,editorLang);return;}
         let extension='';
         if(op==='insert-extension'){
           const input=form.querySelector('#extension-block');
           const chosen=extensionBlocks.find(b=>b.name===input?.value);
-          if(!chosen){show('Choose an available extension block.',true);return;}
+          if(!chosen){show(t('Choose an available extension block.'),true,editorLang);return;}
           loadingPattern=true;
           try{
             const current=await get('block-types/'+chosen.name+'?_fields=name,wpr_post_type');
             if(panel.querySelector('#editor')!==form||form.dataset.busy||input.value!==chosen.name)return;
             if(current.name!==chosen.name||current.wpr_post_type!==type){
-              show('Block registration changed. Reload before inserting.',true);return;
+              show(t('Block registration changed. Reload before inserting.'),true,editorLang);return;
             }
             extension='<!-- wp:'+chosen.name+' /-->';
           }finally{loadingPattern=false;}
@@ -1344,17 +1356,17 @@
         let copied='';
         if(copy||op==='insert-pattern'){
           const choice=(copy?independent:synced).find(item=>item.id===id);
-          if(!choice){show('Choose a published pattern first.',true);return;}
+          if(!choice){show(t('Choose a published pattern first.'),true,editorLang);return;}
           loadingPattern=true;
           try{
             const selected=await get('blocks/'+id+'?context=edit&_fields=id,status,wp_pattern_sync_status,wpr_pattern_sync_unavailable'+(copy?',content.raw':''));
             if(panel.querySelector('#editor')!==form||form.dataset.busy||Number(form.querySelector(selector)?.value)!==id)return;
             if(selected.id!==id||selected.status!=='publish'||selected.wpr_pattern_sync_unavailable||selected.wp_pattern_sync_status!==choice.wp_pattern_sync_status){
-              show('The pattern changed. Reload before inserting it.',true);return;
+              show(t('The pattern changed. Reload before inserting it.'),true,editorLang);return;
             }
             if(copy){
               copied=selected.content?.raw||'';
-              if(!copied.trim()){show('The pattern is empty.',true);return;}
+              if(!copied.trim()){show(t('The pattern is empty.'),true,editorLang);return;}
             }
           }finally{loadingPattern=false;}
         }
@@ -1366,9 +1378,9 @@
         area.value+= (area.value.trim() ? '\n\n' : '')+snippet;
         area.dispatchEvent(new Event('input',{bubbles:true}));
         area.focus();area.setSelectionRange(area.value.length,area.value.length);
-        if(extension)show('Inserted in source mode. Check any required public fields before saving.');
-        if(starter||copy) show('Inserted an editable copy in source mode. Save to keep it.');
-        if(op==='insert-pattern') show('Synced pattern added. This block uses source editing.');
+        if(extension)show(t('Inserted in source mode. Check any required public fields before saving.'),false,editorLang);
+        if(starter||copy) show(t('Inserted an editable copy in source mode. Save to keep it.'),false,editorLang);
+        if(op==='insert-pattern') show(t('Synced pattern added. This block uses source editing.'),false,editorLang);
       }
     });
   }
@@ -2312,12 +2324,12 @@
     const controls=Object.entries(definition.meta_fields||{}).map(([key,spec])=>{
       const value=item.meta?.[key]??'';
       const name='meta:'+key;
-      const label=spec.label+' · '+(spec.public?'public':'editor only');
-      if(spec.type==='boolean')return select(name,label,[['','Not set'],['true','Yes'],['false','No']],value);
+      const label=spec.label+' · '+(spec.public?t('public'):t('editor only'));
+      if(spec.type==='boolean')return select(name,label,[['',t('Not set')],['true',t('Yes')],['false',t('No')]],value);
       if(spec.type==='string')return textarea(name,label,value,2);
       return input(name,label,value,'number',spec.type==='integer'?'step="1"':'step="any"');
     });
-    return controls.length ? `<fieldset><legend>Custom fields</legend>${controls.join('')}</fieldset>` : '';
+    return controls.length ? `<fieldset><legend>${e(t('Custom fields'))}</legend>${controls.join('')}</fieldset>` : '';
   }
   function collectFields(d,definition,item){
     const changes={};

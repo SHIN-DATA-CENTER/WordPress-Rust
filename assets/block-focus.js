@@ -1,8 +1,9 @@
 /* Optional focused editing. No content goes to the network or a live DOM here. */
 (() => {
   'use strict';
-  const fail = () => { throw new Error('Ambiguous block boundaries. Use the source editor instead.'); };
-  const stale = () => { throw new Error('The source changed. Open the block list again.'); };
+  const listError=message=>Object.assign(new Error(message),{editorMessage:true});
+  const fail = () => { throw listError('Ambiguous block boundaries. Use the source editor instead.'); };
+  const stale = () => { throw listError('The source changed. Open the block list again.'); };
   // Reorder complete, recognized content siblings only. Do not transplant a
   // child out of its parent, cross raw markup, or reserialize either subtree.
   const content = new Set(('paragraph heading quote pullquote list code preformatted verse separator spacer details table '+
@@ -93,10 +94,10 @@
     } catch { return false; }
   }
   function relabel(source,item,value){
-    if (!renamable(item)) throw new Error('This block cannot be renamed here. Review its source and bindings.');
+    if (!renamable(item)) throw listError('This block cannot be renamed here. Review its source and bindings.');
     if (typeof value!=='string' || /[\u0000-\u001f\u007f-\u009f]/u.test(value) ||
         value.length>128 || /[\ud800-\udfff]/u.test(value)) {
-      throw new Error('Choose a short name of up to 128 characters on one line.');
+      throw listError('Choose a short name of up to 128 characters on one line.');
     }
     const label=value.trim();
     if (label===labelOf(item)) return source;
@@ -192,7 +193,7 @@
   window.wprOutline = area => {
     const snapshot = area.value;
     const entries = outline(snapshot);
-    if (!entries.length) throw new Error('No delimited blocks. Classic text remains in the source editor.');
+    if (!entries.length) throw listError('No delimited blocks. Classic text remains in the source editor.');
     function region(index) {
       if (area.value !== snapshot) stale();
       const item = entries[index];
@@ -236,7 +237,7 @@
     }
     function resize(index,insert){
       const plan=splicePlan(index,insert);
-      if(!plan)throw new Error('This block count is protected. Check locks, identities, size and structure.');
+      if(!plan)throw listError('This block count is protected. Check locks, identities, size and structure.');
       const {from,end,raw,selection}=plan;
       const next=snapshot.slice(0,insert?from.end:from.start)+(insert?raw:'')+snapshot.slice(from.end);
       const expected=insert
@@ -277,17 +278,17 @@
     }
     function editText(index,position,type,text){
       const from=region(index),transform=position==='transform';
-      if(!textTypes(index).includes(type))throw new Error('That block is unavailable in this position.');
+      if(!textTypes(index).includes(type))throw listError('That block is unavailable in this position.');
       let html,before='',after='';
       if(transform){
         const existing=plain(index);
-        if(!existing||existing.kind===type)throw new Error('Only simple text can switch to a different paragraph or heading style.');
+        if(!existing||existing.kind===type)throw listError('Only simple text can switch to a different paragraph or heading style.');
         ({html,before,after}=existing);
       }else{
         if(position!=='before'&&position!=='after')fail();
         if(entries.length>=4096)fail();
         if(typeof text!=='string'||!text.trim()||text.length>2048||/[\u0000-\u001f\u007f-\u009f\ud800-\udfff]/u.test(text))
-          throw new Error('Enter one line of plain text, up to 2048 characters.');
+          throw listError('Enter one line of plain text, up to 2048 characters.');
         html=text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
         before=after='\n';
       }
@@ -329,7 +330,7 @@
       canMove:(index,step)=>!!swap(index,step),
       move(index,step){
         const pair=swap(index,step);
-        if(!pair) throw new Error('These blocks cannot be moved together. Check their position and locks.');
+        if(!pair) throw listError('These blocks cannot be moved together. Check their position and locks.');
         const {a,b,gap}=pair;
         const left=snapshot.slice(a.start,a.end),right=snapshot.slice(b.start,b.end);
         const next=snapshot.slice(0,a.start)+right+gap+left+snapshot.slice(b.end);
@@ -385,7 +386,7 @@
             const roots = parts.filter(item=>item.depth===0);
             if (roots.at(-1).end !== next.length) fail();
             if (depth && (roots.length !== 1 || roots[0].name !== name)) {
-              throw new Error('Keep the nested block type and position, or edit the source.');
+              throw listError('Keep the nested block type and position, or edit the source.');
             }
             const candidate = before + next + after;
             if (candidate === expected) return;

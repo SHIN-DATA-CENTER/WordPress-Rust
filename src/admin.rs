@@ -200,6 +200,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     let panel_lang = if matches!(
         section,
         "settings"
+            | "editor"
             | "profile"
             | "dashboard"
             | "users"

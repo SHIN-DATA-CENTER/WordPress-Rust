@@ -12,9 +12,9 @@ import { parseDocument } from './pinned-parser.mjs';
 const outline = new Script(readFileSync(new URL('../assets/block-focus.js', import.meta.url), 'utf8'));
 
 const admin = new Script(readFileSync(new URL('../assets/admin.js', import.meta.url), 'utf8'));
-async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', starters = [], savedPatterns=[], selectedPattern, extensionBlocks=[], registeredBlock, patternMode, defaultFormat, postFormat, notes, recoveredNotes, blockedNotes=false, secure=true, accept=true, local, reject=0 } = {}) {
+async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', starters = [], savedPatterns=[], selectedPattern, extensionBlocks=[], registeredBlock, patternMode, defaultFormat, postFormat, notes, recoveredNotes, blockedNotes=false, secure=true, accept=true, local, reject=0,catalog } = {}) {
   let timer;
-  const notice = {}, writes = [], previews=[];
+  const notice = {}, writes = [], previews=[],queries=[],stamp={};
   const isPattern=patternMode!==undefined;
   const record = { id:42, status, template, version:7, title:{raw:'Title'}, content:{raw:'Body'}, excerpt:{raw:''},
     date:'2026-12-01T10:00:00', slug:'title', link:'/title/' };
@@ -32,10 +32,10 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
   const fields = Object.fromEntries(Object.entries(values).map(([name,value])=>[name,{value}]));
   const save = { focus(){ this.focused=true; } };
   const list={
-    set innerHTML(value) {this.selectedIndex=Number(/<option value="(\d+)" selected>/.exec(value)[1]);},
+    set innerHTML(value) {this.markup=value;this.selectedIndex=Number(/<option value="(\d+)" selected>/.exec(value)[1]);},
     focus(){this.focused=true;}
   };
-  const kind={set innerHTML(html){this.value=/<option value="([^"]+)" selected>/.exec(html)?.[1]??'';}};
+  const kind={set innerHTML(html){this.markup=html;this.value=/<option value="([^"]+)" selected>/.exec(html)?.[1]??'';}};
   const transform={},newText={value:''},before={},after={};
   const up={},down={},info={},label={},apply={},hint={},copy={},remove={},undo={};
   const chooser={hidden:true,querySelector:sel=>({
@@ -59,7 +59,7 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
           sel==='#extension-block'?{value:extensionBlocks[0]?.name}:
           sel==='#copy-pattern'?{value:String(savedPatterns.find(p=>p.wp_pattern_sync_status==='unsynced')?.id)}:
           sel==='#insert-source'?{value:String(savedPatterns.find(p=>p.wp_pattern_sync_status!=='unsynced')?.id)}:
-          sel==='#starter-pattern' ? {value:starters[0]?.name} : sel==='[data-save]' ? save : sel==='[data-note-tools]'?noteTools:{},
+          sel==='#starter-pattern' ? {value:starters[0]?.name} : sel==='[data-copy-status]'?stamp:sel==='[data-save]' ? save : sel==='[data-note-tools]'?noteTools:{},
         querySelectorAll:()=>[],
         requestSubmit(button) {
           assert.equal(button,save);
@@ -72,7 +72,8 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     setAttribute(){}
   };
   const document = {
-    body:{dataset:{page:'editor',role:savedPatterns.length||isPattern?'editor':'contributor',root:'/test',nonce:'test-nonce',timezone:'UTC',currentUser:'7'}},
+    documentElement:{lang:catalog?'ja':'en'},
+    body:{dataset:{page:'editor',editorCatalog:JSON.stringify(catalog),role:savedPatterns.length||isPattern?'editor':'contributor',root:'/test',nonce:'test-nonce',timezone:'UTC',currentUser:'7'}},
     querySelector:sel=>sel==='#panel' ? panel : notice
   };
   document.createElement=tag=>tag==='textarea'?{focus(){this.focused=true;}}:tag==='label'?{append(child){this.child=child;}}:tag==='input'?{}:{
@@ -114,7 +115,7 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     window.wprMount=()=>{};
     script.onload();
   }};
-  admin.runInNewContext({document,window,fetch,FormData,File:class {},URLSearchParams,Event,crypto,confirm:()=>accept,
+  admin.runInNewContext({document,window,fetch,FormData,File:class {},URLSearchParams,Event,crypto,confirm:message=>{queries.push(message);return accept;},
     location:{origin:'https://local.example.test',search:isPattern?'?post=42&post_type=wp_block':existing ? '?post=42' : ''},history:{replaceState(){}},setInterval:fn=>{timer=fn;return 1;},clearInterval(){}});
   await flush();
   assert.match(panel.html,/data-save aria-keyshortcuts="Control\+S Meta\+S"/);
@@ -127,8 +128,81 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     return event.defaultPrevented;
   };
   const act=async action=>{panel.onclick({target:{closest:()=>({dataset:{action}})}});await flush();};
-  return {tick:()=>timer?.(),form,edit,key,fields,writes,notice,save,panel,previews,act,noteFields,chooser,list,up,down,info,label,apply,hint,copy,remove,undo,kind,transform,newText,before,after};
+  return {tick:()=>timer?.(),form,edit,key,fields,writes,notice,queries,stamp,save,panel,previews,act,noteFields,chooser,list,up,down,info,label,apply,hint,copy,remove,undo,kind,transform,newText,before,after};
 }
+
+
+// A deliberately small browser dictionary: untranslated keys must fall back
+// to the original UI. tests/admin_locale.rs checks the actual HTTP catalog.
+const ja={
+ 'Edit post':'投稿を編集','Browse blocks':'ブロック一覧','Title':'タイトル','Save':'保存',
+ 'Paragraph':'段落','Heading {level}':'見出し{level}','Draft':'下書き','Template':'テンプレート',
+ 'Updated {block}. Save to keep the change.':'「{block}」の名前を変更しました。確定するには保存してください。',
+ 'No delimited blocks. Classic text remains in the source editor.':'区切り付きのブロックがありません。',
+ 'Remove {block} and its contents from this draft?':'「{block}」とその内容を削除しますか？',
+ 'Visibility, publish date or password changed. Review these settings, then choose Save.':'公開状態、公開日時またはパスワードが変わりました。',
+ 'Recover or discard the previous working copy first.':'先に前回の作業コピーを復元するか破棄してください。',
+ 'Saved as {status}.':'{status}として保存しました。',
+ 'Save working copy':'作業コピーを保存','Recover in editor':'エディターに復元',
+ 'Working copy recovered into the editor. Save to apply.':'作業コピーをエディターに復元しました。',
+ ' (replaces page body)':'（ページ本文を置き換えます）',
+ 'Search images':'画像を検索','Post format':'投稿フォーマット','Video':'動画',
+ 'Edit pattern':'パターンを編集','Synced with overrides':'上書きを許可して同期'
+};
+
+test('Japanese editor localizes native controls and leaves literal labels, templates and post content alone',async()=>{
+  const ui=await editor({catalog:ja,accept:false,templates:[{name:'custom',title:'Save <Heading>',generated:true}],postFormat:'video',savedPatterns:[{id:5,title:{raw:'Title'}}]});
+  for(const text of ['投稿を編集','ブロック一覧','下書き','テンプレート','Save &lt;Heading&gt;（ページ本文を置き換えます）',
+    'タイトル<input name="title" type="text" value="Title"','動画','投稿フォーマット','画像を検索','作業コピーを保存']){
+    assert.ok(ui.panel.html.includes(text),text);
+  }
+  assert.match(ui.panel.html,/data-block-outline hidden lang="ja"/);
+  assert.match(ui.panel.html,/class="wpr-editor" hidden lang="en"/);
+  assert.match(ui.panel.html,/View saved/);
+  await ui.act('outline');
+  assert.equal(ui.notice.lang,'ja');
+  assert.match(ui.notice.textContent,/区切り付き/);
+  const body='<!-- wp:paragraph --><p>Save</p><!-- /wp:paragraph -->';
+  ui.fields.content.value=body+body;
+  await ui.act('outline');
+  assert.match(ui.kind.markup,/見出し2/);
+  assert.match(ui.kind.markup,/段落/);
+  ui.label.value='Save $& {block} <Title>';
+  await ui.act('outline-rename');
+  assert.equal(ui.notice.lang,'ja');
+  assert.equal(ui.notice.textContent,'「1. Save $& {block} <Title> · core/paragraph」の名前を変更しました。確定するには保存してください。');
+  assert.ok(ui.list.markup.includes('Save $&amp; {block} &lt;Title&gt;'));
+  const changed=ui.fields.content.value;
+  await ui.act('outline-remove');
+  assert.equal(ui.queries.at(-1),'「1. Save $& {block} <Title> · core/paragraph」とその内容を削除しますか？');
+  assert.equal(ui.fields.content.value,changed);
+  assert.equal(ui.writes.length,0);
+  ui.edit();ui.key();await flush();
+  assert.equal(ui.writes.length,1);
+  assert.equal(ui.writes[0].body.content,changed);
+  assert.equal(ui.writes[0].body.status,'draft');
+  assert.equal(ui.writes[0].body.title,'Title');
+  assert.equal(ui.notice.textContent,'下書きとして保存しました。');
+});
+
+test('localized recovery and visibility prompts keep the existing save boundaries',async()=>{
+  const ui=await editor({catalog:ja,recovery:true});
+  assert.match(ui.panel.html,/エディターに復元/);
+  ui.edit();ui.key();await flush();
+  assert.equal(ui.notice.lang,'ja');
+  assert.match(ui.notice.textContent,/先に前回の作業コピー/);
+  assert.equal(ui.writes.length,0);
+  await ui.act('recover');
+  assert.match(ui.stamp.textContent,/作業コピーをエディターに復元/);
+  ui.fields.status.value='pending';
+  ui.key();await flush();
+  assert.equal(ui.notice.lang,'ja');
+  assert.match(ui.notice.textContent,/公開状態、公開日時/);
+  assert.equal(ui.writes.length,0);
+  const pattern=await editor({catalog:ja,patternMode:'partial'});
+  assert.match(pattern.panel.html,/パターンを編集/);
+  assert.match(pattern.panel.html,/value="partial" selected>上書きを許可して同期/);
+});
 
 test('block labels can be applied from the keyboard without submitting until an explicit save',async()=>{
   const ui=await editor();

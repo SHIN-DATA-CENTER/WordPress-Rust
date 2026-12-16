@@ -6,6 +6,12 @@ The original [WordPress 7.2](https://github.com/WordPress/WordPress/tree/7.2) br
 
 [Author and article blocks](AUTHOR-BLOCKS.md) cover public bylines, local initials, previous/next links and approved discussion counts. [Bulk list edits](BULK-ADMIN.md) keep separately saved working copies intact.
 
+## Editor language
+
+The native post, page, pattern and menu form follows the signed-in user's language override, then the site language. With Japanese selected, the shell supplies the editor's own message catalog. Block-list commands, status and conflict feedback, revision comparison, visibility, working copies, insertion, media selection and supported footnote controls use the same locale. The bundled Gutenberg canvas stays marked as English; this does not ship upstream language packs, translate raw REST errors or change the text or metadata in your documents. A missing entry falls back to the English source.
+
+`admin_locale` checks the HTTP catalog and switching back to English. `admin-shortcuts.test.mjs` checks native commands, literal labels, form values and cancellation in a simulated document. Real assistive-technology and browser evaluation is still required.
+
 ## Edit one part of a mixed document
 
 Choose **Browse blocks** to list named blocks, including nested and unfamiliar ones, in source order. **Select in source** highlights that block's delimiters and content. **Edit this block visually** opens the supported, valid selection in isolation. You can update a paragraph next to an unsupported plugin block without asking Gutenberg to reserialize the plugin's content. Only the selected range changes. **Save** and working-copy recovery still apply to the whole document.
