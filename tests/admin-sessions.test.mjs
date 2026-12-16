@@ -5,24 +5,25 @@ import { test } from 'node:test';
 import { Script } from 'node:vm';
 const source=new Script(readFileSync(new URL('../assets/admin.js',import.meta.url),'utf8'));
 
-async function mount(page,{failure=false}={}){
+async function mount(page,{failure=false,search='',kind='local',next='author',totalPages=1}={}){
   const prefix='/sites/journal';
   const me={id:7,name:'Harbor',roles:[page==='users'?'administrator':'subscriber']};
-  const target={id:9,name:'Editor & guest',roles:['editor']};
-  const writes=[],questions=[];
+  const target={id:9,name:'Editor & guest',roles:['editor'],wpr_account_kind:kind};
+  const writes=[],questions=[],reads=[];
   let accept=true;
   const list={},area={replaceChildren(){this.innerHTML='';}};
-  const panel={lang:'ja',setAttribute(){},querySelector(key){return key==='#application-list'?list:key==='#one-time'?area:null;}},notice={};
+  const panel={lang:'ja',setAttribute(){},querySelector(key){return key==='[name="next-role-9"]'?{value:next}:key==='#application-list'?list:key==='#one-time'?area:null;}},notice={};
   const document={body:{dataset:{page,role:me.roles[0],currentUser:String(me.id),root:prefix,nonce:'sample',
     [page+'Catalog']:JSON.stringify({'Sessions':'セッション','Log out everywhere else':'他からログアウト',
       'You are now logged out everywhere else.':'ログアウトしました。','Log out user':'ユーザーをログアウト'})}},
     querySelector:key=>key==='#panel'?panel:notice};
-  const location={pathname:prefix+'/wp-admin/'+page+'.php',search:''};
+  const location={pathname:prefix+'/wp-admin/'+page+'.php',search};
   async function fetch(url,request){
     assert.ok(url.startsWith(prefix+'/'));
     const path=url.slice(prefix.length);
-    const out=data=>({ok:true,json:async()=>data,headers:{get:()=>null}});
+    const out=data=>({ok:true,json:async()=>data,headers:{get:key=>key==='X-WP-TotalPages'?String(totalPages):null}});
     if(request.method==='GET'){
+      reads.push(path);
       if(path.endsWith('/users/me?context=edit'))return out(me);
       if(path.endsWith('/users/me/application-passwords'))return out([{uuid:'app',name:'Local',created:'2026-12-14T11:30:00'}]);
       if(path.startsWith('/wp-json/wp/v2/users?context=edit'))return out([me,target]);
@@ -37,7 +38,7 @@ async function mount(page,{failure=false}={}){
   await tick();
   assert.equal(typeof panel.onclick,'function',notice.textContent);
   function click(action){panel.onclick({target:{closest:()=>({dataset:{action}})}});}
-  return {panel,list,area,notice,writes,questions,click,allow(value){accept=value;}};
+  return {panel,list,area,notice,writes,questions,reads,click,allow(value){accept=value;}};
 }
 
 test('Profile ends only other browser sessions without submitting or re-rendering the user form',async()=>{
@@ -110,4 +111,46 @@ test('Application labels and revoke-all are separate from session logout and pen
   assert.equal(m.writes[1].path,'/wp-json/wp/v2/users/me/application-passwords');
   assert.doesNotMatch(m.list.innerHTML,/Renamed|data-action="revoke-all"/);
   assert.equal(m.panel.innerHTML,html);
+});
+
+test('User search and role filters survive paging without widening the name search',async()=>{
+  const m=await mount('users',{search:'?s=Caf%C3%A9%20%26%20%3Cnotes%3E&role=editor&orderby=registered_date&order=desc&paged=2',totalPages:4});
+  const q=new URLSearchParams(m.reads[0].split('?')[1]);
+  assert.equal(q.get('page'),'2');
+  assert.equal(q.get('search'),'Café & <notes>');
+  assert.equal(q.get('search_columns'),'id,username,name,slug');
+  assert.equal(q.get('roles'),'editor');
+  assert.equal(q.get('orderby'),'registered_date');
+  assert.equal(q.get('order'),'desc');
+  assert.ok(m.panel.innerHTML.includes('Café &amp; &lt;notes&gt;'));
+  assert.ok(m.panel.innerHTML.includes('role=editor&amp;orderby=registered_date&amp;order=desc&amp;paged=3'));
+  assert.ok(m.panel.innerHTML.includes('/sites/journal/wp-admin/users.php'));
+  assert.doesNotMatch(m.panel.innerHTML,/data-action="role:7"/);
+  assert.deepEqual(m.writes,[]);
+});
+test('A role change requires a known choice, confirmation and an unchanged prior role',async()=>{
+  const m=await mount('users');
+  m.allow(false);
+  m.click('role:9');await tick();
+  assert.equal(m.writes.length,0);
+  assert.ok(m.questions[0].includes('Editor & guest (#9): editor → author'));
+  m.allow(true);
+  m.click('role:9');m.click('role:9');await tick();
+  assert.deepEqual(m.writes,[{path:'/wp-json/wp/v2/users/9',method:'POST',body:{roles:['author'],wpr_expected_role:'editor'},nonce:'sample'}]);
+  for(const next of ['editor','missing']){
+    const unchanged=await mount('users',{next});
+    unchanged.click('role:9');await tick();
+    assert.deepEqual(unchanged.writes,[]);
+    assert.deepEqual(unchanged.questions,[]);
+  }
+});
+test('Imported bylines and network operators have no role or logout actions',async()=>{
+  for (const kind of ['imported_author','network_operator']){
+    const m=await mount('users',{kind});
+    assert.doesNotMatch(m.panel.innerHTML,/data-action="(?:logout|role):9"/);
+    assert.ok(m.panel.innerHTML.includes(kind==='imported_author'?'Imported byline only':'Network operator'));
+    m.click('role:9');m.click('logout:9');await tick();
+    assert.deepEqual(m.questions,[]);
+    assert.deepEqual(m.writes,[]);
+  }
 });

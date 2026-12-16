@@ -1177,22 +1177,62 @@
     } finally {handlingSessions=false;}
   }
   async function users(){
-    const {data,pages}=await call(url('users',{context:'edit',per_page:30,page:params.get('paged')||1}));
+    const search=(params.get('s')||'').trim().slice(0,160);
+    const filter=roles.find(([k])=>k===params.get('role'))?.[0]||'';
+    const sort=[['name',t('Name')],['registered_date',t('Registered')],['id','ID']];
+    const orderby=sort.find(([k])=>k===params.get('orderby'))?.[0]||'name';
+    const order=params.get('order')==='desc'?'desc':'asc';
+    const q={context:'edit',per_page:30,page:params.get('paged')||1,orderby,order};
+    if(filter)q.roles=filter;
+    if(search)Object.assign(q,{search,search_columns:'id,username,name,slug'});
+    const {data,pages,count}=await call(url('users',q));
+    const own=u=>String(u.id)===document.body.dataset.currentUser;
+    const local=u=>!u.wpr_account_kind||u.wpr_account_kind==='local';
+    const actions=u=>{
+      if(own(u))return link(admin+'profile.php',t('My profile'));
+      if(!local(u))return pill(t(u.wpr_account_kind==='imported_author'?'Imported byline only':'Network operator'));
+      return `<div class="inline">${select('next-role-'+u.id,t('New role for')+' '+(u.username||u.name),roles,u.roles[0])}
+        ${button('role:'+u.id,t('Change role'))}${button('logout:'+u.id,t('Log out user'),'danger')}</div>`;
+    };
     panel.innerHTML = intro(t('Users'))+
-      table([t('Name'),t('Email'),t('Role'),''],data.map(u=>row([e(u.name),e(u.email),pill(t(u.roles[0])),button('role:'+u.id,t('Change role'))+
-        (String(u.id)===document.body.dataset.currentUser?'':button('logout:'+u.id,t('Log out user'),'danger'))])))+
+      `<form method="get" action="${e(admin+'users.php')}" class="inline card" role="search">
+      ${input('s',t('Name, username, slug or ID'),search,'search','maxlength="160"')}
+      ${select('role',t('Role'),[['',t('All roles')],...roles],filter)}
+      ${select('orderby',t('Sort by'),sort,orderby)}
+      ${select('order',t('Order'),[['asc',t('Ascending')],['desc',t('Descending')]],order)}
+      <button>${e(t('Filter'))}</button>${link(admin+'users.php',t('Reset filters'))}</form>
+      <p role="status">${e(t('Users'))}: ${e(count||data.length)}</p>`+
+      table([t('Name'),t('Email'),t('Role'),t('Registered'),t('Actions')],data.map(u=>row([
+        `<strong>${e(u.name)}</strong><br><small>${e(u.username)} · #${e(u.id)}</small>`,
+        e(u.email),pill(t(u.roles[0])),e(shortDate(u.registered_date||'')),actions(u)])))+
       nav(pages)+`<h2>${e(t('Add user'))}</h2><form id="new-user" class="card narrow">
       ${input('username',t('Username'),'','text','required') }${input('email',t('Email'),'','email','required')}
       ${input('password',t('Password'),'','password','required minlength="12" autocomplete="new-password"')}
       ${select('role',t('Role'),roles,'subscriber')}<button>${e(t('Add user'))}</button></form>`;
     submit('#new-user',async d=>{await call('users',d);await users();show(t('Account created.'),false,panel.lang);});
+    const pending=new Set();
     handle(async (action,id)=>{
       const target=data.find(u=>u.id===Number(id));
-      if(!target)return;
+      if(!target||own(target)||!local(target)||pending.has(id))return;
       if(action==='logout')return endSessions(target.id,target.name);
       if(action!=='role')return;
-      const v=prompt(t('Role: ')+roles.map(([key])=>key).join(', '),target.roles[0]);
-      if(v&&confirm(t('Change this user’s role and revoke their sessions?'))){await call('users/'+id,{role:v});await users();}
+      const role=panel.querySelector('[name="next-role-'+target.id+'"]')?.value;
+      if(role===target.roles[0]||!roles.some(([key])=>key===role)){
+        show(t('Choose a different role.'),true,panel.lang);return;
+      }
+      const detail=`${target.username||target.name} (#${target.id}): ${t(target.roles[0])} → ${t(role)}`;
+      if(!confirm(detail+'\n'+t('Revoke sessions, reset links and application passwords?')))return;
+      pending.add(id);
+      try{
+        await call('users/'+target.id,{roles:[role],wpr_expected_role:target.roles[0]});
+        // A role filter can lose its last match on this page. A fresh first
+        // page avoids a now-invalid paged request and preserves the filters.
+        if(filter&&data.length===1&&Number(q.page)>1){
+          const next=new URLSearchParams(params);next.delete('paged');
+          location.assign(admin+'users.php?'+next);return;
+        }
+        await users();show(t('Role changed.'),false,panel.lang);
+      }finally{pending.delete(id);}
     });
   }
   async function profile(){

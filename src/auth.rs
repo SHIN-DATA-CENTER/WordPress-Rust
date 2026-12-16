@@ -309,7 +309,7 @@ pub(crate) fn destroy_sessions(c: &Ctx, r: &Http) -> Result<Response> {
         let own = current.id == id;
         if !own {
             current.require(Role::Administrator)?;
-            if crate::network::operator(c.db, id)? {
+            if crate::network::operator(c.db, id)? || crate::accounts::imported_byline(c.db, id)? {
                 return Err(Fault::denied());
             }
             crate::users::get(c.db, id)?;

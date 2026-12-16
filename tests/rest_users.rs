@@ -311,3 +311,50 @@ async fn schemas_describe_actual_user_and_owner_only_management_methods() {
     s.api(&admin, "PATCH", "users", json!({})).await.expect(404);
     assert_eq!(ids(&s, &admin, "orderby=id").await, [1]);
 }
+
+#[tokio::test]
+async fn account_class_is_admin_only_and_conditional_role_edits_do_not_overwrite_a_newer_choice() {
+    let s = Site::new(true);
+    let admin = s.admin().await;
+    let (id, key) = create(&s, &admin, "river", "author").await;
+    let author = s.login("account-river", &key).await;
+    let path = format!("users/{id}");
+    let me = s
+        .api(&author, "GET", "users/me?context=edit", Value::Null)
+        .await
+        .expect(200)
+        .json();
+    assert!(me.get("wpr_account_kind").is_none());
+    let results=s.api(&admin,"GET","users?context=edit&roles=author&search=account-river&search_columns=id,username,name,slug&orderby=registered_date&order=desc",Value::Null).await.expect(200).json();
+    assert_eq!(results[0]["wpr_account_kind"], "local");
+    assert_eq!(results[0]["id"], id);
+    s.api(
+        &admin,
+        "POST",
+        &path,
+        json!({"roles":["editor"],"wpr_expected_role":"author"}),
+    )
+    .await
+    .expect(200);
+    s.api(
+        &admin,
+        "POST",
+        &path,
+        json!({"roles":["subscriber"],"wpr_expected_role":"author"}),
+    )
+    .await
+    .expect(409);
+    let current = s
+        .api(&admin, "GET", &format!("{path}?context=edit"), Value::Null)
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(current["roles"], json!(["editor"]));
+    assert_eq!(
+        s.db()
+            .query_row("SELECT COUNT(*) FROM sessions WHERE user_id=?", [id], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}

@@ -29,10 +29,28 @@ fn id(db: &Connection, login: &str) -> Result<i64> {
     .optional()?
     .ok_or_else(Fault::not_found)
 }
+/// A byline placeholder has no login identity. Preserve it until an operator
+/// explicitly reassigns the content to a verified, separately created user.
+pub(crate) fn imported_byline(db: &Connection, user: i64) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM wp_users WHERE ID=? AND user_pass='!disabled-wxr')",
+        [user],
+        |r| r.get(0),
+    )?)
+}
+fn require_account(db: &Connection, user: i64) -> Result<()> {
+    if imported_byline(db, user)? {
+        return Err(Fault::conflict(
+            "An imported byline cannot receive credentials. Use user reassign-import with a verified local account.",
+        ));
+    }
+    Ok(())
+}
 pub fn issue_reset(db: &Connection, login: &str) -> Result<String> {
-    let user = id(db, login)?;
     let key = auth::random();
     db::atomic(db, || {
+        let user = id(db, login)?;
+        require_account(db, user)?;
         db.execute("DELETE FROM wp_usermeta WHERE user_id=? AND meta_key IN ('_wpr_reset_hash','_wpr_reset_until')",[user])?;
         db.execute("INSERT INTO wp_usermeta(user_id,meta_key,meta_value) VALUES(?1,'_wpr_reset_hash',?2),(?1,'_wpr_reset_until',CAST(unixepoch()+900 AS TEXT))",params![user,auth::digest(&key)])?;
         Ok(())
@@ -46,12 +64,13 @@ fn validate_reset(db: &Connection, login: &str, key: &str) -> Result<i64> {
     let record=db.query_row("SELECT u.ID,h.meta_value FROM wp_users u JOIN wp_usermeta h ON h.user_id=u.ID AND h.meta_key='_wpr_reset_hash'
         JOIN wp_usermeta t ON t.user_id=u.ID AND t.meta_key='_wpr_reset_until' WHERE u.user_login=? AND CAST(t.meta_value AS INTEGER)>unixepoch()",[login],
         |r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).optional()?.ok_or_else(Fault::denied)?;
-    if !auth::matches(&record.1, &auth::digest(key)) {
+    if !auth::matches(&record.1, &auth::digest(key)) || imported_byline(db, record.0)? {
         return Err(Fault::denied());
     }
     Ok(record.0)
 }
 fn set_hash(db: &Connection, user: i64, hash: &str) -> Result<()> {
+    require_account(db, user)?;
     db.execute(
         "UPDATE wp_users SET user_pass=? WHERE ID=?",
         params![hash, user],

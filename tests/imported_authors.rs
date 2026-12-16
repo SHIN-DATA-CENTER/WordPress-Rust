@@ -248,7 +248,10 @@ fn changed_entries_and_unverified_or_missing_identities_are_not_transferred() {
         false,
     );
     let placeholder = users::get(&db, 2).unwrap();
-    accounts::issue_reset(&db, &placeholder.login).unwrap();
+    assert!(accounts::issue_reset(&db, &placeholder.login).is_err());
+    // Existing installations may still contain a pending operator reset.
+    // Reassignment must reject that old state even though new resets are refused.
+    db.execute("INSERT INTO wp_usermeta(user_id,meta_key,meta_value) VALUES(2,'_wpr_reset_hash','legacy-test-state')",[]).unwrap();
     run(&site, &["reassign-import", SOURCE, "2", "1"], false);
     assert_eq!(owner(&site, 10), 2);
     assert_eq!(owner(&site, 99), 2);
@@ -334,4 +337,58 @@ fn mysql_imports_preserve_history_and_require_an_editor_for_pages() {
         0
     );
     assert_eq!(owner(&site, 4), 1);
+}
+
+#[tokio::test]
+async fn imported_bylines_remain_read_only_without_losing_public_attribution() {
+    let s = imported();
+    let admin = s.admin().await;
+    let placeholder = users::get(&s.db(), 2).unwrap();
+    let row = s
+        .api(&admin, "GET", "users/2?context=edit", Value::Null)
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(row["wpr_account_kind"], "imported_author");
+    assert_eq!(row["roles"], json!(["subscriber"]));
+    let public = s.visit("/wp-json/wp/v2/users/2").await.expect(200).json();
+    assert!(public.get("wpr_account_kind").is_none() && public.get("email").is_none());
+    assert_eq!(
+        s.api(&admin, "OPTIONS", "users/2", Value::Null)
+            .await
+            .expect(200)
+            .headers["allow"],
+        "GET"
+    );
+    for patch in [
+        json!({"roles":["author"]}),
+        json!({"name":"Different writer"}),
+        json!({"password":auth::random()}),
+    ] {
+        s.api(&admin, "POST", "users/2", patch).await.expect(403);
+    }
+    s.api(
+        &admin,
+        "DELETE",
+        "users/2?force=true&reassign=1",
+        Value::Null,
+    )
+    .await
+    .expect(403);
+    run(&s, &["reset-link", &placeholder.login], false);
+    let result = Command::new(env!("CARGO_BIN_EXE_wordpress-rust"))
+        .current_dir(s.temp.path())
+        .env("WP_DATA_DIR", s.temp.path())
+        .env("WP_ORIGIN", BASE)
+        .env_remove("WP_SITE")
+        .env("WP_USER_PASSWORD", auth::random())
+        .args(["user", "set-password", &placeholder.login])
+        .output()
+        .unwrap();
+    assert!(!result.status.success() && result.stdout.is_empty());
+    assert_eq!(owner(&s, 10), 2);
+    assert_eq!(
+        run(&s, &["imported-authors", SOURCE], true)["authors"][0]["disabled_subscriber"],
+        true
+    );
 }

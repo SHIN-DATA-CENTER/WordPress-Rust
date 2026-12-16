@@ -47,6 +47,16 @@ impl User {
             "meta":{},"avatar_urls":{},"_links":{"self":[{"href":format!("{api}/{}",self.id)}],"collection":[{"href":api}]}});
         if edit {
             Profile::read(c.db, self.id)?.add(c.db, &self.login, &mut value)?;
+            if c.at_least(Role::Administrator) {
+                value["wpr_account_kind"] =
+                    json!(if crate::accounts::imported_byline(c.db, self.id)? {
+                        "imported_author"
+                    } else if crate::network::operator(c.db, self.id)? {
+                        "network_operator"
+                    } else {
+                        "local"
+                    });
+            }
             value["username"] = json!(self.login);
             value["email"] = json!(self.email);
             value["roles"] = json!([self.role.as_str()]);
@@ -129,12 +139,23 @@ fn update(c: &Ctx, u: &User, d: &Data) -> Result<()> {
     let actor = c.actor()?;
     if actor.id != u.id {
         actor.require(Role::Administrator)?;
-        if crate::network::operator(c.db, u.id)? {
+        if crate::network::operator(c.db, u.id)? || crate::accounts::imported_byline(c.db, u.id)? {
             return Err(Fault::denied());
         }
     }
     if d.has("username") && d.text("username", "") != u.login {
         return Err(Fault::bad("Username cannot be changed."));
+    }
+    if d.has("wpr_expected_role") {
+        actor.require(Role::Administrator)?;
+        if !d.has("roles") && !d.has("role") {
+            return Err(Fault::bad("The expected role requires a role update."));
+        }
+        if Role::parse(d.text("wpr_expected_role", ""))? != u.role {
+            return Err(Fault::conflict(
+                "This role changed. Reload the user list and review it again.",
+            ));
+        }
     }
     let role = selected_role(d, u.role)?;
     if role != u.role {
@@ -223,6 +244,7 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
             let user = get(c.db, id.ok_or_else(Fault::not_found)?)?;
             if actor.id == user.id
                 || crate::network::operator(c.db, user.id)?
+                || crate::accounts::imported_byline(c.db, user.id)?
                 || !r.q.flag("force", false)?
             {
                 return Err(Fault::denied());

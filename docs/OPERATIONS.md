@@ -51,6 +51,12 @@ Public subscriber registration is disabled by default. When enabled in Settings,
 
 To move imported bylines, [review the source, destination and plan digest](MIGRATION.md#reassign-reviewed-bylines). Do not sign in as, reset or grant permissions to a placeholder.
 
+### Reviewing the user directory
+
+In **Users** an administrator can search by name, username, slug or numeric ID, narrow by role, and sort by name, registration time or ID. The search term is in the admin page URL. Do not enter passwords, reset links or secrets. Search does not use email as a lookup column. Paging keeps the filters. Each role change shows the account, ID and old/new roles for confirmation; the optional native REST argument `wpr_expected_role` on a role update returns HTTP 409 if another administrator changed it first. After a successful role change the affected account's sessions, reset links and application passwords are revoked. This is a single-account operation, not a bulk change.
+
+Administrator edit responses distinguish `wpr_account_kind` values `local`, `network_operator` and `imported_author`. A WXR/SQL placeholder still bearing the import-only marker is a byline, not a local account: role/profile edits, deletion, password changes and reset links are refused. This does not undo any manual credential changes made outside that state on an older installation. Review bylines with the migration commands above. The directory does not expose change controls for the signed-in operator or other protected network operators.
+
 ## HTTP and REST
 
 See [REST client examples](REST.md) for discovery, filters, paging, linked resources, search, envelopes and method overrides.

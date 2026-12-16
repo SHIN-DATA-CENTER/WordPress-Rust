@@ -109,6 +109,7 @@ impl Route {
                 args["username"] = json!({"type":"string","required":true,"maxLength":60})
             } else {
                 args["current_password"] = json!({"type":"string","required":false});
+                args["wpr_expected_role"] = json!({"type":"string","enum":roles,"required":false});
             }
             return args;
         }
@@ -156,6 +157,7 @@ fn schema() -> Value {
         ("nickname", "string"),
         ("locale", "string"),
         ("wpr_locale_preference", "string"),
+        ("wpr_account_kind", "string"),
         ("email", "string"),
         ("registered_date", "string"),
         ("roles", "array"),
@@ -176,6 +178,7 @@ fn schema() -> Value {
                 | "avatar_urls"
                 | "meta"
                 | "wpr_locale_preference"
+                | "wpr_account_kind"
                 | "registered_date"
                 | "capabilities"
                 | "extra_capabilities"
@@ -285,7 +288,7 @@ fn allow(c: &Ctx, r: &Http, route: Route, parts: &[&str]) -> Result<&'static str
         {
             return Ok("");
         }
-        if crate::network::operator(c.db, id)? {
+        if crate::network::operator(c.db, id)? || crate::accounts::imported_byline(c.db, id)? {
             return Ok("GET");
         }
         return Ok("GET, POST, PUT, PATCH, DELETE");
