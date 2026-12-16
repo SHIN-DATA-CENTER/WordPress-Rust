@@ -71,6 +71,8 @@ legend {font-weight:600;font-size:.9rem}
 .icon-grid button {display:flex;flex-direction:column;align-items:center;gap:.35rem;overflow-wrap:anywhere}
 .icon-grid img {background:#fff;border-radius:.25rem;padding:.15rem}
 .site .wp-block-search {max-width:100%;padding-block:.6rem}
+.wp-block-math {overflow-x:auto;max-width:100%;padding-block:.4rem}
+.wp-block-math code {white-space:pre-wrap;overflow-wrap:anywhere}
 .wp-block-icon svg {display:inline-block;vertical-align:middle;max-width:100%;height:auto}
 .wp-block-icon.aligncenter {text-align:center}
 .wp-block-icon.alignright {text-align:right}

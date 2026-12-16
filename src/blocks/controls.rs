@@ -1,6 +1,6 @@
 //! Native fragments. Editor-authored HTML never receives permission
 //! to create forms or raw SVG. Only an inert marker from this render can be
-//! replaced by a site-scoped form or pinned icon after sanitization.
+//! replaced by a site-scoped form, pinned icon or rebuilt formula after sanitization.
 use super::{Ctx, LazyLock, Regex, Value, esc, yes};
 use std::collections::BTreeMap;
 

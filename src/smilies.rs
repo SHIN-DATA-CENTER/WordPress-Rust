@@ -113,7 +113,7 @@ fn convert(base: &str, html: &str) -> String {
             .split([' ', '\t', '\n', '\r', '/', '>'])
             .next()
             .unwrap_or("");
-        if ["code", "pre", "style", "script", "textarea"]
+        if ["code", "pre", "style", "script", "textarea", "math"]
             .iter()
             .any(|ignored| name.eq_ignore_ascii_case(ignored))
         {

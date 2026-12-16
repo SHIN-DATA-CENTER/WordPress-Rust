@@ -9,6 +9,7 @@ pub(crate) mod controls;
 pub(crate) mod conversation;
 mod latest;
 mod linked;
+mod math;
 mod menus;
 pub(crate) mod patterns;
 mod query_loop;
@@ -304,6 +305,18 @@ impl<'a, 'b> Renderer<'a, 'b> {
                         &mut self.shortcode_budget,
                     )?;
                     self.add(&text)?;
+                }
+                Block::Part { kind, attrs, inner } if kind == "math" => {
+                    self.operations = self
+                        .operations
+                        .checked_sub(1)
+                        .ok_or_else(|| Fault::bad("Block work limit reached."))?;
+                    if let Some(body) = math::render(attrs, inner) {
+                        let marker = self.native_fragment(body)?;
+                        self.add(&marker)?;
+                    } else {
+                        self.render(inner, post, rows, depth + 1)?;
+                    }
                 }
                 Block::Part { kind, attrs, inner }
                     if matches!(

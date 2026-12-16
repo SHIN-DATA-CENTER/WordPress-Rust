@@ -47,6 +47,22 @@ While editing a post, page, supported custom type or synced pattern as an author
 
 Source mode writes the pinned 7.2 [image](../wp-includes/blocks/image/block.json) and [gallery](../wp-includes/blocks/gallery/block.json) comment shapes. In visual mode the picker dispatches through the mounted editor instead of directly replacing its hidden source buffer. The Node tests use the upstream serialization parser and a simulated provider, not a real-browser visual comparison. This is not the complete WordPress media modal, crop UI, caption editor or reorder-by-drag interface.
 
+## Saved equations
+
+A [WordPress Math block](https://wordpress.org/documentation/article/math-block/) uses the formula inside its saved HTML, not a server-side TeX callback. In 7.2 the [block metadata](../wp-includes/blocks/math/block.json) locates the editable TeX annotation inside that MathML. Source and revisions keep it, even when the displayed equation is simplified.
+
+Here is a standalone example for **Source**:
+
+```html
+<!-- wp:math -->
+<div class="wp-block-math"><math display="block"><semantics><mfrac><mi>a</mi><mi>b</mi></mfrac><annotation encoding="application/x-tex">\frac{a}{b}</annotation></semantics></math></div>
+<!-- /wp:math -->
+```
+
+On public pages, synced content and in REST, Rust reconstructs a subset of [presentation MathML](https://www.w3.org/TR/mathml-core/): text/number/operator tokens, rows, roots, fractions, over/under and sub/superscripts, and simple tables. Only a normal variant on an identifier is retained from element attributes. Output does not include source styles, custom markup, links or arbitrary annotations. The generated formula does not undergo shortcode or smiley replacement. This does **not** enable arbitrary MathML in HTML blocks.
+
+The parser is limited to 64 KiB, 1,024 XML nodes, 32 presentation levels and 128 KiB reconstructed content per equation. Formulas with just a TeX annotation, or unsupported presentation with a recognized annotation, fall back to escaped TeX (also supports the older `latex` attribute). Otherwise regular sanitized inner HTML is the fallback and may show nothing. Review the saved source if a formula is missing. No server-side TeX evaluation, general inline-math processing, visual equation authoring, exact typography or browser rendering comparison is implied. See `tests/math_blocks.rs`.
+
 ## Core icons
 
 In the post, page or pattern editor use **Choose an icon**. Search an English name, e.g. `arrow`, or a keyword like `email`. Leave it blank to see the whole public set. Add an accessible label for an informative icon, or leave it empty for decoration. Select an icon to append it to the source buffer. No save or publish is triggered by the picker. The icon preview loads only bundled public thumbnails from the current site. The picker does not trust SVG content from search results.
