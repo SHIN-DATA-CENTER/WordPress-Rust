@@ -200,7 +200,8 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
             | "comments"
             | "themes"
             | "widgets"
-    ) {
+    ) || section == "site_editor" && r.q.text("layout", "") == "transfer"
+    {
         lang
     } else {
         "en"

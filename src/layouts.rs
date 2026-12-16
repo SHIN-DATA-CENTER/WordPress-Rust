@@ -198,7 +198,14 @@ fn translate(nodes: &[Block], out: &mut String) -> Result<()> {
                 "query" if inner.is_empty() && attrs.get("query").is_none() => {
                     out.push_str("{{content}}")
                 }
-                "query-title" if inner.is_empty() => out.push_str("{{pageTitle}}"),
+                "query-title" if inner.is_empty() => {
+                    out.push_str(&themes::archive::from_block(attrs)?)
+                }
+                "term-description"
+                    if inner.is_empty() && attrs["metadata"].get("bindings").is_none() =>
+                {
+                    out.push_str("{{archiveDescription}}")
+                }
                 _ => {
                     return Err(Fault::bad(format!(
                         "Unsupported template block: {kind}. Use the offline converter for partial mappings."

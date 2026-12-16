@@ -383,19 +383,33 @@ impl Analyzer {
                     }
                     self.body_slot()
                 }
+                "query-title" if inner.is_empty() => {
+                    self.limit("Archive and search titles use the public listing context. Heading level, archive prefix and search term visibility are mapped; source styles and filters are not.");
+                    match themes::archive::from_block(attrs) {
+                        Ok(value) => value,
+                        Err(_) => {
+                            self.report.unsupported_blocks.insert(kind.clone());
+                            self.limit("Review the unsupported query title. The listing retains its native heading.");
+                            String::new()
+                        }
+                    }
+                }
+                "term-description"
+                    if inner.is_empty() && attrs["metadata"].get("bindings").is_none() =>
+                {
+                    self.limit("Term descriptions are escaped plain text, not rich markup or filtered content.");
+                    slot("archiveDescription")
+                }
                 "post-title"
                 | "post-date"
                 | "post-author-name"
                 | "post-terms"
                 | "post-featured-image"
                 | "post-comments-form"
-                | "query-title"
                 | "comments"
                 | "comments-title"
                 | "post-navigation-link" => {
-                    self.limit(
-                        "Article metadata, comments and archive headings use the native layout.",
-                    );
+                    self.limit("Article metadata and comments use the native layout.");
                     String::new()
                 }
                 "template-part" => self.part_reference(slug, attrs),

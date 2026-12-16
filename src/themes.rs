@@ -1,5 +1,6 @@
 //! Versioned, prebuilt browser themes. No JavaScript, PHP, build script or archive
 //! is executed or extracted by this server. Installation is a local CLI action.
+pub(crate) mod archive;
 pub(crate) mod assigned;
 pub(crate) mod generated;
 mod history;
@@ -121,12 +122,32 @@ fn expand(input: &str, part: bool, mut replace: impl FnMut(&str) -> String) -> R
     let mut remainder = input;
     let mut content_count = 0;
     let mut sidebar_seen = false;
+    let mut titles = [false; 2];
+    let mut description = false;
     let mut slot_count = 0;
     while let Some((left, rest)) = remainder.split_once("{{") {
         let (key, right) = rest
             .split_once("}}")
             .ok_or_else(|| Fault::bad("Unclosed theme slot."))?;
-        if left.contains("}}") || !SLOTS.contains(&key) || left.rfind('<') > left.rfind('>') {
+        let known = if let Some(title) = archive::parse(key) {
+            let index = usize::from(title.target == archive::Target::Search);
+            if part || std::mem::replace(&mut titles[index], true) {
+                return Err(Fault::bad(
+                    "Only one title per archive or search context in a complete layout.",
+                ));
+            }
+            true
+        } else if key == "archiveDescription" {
+            if part || std::mem::replace(&mut description, true) {
+                return Err(Fault::bad(
+                    "Use the archive description once in a complete layout.",
+                ));
+            }
+            true
+        } else {
+            SLOTS.contains(&key)
+        };
+        if left.contains("}}") || !known || left.rfind('<') > left.rfind('>') {
             return Err(Fault::bad("Unknown slot or slot inside an HTML tag."));
         }
         if key == "sidebar" {
@@ -473,6 +494,15 @@ impl Active {
         }
     }
     pub fn render(&self, c: &Ctx, view: &str, f: Fragments<'_>) -> Result<Render> {
+        self.render_query(c, view, f, None)
+    }
+    pub(crate) fn render_query(
+        &self,
+        c: &Ctx,
+        view: &str,
+        f: Fragments<'_>,
+        heading: Option<&archive::Heading>,
+    ) -> Result<Render> {
         let choice = f
             .article
             .and_then(|page| self.assignment(&page.kind, &page.template));
@@ -508,7 +538,13 @@ impl Active {
             "sidebar" => sidebar.clone(),
             "loginOut" => f.account_link.into(),
             "privacyPolicyLink" => f.policy_link.into(),
-            "content" => generated.as_deref().unwrap_or(f.content).into(),
+            "content" => {
+                if let Some(query) = heading {
+                    query.content(&template, f.content)
+                } else {
+                    generated.as_deref().unwrap_or(f.content).into()
+                }
+            }
             // A converted 404 can already have a search inside its main
             // region. Do not add the same form in the native fallback footer.
             "footer"
@@ -526,7 +562,7 @@ impl Active {
             "siteDescription" => f.description.into(),
             "pageTitle" => f.title.into(),
             "year" => Utc::now().year().to_string(),
-            _ => String::new(),
+            _ => heading.map_or_else(String::new, |query| query.render(key)),
         };
         let header = expand(&crate::layouts::resolve(c.db, self, "header")?, true, fill)?;
         let footer = expand(&crate::layouts::resolve(c.db, self, "footer")?, true, fill)?;

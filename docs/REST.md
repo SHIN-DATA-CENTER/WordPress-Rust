@@ -66,6 +66,8 @@ See [Term collections](REST-TERMS.md) for taxonomy-specific visibility, direct a
 
 ## Site design discovery
 
+The admin-only native [design transfer](SITE-EDITOR.md#transfer-design) resource `/wp/v2/site-design-imports/transfer` supports GET, POST and a matching OPTIONS descriptor. It does not implement the WordPress ZIP endpoint.
+
 This is an administrator-only subset of the pinned [template controller](../wp-includes/rest-api/endpoints/class-wp-rest-templates-controller.php), [template revisions](../wp-includes/rest-api/endpoints/class-wp-rest-template-revisions-controller.php), [template autosaves](../wp-includes/rest-api/endpoints/class-wp-rest-template-autosaves-controller.php), [global styles](../wp-includes/rest-api/endpoints/class-wp-rest-global-styles-controller.php) and [style revisions](../wp-includes/rest-api/endpoints/class-wp-rest-global-styles-revisions-controller.php).
 
 - `templates` and `template-parts` expose collection, lookup by slug, item, validation-only preview, revision list/item/restore and private autosave list/item. `global-styles` exposes active-theme lookup, numeric item and revision list/item/restore. The matching `context=help` and `OPTIONS` definitions include method groups, supported arguments and schema. `Allow` names GET for both GET and HEAD. New writes to the collection must use POST, not PUT/PATCH. Lookups and version lists are read-only.

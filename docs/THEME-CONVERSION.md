@@ -119,6 +119,10 @@ npm run test:conversion
 
 Rust のテストでは全件を一時 DB にインストール・有効化してからルーターを作り直し、ホーム、記事、固定ページ、検索、カテゴリー、投稿者、404 ページと CSS・JS の HTTP 応答を確認します。SDK の統合テスト（Node 26 で検証）では TypeScript / JavaScript の両方を出力し、32 組を再ビルドして宣言部分を照合、さらに Rust の `theme check` で再検査します。入力元の PHP や元のテーマの JS は実行しません。CSS や画像のピクセル差分は検査対象外です。
 
+## アーカイブと検索の見出し
+
+単独の `core/query-title` は `archive` / `search` の区別、見出し階層、接頭辞・検索語の表示設定を[公開リクエスト専用のスロット](THEMES.md#archive-and-search-headings)に変換します。対象画面でのみ一覧の標準見出しを差し替えます。`core/term-description` はタームの説明をプレーンテキストとして表示します。日付様式、フィルター、スタイル、見出し以外の検索語の非表示は対象外。すでにインストール済みの変換テーマは自動更新しません。
+
 ## テンプレート階層
 
 新規に変換したテーマは [WordPress 方式のテンプレート選択](THEMES.md#template-hierarchy)を使います。フロントページと投稿一覧（home）を区別し、category・tag・taxonomy・author・date の専用アーカイブと singular を変換します。サイトごとの編集は同じ種類のテーマファイルより優先します。URL ごとに別の PHP ファイルを読み込む機能ではありません。

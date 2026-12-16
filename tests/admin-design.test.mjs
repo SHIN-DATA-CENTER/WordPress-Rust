@@ -158,3 +158,79 @@ test('discard only affects the private copy; editors do not open the site editor
   assert.deepEqual(denied.calls,[]);
   assert.equal(denied.panel.onclick,undefined);
 });
+
+async function transferUI({role='administrator',wait=false,fail=false,count=1,changes=1}={}){
+  const input={files:[]},summary={},report={},publish={};
+  const queries={'[data-design-source]':input,'[data-file-info]':summary,'[data-review]':report,'[data-action="apply"]':publish};
+  const panel={setAttribute(){},querySelector:sel=>queries[sel]},notice={};
+  const calls=[],downloads=[];
+  const document={documentElement:{lang:'ja'},body:{dataset:{page:'site_editor',root:'/sites/journal',role,nonce:'fixture',
+    site_editorCatalog:JSON.stringify({'Transfer design':'デザインの移行'})}},
+    querySelector:sel=>sel==='#panel'?panel:notice,
+    createElement:()=>({click(){downloads.push(this.download);}})};
+  let release,approved=false;
+  const content='  {"test":"ニュース"}\n';
+  const fetch=async(url,req)=>{
+    assert.equal(url,prefix+'site-design-imports/transfer');
+    assert.equal(req.headers['X-WP-Nonce'],'fixture');
+    const data=req.body&&JSON.parse(req.body);
+    calls.push({method:req.method,data});
+    if(wait&&req.method==='POST')await new Promise(resolve=>{release=resolve;});
+    const reply=obj=>({ok:true,json:async()=>obj,headers:{get:()=>null}});
+    if(req.method==='GET')return reply({theme:'paper',revision:'builtin-v1',file:content,file_sha256:'1'.repeat(64),count});
+    if(data.apply&&fail)return {ok:false,status:409,json:async()=>({message:'Review again.'})};
+    return reply({theme:'paper',revision:'builtin-v1',plan_sha256:'2'.repeat(64),changes,
+      entries:[{key:'header',action:'replace',version:3,previous:'<header>Older</header>',source:'<header>Incoming</header>',normalized:'<p>Normalized</p>'}]});
+  };
+  let saved;
+  const URL={createObjectURL(blob){saved=blob;return 'blob:fixture';},revokeObjectURL(){}};
+  const choose=(blob=new Blob([content]))=>{input.files=[blob];input.onchange();};
+  const click=async action=>{panel.onclick({target:{closest:()=>({dataset:{action}})}});await tick();};
+  admin.runInNewContext({document,URL,URLSearchParams,File:class{},FormData:class{},location:{search:'?layout=transfer'},
+    TextDecoder,Blob,fetch,confirm:()=>approved,setTimeout:fn=>fn()}, {timeout:1500,contextCodeGeneration:{strings:false,wasm:false}});
+  await tick();
+  return {panel,notice,input,report,publish,calls,downloads,summary,click,choose,content,saved:()=>saved,
+    approve:()=>{approved=true;},release:()=>release()};
+}
+test('export preserves bytes; review is escaped; approval reuses the exact source and digest once',async()=>{
+  const t=await transferUI();
+  assert.match(t.panel.innerHTML,/デザインの移行/);
+  await t.click('download');
+  assert.deepEqual(t.downloads,['paper.wpr-design.json']);
+  assert.equal(await t.saved().text(),t.content);
+  t.choose();
+  await t.click('review');
+  assert.equal(t.publish.disabled,false);
+  assert.equal(t.notice.lang,'ja');
+  assert.match(t.report.innerHTML,/&lt;header&gt;Incoming/);
+  assert.doesNotMatch(t.report.innerHTML,/<header>|<p>Normalized/);
+  await t.click('apply');
+  assert.equal(t.calls.length,2);
+  t.approve();
+  await t.click('apply');await t.click('apply');
+  assert.equal(t.calls.length,3);
+  assert.deepEqual(t.calls[2].data,{source:t.content,apply:'2'.repeat(64)});
+  assert.equal(t.publish.disabled,true);
+});
+test('pending and stale reviews cannot be reused after changing files or a failed save',async()=>{
+  const wait=await transferUI({wait:true});
+  wait.choose();await wait.click('review');
+  wait.choose();wait.release();await tick();
+  assert.equal(wait.publish.disabled,true);
+  assert.equal(wait.report.innerHTML,'');
+  const ui=await transferUI({fail:true});
+  ui.choose();await ui.click('review');ui.approve();await ui.click('apply');
+  assert.match(ui.notice.textContent,/Review again/);
+  assert.equal(ui.publish.disabled,true);
+  await ui.click('apply');assert.equal(ui.calls.length,2);
+});
+test('no-op and empty exports, oversized input, invalid UTF-8 and non-admin accounts',async()=>{
+  const t=await transferUI({count:0,changes:0});
+  await t.click('download');assert.equal(t.saved(),undefined);
+  t.choose({size:3*1024*1024+1});await t.click('review');
+  t.choose(new Blob([Uint8Array.of(255)]));await t.click('review');
+  assert.equal(t.calls.length,1);
+  t.choose();await t.click('review');assert.equal(t.publish.disabled,true);
+  assert.match(t.notice.textContent,/up to date/);
+  const denied=await transferUI({role:'editor'});assert.equal(denied.panel.onclick,undefined);
+});

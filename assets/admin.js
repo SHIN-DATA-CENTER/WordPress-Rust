@@ -1844,9 +1844,77 @@
       }
     });
   }
+  async function designTransfer(){
+    const route='site-design-imports/transfer';
+    const lang=document.documentElement.lang;
+    const note=message=>show(message,false,lang);
+    const tip=t('Only published overrides move. Check the file for private text or links. Install the same trusted theme build separately.');
+    panel.innerHTML=intro(t('Transfer design'),link(admin+'site-editor.php',t('Back to site editor')))+
+      `<section class="card"><p>${e(tip)}</p>
+        ${button('download',t('Download live overrides'))}
+        <p data-file-info role="status"></p></section>
+        <section class="card">
+        <label>${e(t('Choose a design file (JSON, up to 3 MiB)'))}<input type="file" accept=".json,application/json" data-design-source></label>
+        <p>${e(t('Review before publishing. Entries not in the file and private copies stay untouched.'))}</p>
+        ${button('review',t('Review changes'))}
+        <div data-review aria-live="polite"></div>
+        <button type="button" data-action="apply" disabled>${e(t('Publish reviewed changes'))}</button></section>`;
+    const input=panel.querySelector('[data-design-source]');
+    const report=panel.querySelector('[data-review]');
+    const publish=panel.querySelector('[data-action="apply"]');
+    const summary=panel.querySelector('[data-file-info]');
+    let reviewed,busy=false;
+    function clear(){
+      reviewed=null;report.innerHTML='';publish.disabled=true;
+    }
+    input.onchange=clear;
+    panel.onclick=ev=>act(async()=>{
+      const action=ev.target.closest('button[data-action]')?.dataset.action;
+      if(!action||busy)return;
+      const file=input.files[0];
+      busy=true;
+      try{
+        if(action==='download'){
+          const info=await get(route);
+          if(!info.count){summary.textContent=t('No published overrides to export.');return;}
+          const href=URL.createObjectURL(new Blob([info.file],{type:'application/json'}));
+          const anchor=document.createElement('a');
+          anchor.href=href;anchor.download=info.theme+'.wpr-design.json';
+          try{anchor.click();}finally{setTimeout(()=>URL.revokeObjectURL(href),30000);}
+          summary.textContent=info.theme+' · '+info.revision+' · SHA-256 '+info.file_sha256;
+          return;
+        }
+        if(action==='review'){
+          clear();
+          if(!file||!file.size||file.size>3*1024*1024)throw new Error(t('Choose a design file (JSON, up to 3 MiB)'));
+          const source=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());
+          if(input.files[0]!==file)return;
+          const {data}=await call(route,{source});
+          if(input.files[0]!==file)return;
+          report.innerHTML=`<h2>${e(data.theme)} · ${e(data.revision)}</h2><p>SHA-256 ${e(data.file_sha256)}</p>`+
+            data.entries.map(entry=>`<details><summary>${e(t(entry.action))} · ${e(entry.key)} · v${e(entry.version)}</summary>
+              <h3>${e(t('Current source'))}</h3><pre>${e(entry.previous??'')}</pre>
+              <h3>${e(t('Incoming source'))}</h3><pre>${e(entry.source)}</pre>
+              <h3>${e(t('Validated output'))}</h3><pre>${e(entry.normalized)}</pre></details>`).join('');
+          if(data.changes){
+            reviewed={file,source,apply:data.plan_sha256};publish.disabled=false;
+            note(t('Changes to review:')+' '+data.changes);
+          }else note(t('Already up to date.'));
+          return;
+        }
+        if(action==='apply'&&reviewed&&reviewed.file===file&&confirm(t('Publish all reviewed changes now?'))){
+          const {source,apply}=reviewed;
+          clear();
+          await call(route,{source,apply});
+          note(t('Design published. Review the public site.'));
+        }
+      }finally{busy=false;}
+    });
+  }
   let stopDesign;
   async function siteEditor(){
     stopDesign?.();
+    if(params.get('layout')==='transfer')return designTransfer();
     if(params.get('layout')==='imports')return designImports();
     const [templates,parts]=await Promise.all([get('templates?per_page=100'),get('template-parts?per_page=100')]);
     const all=templates.concat(parts);
@@ -1864,7 +1932,8 @@
     const navigation=`<nav class="design-menu card" aria-label="Edit layout">
       ${link(url(admin+'site-editor.php',{layout:'styles'}),'Global styles',styles?'current':'')}
       ${group('Templates',templates)}${group('Template parts',parts)}
-      <h2>Migration</h2>${link(url(admin+'site-editor.php',{layout:'imports'}),'Imported designs')}</nav>`;
+      <h2>Migration</h2>${link(url(admin+'site-editor.php',{layout:'imports'}),'Imported designs')}
+      ${link(url(admin+'site-editor.php',{layout:'transfer'}),'Transfer design')}</nav>`;
     const color=(id,label,value)=>input(id,label,value||'','text','pattern="#[a-fA-F0-9]{6}" placeholder="#123456"');
     const size=(id,label,value,min,max)=>input(id,label,(value||'').replace(/px$/,''),'number','min="'+min+'" max="'+max+'" placeholder="Theme default"');
     const fields=styles ? `<p>Leave a field blank to use the theme default.</p><div class="design-fields">

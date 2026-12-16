@@ -125,6 +125,16 @@ customTemplates: [
 - The WXR importer and exporter carry [`_wp_page_template`](https://developer.wordpress.org/reference/functions/get_page_template_slug/). An imported classic ID such as `page-templates/full-width.php` is an opaque lookup key only. The server never opens the named file. Install the converted theme to make a matching choice active; switching away and back is reversible.
 - This is a package-level list for single items, not runtime PHP, an independent per-item block editor, a query builder or an arbitrary template upload.
 
+### Archive and search headings
+
+In a **complete** native layout, use `{{archiveTitle}}` for category, tag, author, date, custom taxonomy or post type listings, or `{{archiveName}}` to omit the prefix. Use `{{searchTitle}}` to include the search term, or `{{searchHeading}}` to omit it. The heading defaults to H1; append a level, for example `{{archiveName:2}}`. One heading per context. A matching title replaces the default listing intro and its count. A non-matching title outputs nothing; the native intro remains on other listings. `{{archiveDescription}}` renders the current term description once as escaped text. It is empty for author, date, search and other non-term archives.
+
+```html
+{{header}}<main id="content">{{archiveTitle}}{{searchHeading}}{{archiveDescription}}{{content}}</main>{{footer}}
+```
+
+These are trusted structural choices, not string interpolation into attributes. The site editor and offline converter map self-closing [core/query-title](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/#query-title) with `type:archive` or `type:search`, `level`, `showPrefix` and `showSearchTerm`, plus a standalone `core/term-description`. Unsupported title types require review. The title is bound to the actual public request, not a private query, post body or nested loop. Hiding a term in this heading does not remove the request URL, HTML document title or query results. This is not an implementation of PHP filters, every localized archive label, custom date formatting, rich term markup or visual block styles. A pre-existing package must be converted again to gain the new slots. Verify with `cargo test --test archive_headings --test template_hierarchy --test term_archives`.
+
 ### Template slots
 
 Templates are restricted structural HTML; no executable tags, inline event handlers, forms, styles, remote embeds or template code. Unknown structural elements and attributes may be stripped. Use a `main` element with `id="content"` for accessibility. The following text slots are substituted once; never put them in HTML attributes:

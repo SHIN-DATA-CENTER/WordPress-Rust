@@ -115,6 +115,19 @@ pub(crate) fn from_wordpress(raw: &str) -> Result<String> {
     }
     Ok(value.to_string())
 }
+/// Canonical saved native style JSON only; the more permissive upstream
+/// import parser may normalize or discard metadata, which is inappropriate
+/// for a byte-preserving transfer between native editors.
+pub(crate) fn transfer(raw: &str) -> Result<String> {
+    let value: Value =
+        serde_json::from_str(raw).map_err(|_| Fault::bad("Invalid native style data."))?;
+    let canonical = value.to_string();
+    if !value["styles"].is_object() || !value["settings"].is_object() || canonical != raw {
+        return Err(Fault::bad("Expected the canonical native style object."));
+    }
+    check(&value)?;
+    Ok(css(&value))
+}
 fn model(change: &Change) -> Result<Value> {
     let value = match &change.raw {
         None => json!({"styles":{},"settings":{}}),

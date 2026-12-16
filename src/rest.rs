@@ -155,6 +155,8 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
             continue;
         }
         if ep == "site-design-imports" {
+            routes[crate::design_import::transfer::PATH] =
+                crate::design_import::transfer::descriptor();
             let name = format!("/wp/v2/{ep}");
             routes[&name] = json!({"namespace":"wp/v2","methods":methods(ep),"_links":{"self":[{"href":format!("{}/wp-json{}",c.base,name)}]}});
         }
@@ -486,6 +488,9 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     }
     if !ENDPOINTS.contains(&ep) {
         return Err(Fault::not_found());
+    }
+    if ep == "site-design-imports" && rest == ["transfer"] {
+        return crate::design_import::transfer::route(c, r);
     }
     if ep == "network" && r.method != axum::http::Method::OPTIONS {
         return crate::network::route(c, r, rest);

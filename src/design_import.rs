@@ -1,5 +1,6 @@
 //! Explicit, administrator-reviewed promotion of *inert* WordPress design rows.
 //! WXR and MySQL import never switch themes, publish design records, or run PHP.
+pub(crate) mod transfer;
 use crate::{
     auth::{self, Role},
     data::{Page, positive},
