@@ -1,5 +1,7 @@
 //! A bounded reader of *data literals*, not an SQL interpreter. No source text
 //! is ever passed to SQLite or to a shell. See docs/MYSQL-IMPORT.md.
+mod capture;
+pub use capture::capture_query;
 mod logo;
 pub(super) mod network;
 use crate::{
@@ -519,6 +521,13 @@ fn project(
             "Expected at most 64 MiB and an ASCII letter/digit/underscore table prefix.",
         ));
     }
+    if (network.is_some() || widgets || inventory.is_some()) && capture::recognized(input) {
+        return Err(Fault::bad(
+            "A single-site capture cannot supply network, widget or plugin inventory data.",
+        ));
+    }
+    let decoded = capture::unpack(input, prefix)?;
+    let input = decoded.as_deref().unwrap_or(input);
     let mut reader = Reader {
         source_links,
         network,

@@ -5,6 +5,7 @@ mod blog_review;
 pub(crate) mod history;
 mod source_links;
 mod sql;
+pub use sql::capture_query;
 pub mod widgets;
 use self::sql::{Dump, Fields, Row};
 use crate::{

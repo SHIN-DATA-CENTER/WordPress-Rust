@@ -12,6 +12,84 @@ Use a privately stored, consistent data-only export from a single site. For a st
 - Prefer a minimal export. Never put a dump in the repository: it may contain account hashes, personal information, API keys, sessions and private material even when this reader discards those columns. Post, comment and term metadata can itself be sensitive and is preserved as inert data. Protect the destination and any later WXR exports as carefully as the source.
 - Supported CLI input is UTF-8 or [one gzip member](MIGRATION.md#compressed-cli-input), up to **64 MiB** before and after decompression, 200,000 recognized table rows, 8 MiB per retained value plus the [WXR](MIGRATION.md) document and media limits. Keep enough memory for the dump, mapped rows and intermediate XML. No multiple databases, network-level multisite merge, custom SQL expressions, sql-mode emulation, binary blobs, hex constants or general DDL support. Comments and common schema/session wrappers are skipped; unknown table INSERTs are counted and never executed. Unsupported syntax aborts.
 
+## Read-only InnoDB capture
+
+For a stock **single site**, `mysql-capture-query` prints a SQL program for
+review. It does not open a database, contact a network, run an external client
+or require a local Rust site. This is an alternative to an unrestricted data
+dump. The captured file contains framed data, **not executable SQL**.
+
+1. Use a private directory outside the document root. Create new, protected
+   files only. For example, in a fresh POSIX directory with `umask 077` and
+   `set -C` (no clobber), generate the reader:
+   `wordpress-rust mysql-capture-query --prefix wp_ > reader.sql`.
+2. Review the reader. Use a separate, authorized **read-only** database client
+   and the intended source database. Do not run this against a live site as
+   part of a test. Work with a consistent isolated copy. Do not allow concurrent
+   schema or engine changes. The source must expose the ten tables listed above
+   as InnoDB base tables. The prefix is literal ASCII letters, digits and
+   underscores, at most 46 bytes. The session uses a
+   [read-only, repeatable-read snapshot](https://mariadb.com/docs/server/reference/sql-statements/transactions/start-transaction)
+   and the client must stop on errors. Never put passwords or tokens on the
+   command line. The [MariaDB client](https://mariadb.com/docs/server/clients-and-utilities/mariadb-client/mariadb-command-line-client)
+   accepts `--batch --raw --skip-column-names --default-character-set=utf8mb4`.
+   Read `reader.sql` on standard input. Save **only standard output** to a new
+   private file such as `source.wpr`. Do not use verbose or continue-on-error
+   options. Reject any failed client run or warnings; do not repair a partial
+   capture by hand. No client connection is made by this project.
+3. On a new, isolated Rust site, review counts, withheld items and local bytes
+   with `wordpress-rust import-mysql source.wpr --prefix wp_ --uploads uploads --dry-run`.
+   Omit `--uploads uploads` when there is no trusted local copy. Optional
+   `--settings` follows the same fresh-site restriction as a regular SQL dump.
+   When reviewed, repeat with only `--dry-run` removed, then run
+   `wordpress-rust audit-import mysql source.wpr --prefix wp_ --uploads uploads --strict`
+   with the same settings/media flags. Keep the original data and a rollback
+   copy until cutover checks pass.
+
+**Private data**: The reader selects content (including drafts and protected
+bodies), post/term/comment metadata, commenter identities, author logins and
+display names, and supported options. Such records can themselves contain
+personal data or plugin secrets. Restrict access; never publish, log or commit
+the capture. Hex is transport encoding, not encryption. User passwords, activation
+keys, user email, usermeta, comment IPs and agents are not selected. A protection
+flag replaces the post password. Plugin tables, widget options, serialized theme
+settings (including implicit custom-logo selection), site network records and
+unrecognized options are outside this projection. Use a separate reviewed
+export for network, widget or plugin-inventory workflows.
+
+The parser requires the declared prefix, all ten ordered sections, contiguous
+row ordinals, SHA-256 per row, matching counts and a final completion marker.
+It rejects malformed UTF-8, unsupported control bytes and non-InnoDB captures
+before applying records. Checksums catch accidental corruption; they do not
+authenticate a source. The same 64 MiB ceiling applies to the capture (including
+hex framing) and its internal literal representation; large values must also
+fit the source's SQL packet limit. Use a regular reviewed dump instead for
+larger projections that fit that format. The source needs UTF-8 conversion,
+window functions and SHA2. Tested against MariaDB Embedded 11.8.9, **not**
+Oracle MySQL or a remote client/transport.
+
+### Reproduce the MariaDB drill
+
+`tests/mariadb-acceptance.mjs` is opt-in. On Linux, use Node 24.4 or later, an
+unprivileged test user and a trusted MariaDB prefix containing
+`bin/mariadb-install-db`, [`bin/mariadb-test-embedded`](https://mariadb.com/docs/server/reference/product-development/mariadb-internals/using-mariadb-with-your-programs-api/libmysqld/mariadb-test-and-mariadb-test-embedded),
+the server and its support files. On Debian 13 these come from the server core,
+client core, client and test packages. Set `WPR_MARIADB_PREFIX` to that prefix
+and optionally `WPR_MARIADB_LIB` to a matching private library directory inside
+its `lib/`. Run `cargo build --locked` and
+`node --test tests/mariadb-acceptance.mjs`. Use `WPR_BIN` to choose another
+verified test binary.
+
+The test checks the pinned 7.2 schema file hash, extracts ten **DDL strings**
+without PHP, and initializes a new private data directory with network, sockets
+and local-file loads disabled in the embedded query process. It checks
+collation-sensitive option uniqueness, transaction rollback, repeat reads
+across restarts, Unicode, time zones, comments, parent links, revision and media
+handling, private markers and unsupported-engine refusal. It compares a dry
+run, strict audit, retry, public page and REST output on an isolated loopback
+Rust process. These checks do **not** test PHP applications, client connection
+settings, actual site content, concurrent DDL or a live storage adapter.
+
 ## Select one public Multisite blog
 
 For a standard **post-MU, single-network** installation use a restricted offline export with one blog's content and the matching directory and user rows. This is a **one-blog transfer**, not live database access, account sign-in synchronization, domain mapping or a network merge. Prefer a dump limited to the required records. Keep it private. Never use real user or site data in automated tests.
