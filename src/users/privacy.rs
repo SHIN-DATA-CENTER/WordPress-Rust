@@ -3,6 +3,7 @@
 //! No public URL, mail, arbitrary plugin callbacks or login secrets.
 mod anonymize;
 mod guest;
+pub(crate) mod requests;
 use super::{Profile, get};
 use crate::{
     accounts,
@@ -178,25 +179,23 @@ fn eligible(status: &str, kind: &str, mail: &str, account: &str) -> bool {
         && (mail.is_empty() || mail.eq_ignore_ascii_case(account))
 }
 
-fn collect(db: &Connection, base: &str, operator: i64, subject: i64) -> Result<Report> {
-    let tx = db.unchecked_transaction()?;
-    network::guard(&tx)?;
-    if get(&tx, operator)?.role != Role::Administrator || accounts::imported_byline(&tx, operator)?
-    {
+fn collect(tx: &Connection, base: &str, operator: i64, subject: i64) -> Result<Report> {
+    network::guard(tx)?;
+    if get(tx, operator)?.role != Role::Administrator || accounts::imported_byline(tx, operator)? {
         return Err(Fault::denied());
     }
-    let account = get(&tx, subject)?;
-    if accounts::imported_byline(&tx, subject)? {
+    let account = get(tx, subject)?;
+    if accounts::imported_byline(tx, subject)? {
         return Err(Fault::conflict(
             "An imported byline is not a verified local account.",
         ));
     }
     let mut profile = json!({});
-    Profile::read(&tx, subject)?.add(&tx, &account.login, &mut profile)?;
+    Profile::read(tx, subject)?.add(tx, &account.login, &mut profile)?;
     let mut report = Report::default();
     report.add("about","About","Scope of this single-site report.","about-1".into(),vec![
         field("Website URL",base),
-        field("Website name",db::opt(&tx,"blogname","")?),
+        field("Website name",db::opt(tx,"blogname","")?),
         field("Scope","Local profile, matching account comments and public uploaded file URLs only. Other or ambiguous records require separate review."),
     ])?;
     report.add(
@@ -287,7 +286,6 @@ fn collect(db: &Connection, base: &str, operator: i64, subject: i64) -> Result<R
             )?;
         }
     }
-    tx.commit()?;
     Ok(report)
 }
 
@@ -337,15 +335,19 @@ pub fn command(db: Connection, base: &str, root: &Path, args: &[String]) -> Resu
     ) {
         return guest::command(db, base, root, &raw);
     }
+    if let ["requests", "--operator", actor] = raw.as_slice() {
+        return requests::queue(&db, base, actor);
+    }
     if let ["anonymize-comments", options @ ..] = raw.as_slice() {
         return anonymize::command(db, base, options);
     }
     let ["export", subject, "--operator", operator, path, rest @ ..] = raw.as_slice() else {
         return Err(Fault::bad(
-            "Use privacy export USER_ID --operator ADMIN_ID NEW_DIRECTORY [--zip] [--dry-run | --apply PLAN_SHA256].",
+            "Use privacy export USER_ID --operator ADMIN_ID NEW_DIRECTORY [--zip] [--request REQUEST_ID] [--dry-run | --apply PLAN_SHA256].",
         ));
     };
     let (format, rest) = Format::parse(rest);
+    let (request, rest) = requests::split(rest);
     let approval = match rest {
         [] | ["--dry-run"] => None,
         ["--apply", digest] => Some(*digest),
@@ -353,9 +355,28 @@ pub fn command(db: Connection, base: &str, root: &Path, args: &[String]) -> Resu
     };
     let subject = positive(subject)?;
     let operator = positive(operator)?;
+    let claim = requests::Claim {
+        id: request,
+        owner: subject,
+        operator,
+        action: "export",
+    };
+    let mode = if approval.is_some() && request.is_some() {
+        rusqlite::TransactionBehavior::Immediate
+    } else {
+        db.pragma_update(None, "query_only", true)?;
+        rusqlite::TransactionBehavior::Deferred
+    };
+    let tx = rusqlite::Transaction::new_unchecked(&db, mode)?;
+    if let Some(previous) = claim.review(&tx, base, approval)? {
+        println!(
+            "{}",
+            json!({"action":"export","already_applied":true,"previous_files_written":previous,"files_written":0,"dry_run":false})
+        );
+        return Ok(());
+    }
     let target = destination(root, path)?;
-    db.pragma_update(None, "query_only", true)?;
-    let report = collect(&db, base, operator, subject)?;
+    let report = collect(&tx, base, operator, subject)?;
     let files = report.files(format)?;
     let code = serde_json::to_vec(&(
         "wpr-personal-export-v1",
@@ -368,17 +389,22 @@ pub fn command(db: Connection, base: &str, root: &Path, args: &[String]) -> Resu
         &files.checks,
     ))
     .map_err(Fault::internal)?;
-    let plan = hash(&code);
+    let plan = claim.digest(hash(&code));
     let files_written = if let Some(proof) = approval {
         if proof != plan {
             return Err(Fault::conflict(
                 "Plan does not match. Verify the account and review a fresh preview.",
             ));
         }
+        // Check the deadline and stage the receipt before touching disk.
+        // A failed write rolls the receipt back; only a successful private
+        // directory write and database commit can report completion.
+        claim.complete(&tx, proof, files.entries.len() as i64 + 1)?;
         files.write(&target)?
     } else {
         0
     };
+    tx.commit()?;
     println!(
         "{}",
         json!({"dry_run":approval.is_none(),"plan_sha256":plan,

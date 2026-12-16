@@ -1833,6 +1833,70 @@
       }finally{pending.delete(id);}
     });
   }
+  // Load this account's queue on demand. Refresh only its region:
+  // never discard the profile form or a just-revealed application key.
+  function privacyRequests(region){
+    const names={export:t('Personal report'),'anonymize-comments':t('Comment identity removal')};
+    const states={pending:t('Awaiting your confirmation'),confirmed:t('Awaiting administrator review'),
+      completed:t('Processed'),withdrawn:t('Withdrawn'),expired:t('Expired')};
+    let busy=false,records=[];
+    async function exchange(body){
+      const reply=await fetch(admin+'privacy-requests.php',{
+        method:body?'POST':'GET',headers:{'X-WP-Nonce':nonce,'Content-Type':'application/json'},
+        body:body?JSON.stringify(body):undefined
+      });
+      if(!reply.ok)throw new Error();
+      return reply.json();
+    }
+    function display(items){
+      if(!Array.isArray(items)||items.some(i=>!Object.hasOwn(names,i.action)||!Object.hasOwn(states,i.state)
+        ||!/^[a-f0-9]{64}$/.test(i.request_id)||!Number.isSafeInteger(i.created_at)||!Number.isSafeInteger(i.expires_at)))throw new Error();
+      records=items;
+      const pending=kind=>items.some(i=>i.action===kind&&['pending','confirmed'].includes(i.state));
+      const controls=(pending('export')?'':button('privacy-request:export',t('Request a report')))+
+        (pending('anonymize-comments')?'':button('privacy-request:anonymize-comments',t('Request comment identity removal')));
+      const stamp=seconds=>e(shortDate(new Date(seconds*1000).toISOString()));
+      region.innerHTML='<div class="actions">'+controls+'</div>'+table([t('Request'),t('Status'),t('Created (UTC)'),t('Expires (UTC)'),t('Actions')],items.map(i=>{
+        const active=['pending','confirmed'].includes(i.state);
+        const tools=(i.state==='pending'?button('privacy-confirm:'+i.request_id,t('Confirm request')):'')+
+          (active?button('privacy-withdraw:'+i.request_id,t('Withdraw')):'');
+        return row([e(names[i.action]),e(states[i.state]),stamp(i.created_at),active?stamp(i.expires_at):'–',tools]);
+      }));
+      region.focus();
+    }
+    return async function operate(operation,id){
+      if(busy||!region)return;
+      busy=true;
+      region.setAttribute('aria-busy','true');
+      try {
+        let body;
+        if(operation==='privacy-request'){
+          if(!Object.hasOwn(names,id))return;
+          body={operation:'request',action:id};
+        }else if(operation==='privacy-confirm'||operation==='privacy-withdraw'){
+          const current=records.find(i=>i.request_id===id);
+          if(!current||!['pending','confirmed'].includes(current.state))return;
+          const approve=operation==='privacy-confirm';
+          if(approve&&current.state!=='pending')return;
+          const remove=current.action==='anonymize-comments';
+          const prompt=approve?(remove?t('Allow an administrator to remove your identity from eligible comments? Comment text, dates, replies and metadata stay on the site.'):
+            t('Allow an administrator to prepare a private report with your profile, matching comments and public upload links?')):
+            t('Withdraw this request before processing?');
+          if(!confirm(prompt))return;
+          body={operation:approve?'confirm':'withdraw',action:current.action,request_id:id};
+          if(remove&&approve)body.retain_comment_text=true;
+        }else if(operation!=='privacy-refresh')return;
+        if(body)await exchange(body);
+        display((await exchange()).requests);
+      }catch{
+        records=[];
+        region.textContent=t('Could not verify request status. Refresh this list before trying again.');
+      }finally{
+        busy=false;
+        region.setAttribute('aria-busy','false');
+      }
+    };
+  }
   async function profile(){
     const me=await get('users/me?context=edit');
     const linked=me.wpr_account_kind==='network_member';
@@ -1850,7 +1914,12 @@
       <button>${e(t('Save changes'))}</button></form>
       <h2>${e(t('Sessions'))}</h2><p>${e(t('Keep this browser signed in. Application passwords are unaffected.'))}</p>
       ${button('logout',t('Log out everywhere else'))}
-      ${linked?'':`<h2>${e(t('Application passwords'))}</h2><p>${e(t('Each password grants your current REST permissions. Use a different password per client.'))}</p>
+      ${linked?'':`<h2>${e(t('Privacy requests'))}</h2>
+      <p>${e(t('Confirm in this browser within 24 hours and stay signed in until review. Nothing is emailed or removed automatically.'))}</p>
+      <p>${e(t('Comment identity removal keeps the text, dates, replies and metadata.'))}</p>
+      ${button('privacy-refresh',t('View or refresh requests'))}
+      <div id="privacy-requests" tabindex="-1" aria-live="polite"></div>
+      <h2>${e(t('Application passwords'))}</h2><p>${e(t('Each password grants your current REST permissions. Use a different password per client.'))}</p>
       <form class="inline card" id="new-key">${input('name',t('Application name'),'','text','required')}<button>${e(t('Generate'))}</button></form>
       <div id="one-time"></div><div id="application-list"></div>`}`;
     const list=panel.querySelector('#application-list'),area=panel.querySelector('#one-time');
@@ -1874,6 +1943,7 @@
       handle(async action=>{if(action==='logout')return endSessions(me.id,me.name);});
       return;
     }
+    const privacy=privacyRequests(panel.querySelector('#privacy-requests'));
     submit('#new-key',async (d,form)=>{
       if(keyBusy)return;
       keyBusy=true;
@@ -1892,6 +1962,7 @@
     });
     handle(async (action,uuid)=>{
       if(action==='logout')return endSessions(me.id,me.name);
+      if(action.startsWith('privacy-'))return privacy(action,uuid);
       if(keyBusy)return;
       const index=keys.findIndex(item=>item.uuid===uuid);
       if(index===-1&&action!=='revoke-all')return;

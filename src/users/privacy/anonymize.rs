@@ -14,8 +14,7 @@ use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-const USAGE: &str =
-    "Use privacy anonymize-comments USER_ID --operator ADMIN_ID [--dry-run | --apply PLAN_SHA256].";
+const USAGE: &str = "Use privacy anonymize-comments USER_ID --operator ADMIN_ID [--request REQUEST_ID] [--dry-run | --apply PLAN_SHA256].";
 const VERSION: &str = "wpr-comment-identity-v1";
 
 pub(super) fn record(digest: &mut Sha256, value: impl Serialize) -> Result<()> {
@@ -148,6 +147,7 @@ pub(super) fn command(mut conn: Connection, base: &str, args: &[&str]) -> Result
     };
     let subject = positive(subject)?;
     let operator = positive(operator)?;
+    let (request, rest) = super::requests::split(rest);
     let approval = match rest {
         [] | ["--dry-run"] => None,
         ["--apply", proof] if proof.len() == 64 && proof.bytes().all(|b| b.is_ascii_hexdigit()) => {
@@ -188,9 +188,20 @@ pub(super) fn command(mut conn: Connection, base: &str, args: &[&str]) -> Result
         ))
         .map_err(Fault::internal)?,
     );
-    if let Some(proof) = approval.as_deref()
-        && let Some(previous) = receipt(&tx, proof, &binding)?
-    {
+    let claim = super::requests::Claim {
+        id: request,
+        owner: subject,
+        operator,
+        action: "anonymize-comments",
+    };
+    let already = if request.is_some() {
+        claim.review(&tx, base, approval.as_deref())?
+    } else if let Some(proof) = approval.as_deref() {
+        receipt(&tx, proof, &binding)?
+    } else {
+        None
+    };
+    if let (Some(proof), Some(previous)) = (approval.as_deref(), already) {
         // A retry never applies the old consent to comments added since then.
         tx.rollback()?;
         println!(
@@ -200,7 +211,8 @@ pub(super) fn command(mut conn: Connection, base: &str, args: &[&str]) -> Result
         );
         return Ok(());
     }
-    let plan = review(&tx, &binding, subject, &account.email)?;
+    let mut plan = review(&tx, &binding, subject, &account.email)?;
+    plan.digest = claim.digest(plan.digest);
     let mut changed = 0;
     if let Some(proof) = approval.as_deref() {
         if proof != plan.digest {
@@ -221,6 +233,7 @@ pub(super) fn command(mut conn: Connection, base: &str, args: &[&str]) -> Result
             }
             save_receipt(&tx, proof, &binding, operator, changed)?;
         }
+        claim.complete(&tx, proof, changed)?;
         tx.commit()?;
     } else {
         tx.rollback()?;

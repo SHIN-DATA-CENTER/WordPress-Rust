@@ -76,6 +76,9 @@ const DESTINATIONS: &[(&str, &str, &str, Role)] = &[
 ];
 
 pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
+    if r.path == "/wp-admin/privacy-requests.php" {
+        return crate::users::privacy::requests::route(c, r);
+    }
     if r.path == "/wp-admin/my-sites.php" {
         return crate::network::members::route(c, r);
     }

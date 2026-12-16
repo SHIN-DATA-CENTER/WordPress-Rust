@@ -120,6 +120,26 @@ async fn approved_restore_preserves_content_and_expires_only_the_new_copys_grant
             CREATE TABLE wxr_objects(source TEXT NOT NULL,kind TEXT NOT NULL,external_id TEXT NOT NULL,local_id INT NOT NULL);
             INSERT INTO wxr_objects VALUES('https://site.example.test','post','9405',1);").unwrap();
     }
+    // Pending personal-data consent belongs to a verified session,
+    // not to every new copy of the site's content.
+    let privacy = "/wp-admin/privacy-requests.php";
+    let mut data = json!({"operation":"request","action":"export"});
+    for status in [201, 200] {
+        let response = site
+            .request(
+                &admin,
+                "POST",
+                privacy,
+                &[("content-type", "application/json")],
+                serde_json::to_vec(&data).unwrap(),
+            )
+            .await
+            .expect(status)
+            .json();
+        data = json!({"operation":"confirm","action":"export","request_id":response["request_id"]});
+    }
+    let queue = ["privacy", "requests", "--operator", "1"];
+    assert_eq!(report(root, &queue)["requests"][0]["state"], "confirmed");
     let saved = run(root, &["backup", name]);
     let digest = sum(&file);
     assert!(saved.contains(&digest));
@@ -185,6 +205,8 @@ async fn approved_restore_preserves_content_and_expires_only_the_new_copys_grant
         sum(&path.join("main.sqlite"))
     );
     assert!(run(&path, &["check"]).contains("Database OK"));
+    assert_eq!(report(root, &queue)["requests"][0]["state"], "confirmed");
+    assert_eq!(report(&path, &queue)["requests"], json!([]));
     let db = db::open(&path.join("main.sqlite"), false).unwrap();
     assert_eq!(count(&db, "post_passwords"), 1);
     assert_eq!(count(&db, "wxr_objects"), 1);
@@ -210,6 +232,12 @@ async fn approved_restore_preserves_content_and_expires_only_the_new_copys_grant
     let denied = site.api(&admin, "GET", "users/me", Value::Null).await;
     assert!(matches!(denied.status, 401 | 403));
     let fresh = site.admin().await;
+    let history = site
+        .request(&fresh, "GET", privacy, &[], vec![])
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(history["requests"][0]["state"], "expired");
     assert_eq!(
         site.api(&fresh, "GET", "users/me", Value::Null)
             .await
