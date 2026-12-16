@@ -63,7 +63,7 @@ function sandbox(t) {
   ).all());
 
   const serve = (dir, inspect) => withLoopback(binary, cwd, config('', dir), inspect);
-  return { cwd, run, report, fingerprint, rows, serve };
+  return { cwd, run, report, fingerprint, rows, serve, read };
 }
 
 test('SQL → WXR → second site → converted theme → isolated network restore', async t => {
@@ -367,3 +367,161 @@ for (const [command, input] of [['import-mysql', nestedSQL], ['import', nestedWX
     assert.equal(result.slug_changes, 1);
   });
 }
+
+// Reverse source order deliberately: every child appears before its parent.
+// Eight records per group, including a draft and a password quarantine. The same
+// child slug repeats under each parent without introducing a sibling clash.
+const sourceOrigin='https://scale.example.test';
+function scaleRecords(size){
+  const records=[];
+  for(let id=1;id<=size;id++){
+    const slot=(id-1)%8;
+    const kind=slot<2?'page':'post';
+    const slug=slot===1?'chapter':'journal-'+id;
+    const parent=slot===1?id-1:0;
+    const path=parent?`/journal-${parent}/chapter/`:`/${slug}/`;
+    const state=slot===6?'draft':'publish';
+    const locked=slot===7;
+    const title='試験📘 '+id;
+    const text=`第${id}章 ${sourceOrigin}${path}`;
+    const opaque=`a:1:{s:4:"note";s:${Buffer.byteLength(text)}:"${text}";}`;
+    const target=slot===0?id+1:(id-slot);
+    const reply=slot===2?`<wp:comment><wp:comment_id>${id}</wp:comment_id><wp:comment_approved>1</wp:comment_approved>
+      <wp:comment_date_gmt>2026-02-01 00:00:05</wp:comment_date_gmt>
+      <wp:comment_content>Reply-${id}</wp:comment_content></wp:comment>
+      <wp:comment><wp:comment_id>${id+1}</wp:comment_id><wp:comment_parent>${id}</wp:comment_parent>
+      <wp:comment_approved>0</wp:comment_approved><wp:comment_date_gmt>2026-02-01 00:00:06</wp:comment_date_gmt>
+      <wp:comment_content>Held-${id}</wp:comment_content></wp:comment>`:'';
+    const xml=`<item><title>${title}</title><link>${sourceOrigin}${path}</link>
+      <wp:post_id>${id}</wp:post_id><wp:post_parent>${parent}</wp:post_parent>
+      <wp:post_type>${kind}</wp:post_type><wp:post_name>${slug}</wp:post_name>
+      <wp:status>${state}</wp:status><wp:post_password>${locked?'discard-me':''}</wp:post_password>
+      <dc:creator>ImportAuthor</dc:creator>
+      <wp:post_date>2026-02-01 09:00:00</wp:post_date><wp:post_date_gmt>2026-02-01 00:00:00</wp:post_date_gmt>
+      <content:encoded><![CDATA[<p>Body-${id}</p><a href="${sourceOrigin}/?page_id=${target}">Related</a>]]></content:encoded>
+      <wp:postmeta><wp:meta_key>scale-data</wp:meta_key><wp:meta_value><![CDATA[${opaque}]]></wp:meta_value></wp:postmeta>
+      <wp:postmeta><wp:meta_key>scale-data</wp:meta_key><wp:meta_value>tail-${id}</wp:meta_value></wp:postmeta>
+      ${kind==='post'?'<category domain="post_tag" nicename="sample">Sample</category>':''}
+      ${reply}</item>`;
+    records.push({id,kind,slug,parent,path,state:locked?'private':state,title,opaque,target,xml});
+  }
+  return records;
+}
+function scaleWxr(records,broken=false){
+  const choice=Array.from(records).reverse().map(r=>r.xml);
+  if(broken) choice[choice.length-1]=choice.at(-1).replace('<wp:post_parent>0</wp:post_parent>',
+    '<wp:post_parent>1</wp:post_parent>');
+  return `<rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>
+    <wp:wxr_version>1.2</wp:wxr_version><wp:base_blog_url>${sourceOrigin}</wp:base_blog_url>
+    <wp:author><wp:author_id>4</wp:author_id><wp:author_login>ImportAuthor</wp:author_login><wp:author_display_name>Sample author</wp:author_display_name></wp:author>
+    <wp:tag><wp:term_id>8</wp:term_id><wp:tag_slug>sample</wp:tag_slug><wp:tag_name>Sample</wp:tag_name></wp:tag>
+    ${choice.join('\n')}</channel></rss>`;
+}
+
+
+for(const n of [8,128,1024]) test('WXR scale '+n+': projection, late rollback, mapping, retry and anonymous resolution',async t=>{
+  const {cwd,run,read,report,fingerprint,serve}=sandbox(t);
+  run('', ['install']);
+  // Occupy unrelated IDs. Source identity, not the local integer, must win.
+  const seed=`<rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/"><channel>
+    <wp:wxr_version>1.2</wp:wxr_version><wp:base_blog_url>https://prior.example.test</wp:base_blog_url>
+    ${[1,2,3].map(id=>`<item><title>Prior ${id}</title><wp:post_id>${id}</wp:post_id>
+      <wp:post_type>post</wp:post_type><wp:status>publish</wp:status><wp:post_name>prior-${id}</wp:post_name>
+      <wp:post_date_gmt>2025-03-01 00:00:00</wp:post_date_gmt></item>`).join('')}</channel></rss>`;
+  writeFileSync(join(cwd,'prior.xml'),seed);
+  report('', 'import','prior.xml');
+  const original=fingerprint('');
+  const records=scaleRecords(n);
+  const path=join(cwd,'scale.xml');
+  writeFileSync(path,scaleWxr(records,true));
+  assert.match(run('', ['import','scale.xml'],{reject:true}),/Invalid post hierarchy/);
+  assert.equal(fingerprint(''),original);
+  writeFileSync(path,scaleWxr(records));
+  const preview=report('', 'import', 'scale.xml','--dry-run');
+  assert.equal(fingerprint(''),original);
+  assert.equal(preview.created,n);
+  assert.equal(preview.slug_changes,0);
+  assert.equal(preview.protected_made_private,n/8);
+  assert.equal(preview.publish_status,n*3/4);
+  assert.equal(preview.comments_created,n/4);
+  assert.equal(preview.missing_parents,0);
+  assert.equal(preview.authors_disabled,1);
+  const applied=report('','import','scale.xml');
+  assert.deepEqual(applied,{...preview,dry_run:false});
+  const before=fingerprint('');
+  const audit=report('', 'audit-import', 'wxr', 'scale.xml', '--public-paths','--strict');
+  assert.equal(audit.needs_review,false);
+  assert.equal(audit.read_only,true);
+  const check=audit.checks;
+  assert.equal(check.checked_items,n);
+  assert.equal(check.checked_replies,n/4);
+  assert.equal(check.policy_private,n/8);
+  assert.equal(check.public_paths.direct,n*3/4);
+  assert.equal(check.rewritten_texts,n);
+  assert.ok(check.remapped_ids>0);
+  assert.equal(fingerprint(''),before);
+  assert.equal(report('','import','scale.xml').skipped_existing,n);
+  assert.equal(fingerprint(''),before);
+
+  const local=read('','data',db=>{
+    const ids=new Map(db.prepare("SELECT CAST(external_id AS INTEGER) AS old,local_id FROM wxr_objects WHERE source=? AND kind='post'").all(sourceOrigin).map(r=>[r.old,r.local_id]));
+    assert.equal(ids.size,n);
+    assert.equal(new Set(ids.values()).size,n);
+    const user=db.prepare("SELECT local_id FROM wxr_objects WHERE source=? AND kind='author'").get(sourceOrigin);
+    assert.ok(user?.local_id>1);
+    const actual=db.prepare('SELECT ID,post_parent,post_type,post_status,post_name,post_content,post_title,post_author,post_date FROM wp_posts WHERE ID=?');
+    const metadata=db.prepare("SELECT meta_value FROM wp_postmeta WHERE post_id=? AND meta_key='scale-data' ORDER BY meta_id");
+    for (const row of records){
+      const obj=actual.get(ids.get(row.id));
+      assert.equal(obj.post_parent,row.parent?ids.get(row.parent):0);
+      assert.equal(obj.post_type,row.kind);
+      assert.equal(obj.post_status,row.state);
+      assert.equal(obj.post_name,row.slug);
+      assert.equal(obj.post_title,row.title);
+      assert.equal(obj.post_author,user.local_id);
+      assert.equal(obj.post_date,'2026-02-01 00:00:00');
+      assert.ok(obj.post_content.includes(origin+'/?page_id='+ids.get(row.target)+'"'),row.id+': content reference did not follow the local ID');
+      assert.deepEqual(metadata.all(obj.ID).map(v=>v.meta_value),[row.opaque,'tail-'+row.id]);
+    }
+    return ids;
+  });
+  await serve('data',async get=>{
+    for (const id of new Set([1,2,3,7,8,n-7,n-6,n-5,n-1,n])){
+      const row=records[id-1];
+      if(row.state!=='publish'){
+        await get(row.path,404);
+        await get('/wp-json/wp/v2/posts/'+local.get(id),404);
+        continue;
+      }
+      assert.ok((await get(row.path)).includes('Body-'+id+'</p>'),row.path);
+    }
+  });
+  // A second, freshly initialized database must preserve the re-exported
+  // records without requiring access to an external server or selecting PHP.
+  run('', ['export','exchange.xml']);
+  assert.equal(fingerprint(''),before);
+  assert.equal(readFileSync(join(cwd,'exchange.xml'),'utf8').includes('discard-me'),false);
+  const copy=args=>run('',args,{dir:'roundtrip'});
+  copy(['install']);
+  const copied=JSON.parse(copy(['import','exchange.xml']));
+  assert.equal(copied.created,n+3);
+  const saved=fingerprint('','roundtrip');
+  const later=JSON.parse(copy(['audit-import','wxr','exchange.xml','--public-paths']));
+  assert.equal(later.needs_review,false,JSON.stringify(later.checks.differences));
+  assert.equal(later.checks.checked_items,n+3);
+  assert.equal(later.checks.public_paths.direct,n*3/4+3);
+  assert.equal(JSON.parse(copy(['import','exchange.xml'])).skipped_existing,n+3);
+  assert.equal(fingerprint('','roundtrip'),saved);
+  const projection=dir=>read('',dir,db=>db.prepare(
+    `SELECT ID,post_type,post_name,post_parent,post_status,post_date,post_title,post_content FROM wp_posts ORDER BY ID`
+  ).all());
+  assert.deepEqual(projection('roundtrip'),projection('data'));
+  // A later source change is not permission to overwrite an existing row.
+  writeFileSync(path,scaleWxr(records).replace('<title>試験📘 1</title>','<title>Changed</title>'));
+  assert.equal(report('','import','scale.xml').skipped_existing,n);
+  const drift=report('','audit-import','wxr','scale.xml');
+  assert.equal(drift.needs_review,true);
+  assert.equal(drift.checks.differences.title_changes,1);
+  assert.equal(fingerprint(''),before);
+  t.diagnostic(`${n} items; ${check.remapped_ids} moved IDs; ${check.public_paths.direct} public paths; ${check.checked_replies} replies; ${2*n} ordered metadata values.`);
+});

@@ -6,7 +6,7 @@ From a full checkout with the debug binary built (`cargo build --locked`) and No
 node --test tests/migration-acceptance.mjs
 ```
 
-Set `WPR_BIN` to select a different prebuilt executable. All five cases must pass. No known mismatch is skipped. Uses temporary synthetic SQLite databases, local fixtures, the shipped Ipsum source and temporary loopback listeners. No PHP, npm packages, credentials, uploaded data or live sites are needed.
+Set `WPR_BIN` to select a different prebuilt executable. All eight cases must pass. No known mismatch is skipped. Uses temporary synthetic SQLite databases, local fixtures, the shipped Ipsum source and temporary loopback listeners. No PHP, npm packages, credentials, uploaded data or live sites are needed.
 
 | Check | Expected | Observed with schema 4 |
 | --- | --- | --- |
@@ -19,5 +19,17 @@ Set `WPR_BIN` to select a different prebuilt executable. All five cases must pas
 | Standalone pattern JSON | Pinned parser → local preview → isolated draft → independent four-field JSON export | Pass; no implicit publication |
 | Network rollback | Verify snapshot, copy only SQLite files to a new empty directory; both fingerprints identical; archived subsite gives 410 while main gives 200; unarchive restores page and theme | Pass |
 | Independent SQL and WXR slug fixtures | Different parents preserve /map/north/ and /atlas/north/; same-parent duplicate becomes /map/north-2/; rerun stable | Pass for both imports; both parent paths appear in the sitemap and resolve to the expected content; only the sibling gains a suffix |
+
+### WXR import sizes
+
+The generated fixtures use reverse source order, three preoccupied IDs, repeating child slugs under different parents, one non-login byline, nested approved and held replies, and duplicate metadata containing serialized UTF-8 strings and source URLs. The SQL-only comparison in `import_audit` separately runs at the same sizes.
+
+| WXR items | Direct public paths | Draft / password quarantined | Replies | Ordered metadata values |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 6 | 1 / 1 | 2 | 16 |
+| 128 | 96 | 16 / 16 | 32 | 256 |
+| 1,024 | 768 | 128 / 128 | 256 | 2,048 |
+
+For **each size**, a late self-parent error and a dry run keep the original all-table fingerprint. On success, check every ID, parent, byline, status, instant, numeric link and metadata value. Run `audit-import wxr --public-paths --strict` over all eligible paths and sample real anonymous loopback requests at both ends, including denial of non-public records. Re-export all items including the three initial records and reimport into a clean second directory. Compare the content projection, paths and repeat-import fingerprints. A changed source title is subsequently reported but never applied to the previously imported item. These fixtures do not cover arbitrary media trees, custom plugin tables or an external site's rewrite configuration.
 
 WordPress 7.2 [hierarchical slug rule](../wp-includes/post.php#L5870) scopes a page slug to its parent. Review changed paths before cutover. The tests use synthetic data and a hash-pinned upstream JavaScript syntax parser, not the upstream PHP runtime or a production migration. Parsing block delimiters and attributes does not verify the complete visual editor or browser behavior. No imported PHP or package JS is run by this test. Keep [native snapshots](NETWORK.md) separate from [portable exports](MIGRATION.md).
