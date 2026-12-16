@@ -68,6 +68,10 @@ legend {font-weight:600;font-size:.9rem}
 .wpr-converted .wpr-part-flex,.wpr-converted .wp-block-navigation,.site .wp-block-search {display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
 .wpr-converted .wpr-part-flex {justify-content:space-between}
 .site .wp-block-search {max-width:100%;padding-block:.6rem}
+.wp-block-icon svg {display:inline-block;vertical-align:middle;max-width:100%;height:auto}
+.wp-block-icon.aligncenter {text-align:center}
+.wp-block-icon.alignright {text-align:right}
+.wp-block-icon.alignleft {text-align:left}
 .site .wp-block-search label,.site .wp-block-search input {max-width:100%;min-width:0}
 .site .wp-block-search input {margin-inline-start:.5rem}
 .site :is(.wp-block-archives-dropdown,.wp-block-categories-dropdown) {display:flex;align-items:end;flex-wrap:wrap;gap:.65rem;max-width:100%;padding-block:.6rem}

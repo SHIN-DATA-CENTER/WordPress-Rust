@@ -246,6 +246,8 @@ async fn literal_v2_collection_reads_and_head_requests_match_by_caller() {
                 "/wp/v2/users/me" => 1,
                 "/wp/v2/block-patterns/categories"
                 | "/wp/v2/block-patterns/patterns"
+                | "/wp/v2/icons"
+                | "/wp/v2/icon-collections"
                 | "/wp/v2/block-types" => 2,
                 "/wp/v2/blocks" | "/wp/v2/navigation" => 4,
                 // This is the unfiltered theme list, not the active theme.

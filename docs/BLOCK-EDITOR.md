@@ -47,6 +47,18 @@ While editing a post, page, supported custom type or synced pattern as an author
 
 Source mode writes the pinned 7.2 [image](../wp-includes/blocks/image/block.json) and [gallery](../wp-includes/blocks/gallery/block.json) comment shapes. In visual mode the picker dispatches through the mounted editor instead of directly replacing its hidden source buffer. The Node tests use the upstream serialization parser and a simulated provider, not a real-browser visual comparison. This is not the complete WordPress media modal, crop UI, caption editor or reorder-by-drag interface.
 
+## Core icons
+
+A pinned icon selected by name works in a post, synced pattern and the authenticated `block-renderer/core/icon` preview. In **Source** use e.g.:
+
+```html
+<!-- wp:icon {"icon":"core/arrow-down","ariaLabel":"Next section","rotation":90,"align":"center","style":{"dimensions":{"width":"32px"}}} /-->
+```
+
+Only the 91 public entries from the [7.2 manifest](../wp-includes/assets/icon-library-manifest.php) are compiled, with labels, keywords and the corresponding [WordPress SVG artwork](../wp-includes/images/icon-library/). The build checks a pinned digest of the manifest and selected SVGs. No PHP execution or runtime upload trust is involved. The [private editor catalog](REST.md#icon-library) is separate from arbitrary SVG input, which is not enabled.
+
+Native output supports labels (decorative by default), left/center/right placement, horizontal and vertical flips, integer degrees and square widths from 1px to 512px. It uses SVG presentation attributes and a group transform instead of user CSS. Unknown and private names render nothing. The source stays editable. No custom SVG, remote library, full style engine/background/border support, localization of the stock labels or browser-tested Gutenberg picker is implied.
+
 ## Page Break and More
 
 Migrated posts and pages can use classic `<!--nextpage-->`, `<!--more Read the rest-->` and `<!--noteaser-->` markers or the corresponding serialized [Page Break](https://wordpress.org/documentation/article/page-break-block/) and [More](https://wordpress.org/documentation/article/more-block/) blocks. In the source editor:

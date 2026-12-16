@@ -1,17 +1,17 @@
-//! Interactive core blocks. Editor-authored HTML never receives permission
-//! to create forms. Only an inert marker produced within this render can be
-//! replaced with a native site-scoped form after normal sanitization.
+//! Native fragments. Editor-authored HTML never receives permission
+//! to create forms or raw SVG. Only an inert marker from this render can be
+//! replaced by a site-scoped form or pinned icon after sanitization.
 use super::{Ctx, LazyLock, Regex, Value, esc, yes};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-pub(super) struct Forms(BTreeMap<String, String>);
+pub(super) struct Fragments(BTreeMap<String, String>);
 
-impl Forms {
-    pub(super) fn insert(&mut self, form: String) -> String {
+impl Fragments {
+    pub(super) fn insert(&mut self, fragment: String) -> String {
         let key = crate::auth::random();
         let marker = format!(r#"<div class="wpr-control-{key}"></div>"#);
-        self.0.insert(key, form);
+        self.0.insert(key, fragment);
         marker
     }
 

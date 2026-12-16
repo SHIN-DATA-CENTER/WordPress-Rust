@@ -1,5 +1,7 @@
 //! Package pinned WordPress browser libraries, block schemas and literal patterns. PHP is never evaluated, and files
 //! from uploads or the runtime site directory cannot become part of these outputs.
+#[path = "build_support/icons.rs"]
+mod icons;
 use std::{env, fs, path::PathBuf};
 fn read(path: &str) -> String {
     println!("cargo:rerun-if-changed={path}");
@@ -138,6 +140,7 @@ fn main() {
     fs::write(out.join("editor.css"), css).unwrap();
 
     query_patterns(&out);
+    icons::compile(&out);
     // REST schema source: official JSON data as shipped, without reading PHP.
     let mut metadata = vec![];
     for entry in fs::read_dir("wp-includes/blocks").unwrap() {

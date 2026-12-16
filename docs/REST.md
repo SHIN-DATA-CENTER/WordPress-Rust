@@ -31,6 +31,12 @@ The route index and OPTIONS now describe the [block type](https://developer.word
 
 Use `context=help` on the **index** to include schemas and `context=view` or `context=edit` on a resource. A renderer accepts an attributes object in POST or flat `attributes[key]` query strings in GET. `_fields` also projects the rendered response. Native schemas describe the implemented metadata, not every upstream script handle, callback, nested query or attribute validation rule. An empty preview is not evidence of frontend parity. No PHP template or plugin code is run.
 
+## Icon library
+
+`GET /wp-json/wp/v2/icon-collections` and `/icon-collections/core` describe the pinned public collection. `GET /wp-json/wp/v2/icons`, `/icons/core` and `/icons/core/arrow-down` read its 91 public icons. As in the [registered icon controller](https://developer.wordpress.org/reference/classes/wp_rest_icons_controller/), editing permission is required (native Contributor or above). A collection being public means that its **selected icons can be rendered on the published site**, not that anonymous callers have catalog access. Private `core-admin` entries are neither exposed nor rendered. OPTIONS lists the schema separately from the calling user's Allow header.
+
+Search matches the qualified name, English label or keywords, e.g. `/wp-json/wp/v2/icons?collection=core&search=email&_fields=name,keywords`. `context=view|edit|embed` all have the same five read-only icon fields. The pinned [7.2 implementation](../wp-includes/rest-api/endpoints/class-wp-rest-icons-controller.php) returns the complete matching collection, not a page. It does not create icons, import new packs, search SVG paths or fetch remote data. See [native block rendering and limits](BLOCK-EDITOR.md#core-icons) and `tests/icons.rs`.
+
 ## Terms discovery
 
 `categories`, `tags` and active native taxonomy routes describe collections and numeric items separately. `GET /wp-json/wp/v2?context=help` and `OPTIONS` share term properties, hierarchy-dependent `parent`, read filters, creation requirements and force-delete semantics. Only the built-in pair advertises supported batch writes. The regular namespace index omits full schemas. An unmatched OPTIONS path returns an empty array.

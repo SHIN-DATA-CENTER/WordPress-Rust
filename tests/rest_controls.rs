@@ -26,6 +26,12 @@ fn sample(pattern: &str) -> String {
         (r"(?P<user_id>(?:[\d]+|me))", "me"),
         (r"(?P<uuid>[\w\-]+)", "example-key"),
         ("(?P<name>[a-z0-9-]+/[a-z0-9-]+)", "core/paragraph"),
+        ("(?P<collection>[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?)", "core"),
+        ("(?P<slug>[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?)", "core"),
+        (
+            "(?P<name>[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?/[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?)",
+            "core/arrow-down",
+        ),
         ("(?P<name>[a-zA-Z0-9_-]+)", "paragraph"),
         ("(?P<namespace>[a-zA-Z0-9_-]+)", "core"),
         (r"(?P<id>[\d]+)", "1"),

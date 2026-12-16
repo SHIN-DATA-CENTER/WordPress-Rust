@@ -122,6 +122,7 @@ const DYNAMIC: &[&str] = &[
     "site-logo",
     "site-tagline",
     "search",
+    "icon",
     "loginout",
     "post-title",
     "post-date",
@@ -236,7 +237,7 @@ struct Renderer<'a, 'b> {
     reading: reading::Cache,
     cards: cards::Cache,
     note_lists: std::collections::HashSet<i64>,
-    forms: controls::Forms,
+    fragments: controls::Fragments,
     comments: Option<conversation::Slots>,
     starters: patterns::ThemeCache,
     overrides: bindings::Overrides,
@@ -256,7 +257,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
             reading: reading::Cache::default(),
             cards: cards::Cache::default(),
             note_lists: std::collections::HashSet::new(),
-            forms: controls::Forms::default(),
+            fragments: controls::Fragments::default(),
             comments: None,
             starters: patterns::ThemeCache::default(),
             overrides: bindings::Overrides::default(),
@@ -272,9 +273,9 @@ impl<'a, 'b> Renderer<'a, 'b> {
         Ok(())
     }
     // The placeholder is short; the expansion must also count towards the budget.
-    fn native_form(&mut self, html: String) -> Result<String> {
+    fn native_fragment(&mut self, html: String) -> Result<String> {
         self.reserve(&html)?;
-        Ok(self.forms.insert(html))
+        Ok(self.fragments.insert(html))
     }
     fn add(&mut self, s: &str) -> Result<()> {
         self.reserve(s)?;
@@ -428,9 +429,14 @@ impl<'a, 'b> Renderer<'a, 'b> {
             "navigation" | "navigation-link" | "navigation-submenu" | "home-link" => {
                 s = menus::block(c, k, a, inner, &mut self.operations, &self.overrides)?;
             }
+            "icon" => {
+                if let Some(icon) = crate::icons::render(a) {
+                    s = self.native_fragment(icon)?;
+                }
+            }
             "search" => {
                 let search = controls::search(c, &c.opt("WPLANG", "en_US")?, a);
-                s = self.native_form(search)?;
+                s = self.native_fragment(search)?;
             }
             "loginout" => {
                 let id = yes(&a["redirectToCurrent"])
@@ -581,7 +587,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 let dropdown = k == "categories" && yes(&a["displayAsDropdown"]);
                 s = term_lists::render(c, k == "tag-cloud", a, dropdown, &mut self.operations)?;
                 if dropdown && !s.is_empty() {
-                    s = self.native_form(s)?;
+                    s = self.native_fragment(s)?;
                 }
             }
             "calendar" => s = crate::calendar::render(c, a)?,
@@ -589,7 +595,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 let dropdown = yes(&a["displayAsDropdown"]);
                 s = archives::render(c, a, dropdown)?;
                 if dropdown && !s.is_empty() {
-                    s = self.native_form(s)?;
+                    s = self.native_fragment(s)?;
                 }
             }
             "latest-comments" => return self.latest_comments(a),
@@ -713,7 +719,7 @@ fn raw_content(
     match render.render(&nodes, p, None, 0) {
         Ok(()) => {
             let html = render
-                .forms
+                .fragments
                 .finish(crate::shortcodes::render(c, p, &render.out)?);
             if let (Some(placements), Some(slots)) = (placements, render.comments) {
                 placements.extend(slots);
@@ -807,7 +813,7 @@ pub fn route(c: &Ctx, r: &Http, endpoint: &str, parts: &[&str]) -> Result<Respon
             let mut render = Renderer::new(c);
             render.dynamic(kind, &attributes, &[], &post, None, 0)?;
             Ok(ok(
-                r.q.project(json!({"rendered":crate::smilies::display(c,render.forms.finish(posts::render(&render.out)))?}))?,
+                r.q.project(json!({"rendered":crate::smilies::display(c,render.fragments.finish(posts::render(&render.out)))?}))?,
             ))
         }
         _ => Err(Fault::not_found()),

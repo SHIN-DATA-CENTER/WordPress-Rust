@@ -13,6 +13,7 @@ pub mod error;
 pub mod extensions;
 mod footnotes;
 pub mod health;
+mod icons;
 pub mod layouts;
 pub mod legacy_links;
 pub mod media;

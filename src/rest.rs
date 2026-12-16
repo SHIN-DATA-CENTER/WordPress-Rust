@@ -16,6 +16,7 @@ mod comment_routes;
 mod control_routes;
 mod design_routes;
 mod discovery;
+mod icon_routes;
 mod post_routes;
 mod post_schema;
 mod search;
@@ -39,6 +40,8 @@ pub(crate) const ENDPOINTS: &[&str] = &[
     "media",
     "blocks",
     "block-types",
+    "icons",
+    "icon-collections",
     "block-patterns",
     "block-renderer",
     "navigation",
@@ -70,6 +73,13 @@ fn wp_routes(c: &Ctx, help: bool) -> Result<Value> {
         }
         if ep == "settings" {
             routes["/wp/v2/settings"] = settings_schema::descriptor(c, help);
+            continue;
+        }
+        if ep == "icons" {
+            icon_routes::register(help, &mut routes);
+            continue;
+        }
+        if ep == "icon-collections" {
             continue;
         }
         if ep == "block-types" {
@@ -392,6 +402,9 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
         if r.method == axum::http::Method::OPTIONS {
             return Ok(settings_schema::options(c));
         }
+    }
+    if matches!(ep, "icons" | "icon-collections") {
+        return icon_routes::route(c, r, ep, rest);
     }
     if matches!(ep, "block-types" | "block-renderer") {
         return block_routes::route(c, r, ep, rest);
