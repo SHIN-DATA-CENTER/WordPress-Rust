@@ -1,6 +1,6 @@
 mod archives;
 mod dates;
-mod feeds;
+pub(crate) mod feeds;
 pub(crate) mod preview;
 mod sitemap;
 mod xml;

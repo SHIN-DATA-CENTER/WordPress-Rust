@@ -40,7 +40,7 @@ For nested edits keep the same block type and a single root. Use source mode to 
 
 **Browse blocks** requests the 115 core names and native-renderer flags from this site's authenticated REST catalog. It sends no draft text, attributes or private metadata for this check. A **Review** prefix and count flag names outside the current registry or active post-type extensions, unsupported components, missing ancestor context and an unavailable catalog. Select an entry for its explanation. This does not rewrite the source, save, contact a feed or execute code. A missing catalog does not prevent source editing.
 
-This is a name and ancestry check, not a visual preview or guarantee. It cannot tell whether an individual combination of attributes, data, shortcodes, media or references can render. Some children use their parent renderer, saved HTML is filtered, and supported dynamic handlers may legitimately output nothing. In particular, an RSS client, legacy PHP widgets, the editor's missing-block placeholder and theme template parts are not hydrated as article blocks. Use a preview and inspect stored source before publishing.
+This is a name and ancestry check, not a visual preview or guarantee. It cannot tell whether an individual combination of attributes, data, shortcodes, media or references can render. Some children use their parent renderer, saved HTML is filtered, and supported dynamic handlers may legitimately output nothing. In particular, an external RSS client, legacy PHP widgets, the editor's missing-block placeholder and theme template parts are not hydrated as article blocks. Use a preview and inspect stored source before publishing.
 
 ## Search and insert existing library images
 
@@ -294,6 +294,18 @@ Use **Encrypted local copy** below the form to take an explicit snapshot of edit
 No automatic disk writes, browser database, plaintext alternative or cloud storage. A private file is still sensitive: weak passphrases, shared devices, active scripts with editor access or lost passphrases can compromise recovery. This does not prove who authored a file. Use only trusted code and files. File limit 8 MiB; standard UTF-8 limits on fields and footnotes also apply. Keep the original source if a copy is refused. Requires a secure Web Crypto context (HTTPS or trusted localhost). [Web Crypto](https://www.w3.org/TR/webcrypto/) envelope `WPRD1`: fresh 16-byte salt and 12-byte IV, PBKDF2-HMAC-SHA256 with 600,000 iterations, non-extractable AES-256-GCM key, 128-bit tag. Authenticated context includes format, origin and site path, account ID, collection, item ID (0 for new), and whether editable notes are supported. The data format is not a WordPress interchange format.
 
 The synthetic checks run the shipped scripts with Web Crypto, simulated controls and a disposable loopback Rust service. They are **not** a browser, accessibility or password-manager compatibility assessment. An integration must separately check device download prompts, locale, keyboard and mobile behavior.
+
+## Site-local RSS blocks
+
+The [WordPress RSS block](https://wordpress.org/documentation/article/rss-block/) can point at an article feed served by this site. For example:
+
+```html
+<!-- wp:rss {"feedURL":"/category/trail/feed/","displayDate":true,"displayAuthor":true,"displayExcerpt":true,"excerptLength":18,"itemsToShow":5} /-->
+```
+
+Use a root-relative path (including the site's `/sites/<name>` prefix on a network), or its exact canonical absolute URL. RSS, Atom and RDF article feeds use the same anonymous query, page boundaries and public links as the native feed endpoint. This includes categories, tags, dates, authors, search and public registered types supported there. Neither a personal session nor a post password grants access. The block reads bounded post previews, **not** recursively rendered feed bodies. Excerpts are approximate for very long entries. List/grid, 2–6 columns, dates, author names, 1–20 items, 1–500 excerpt words (characters in Japanese), and new-tab links are supported. The site link policy controls `rel`.
+
+No outbound requests, browser fetches, WordPress.org services or background jobs are added. External URLs (including an old archive hostname), comments feeds, non-feed URLs and empty results display no items. Update migrated URLs after reviewing the destination. **Browse blocks** flags RSS for review. Each render considers up to eight RSS blocks in source order, including invalid sources. Check `tests/rss_block.rs` against `tests/syndication.rs`; this does not reproduce PHP's remote feed reader or caching.
 
 ## Recent article and discussion blocks
 

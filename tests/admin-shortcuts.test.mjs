@@ -255,7 +255,7 @@ test('block review labels problem rows and never uploads the draft or drops an u
   const status=ui.chooser.querySelector('[data-outline-review]');
   assert.match(status.textContent,/Blocks to review: 2\./);
   assert.equal((ui.list.markup.match(/\[Review\]/g)||[]).length,2);
-  for(const [number,expected] of [/Uses saved/,/Unsupported block/,/local extension/,/No native/,/Native block/].entries()){
+  for(const [number,expected] of [/Uses saved/,/Unsupported block/,/local extension/,/Only article feeds/,/Native block/].entries()){
     ui.list.selectedIndex=number;ui.list.onchange();
     assert.match(ui.chooser.querySelector('[data-outline-output]').textContent,expected);
   }

@@ -201,7 +201,7 @@
     ['terms-query',['term-template','term-name','term-description','term-count']],
     ['query',['post-template','query-no-results','query-pagination','query-pagination-previous','query-pagination-next','query-pagination-numbers','query-total']]
   ].flatMap(([parent,names])=>names.map(name=>['core/'+name,'core/'+parent])));
-  const unavailableHere=new Set(['core/rss','core/legacy-widget','core/widget-group','core/missing',
+  const unavailableHere=new Set(['core/legacy-widget','core/widget-group','core/missing',
     'core/template-part','core/page-list-item','core/comment-edit-link']);
   function review(entries,catalog,extensions){
     const byName=new Map();
@@ -217,6 +217,7 @@
       if(!ready)return 'unavailable';
       if(!byName.has(name))return 'unknown';
       if(unavailableHere.has(name))return 'unsupported';
+      if(name==='core/rss')return 'feed';
       const needed=contextFor.get(name);
       if(needed){
         for(let owner=parent;owner;owner=owner.parent){

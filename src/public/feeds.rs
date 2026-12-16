@@ -69,7 +69,7 @@ impl Scope {
         self.query.set("post", post.id);
         Ok(())
     }
-    fn new(c: &Ctx, r: &Http, root: &str, format: &str) -> Result<Self> {
+    fn new(c: &Ctx, params: &Data, root: &str, format: &str) -> Result<Self> {
         let mut scope = Self {
             query: Data::default(),
             kind: "post".into(),
@@ -77,32 +77,32 @@ impl Scope {
             title: String::new(),
         };
         scope.query.set("per_page", c.opt("posts_per_rss", "10")?);
-        scope.query.set("page", r.q.number("paged", 1)?);
+        scope.query.set("page", params.number("paged", 1)?);
         if root.is_empty() {
-            if let Some(title) = super::dates::from_query(c, &r.q, &mut scope.query)? {
+            if let Some(title) = super::dates::from_query(c, params, &mut scope.query)? {
                 scope.title = title;
-            } else if r.q.has("p") || r.q.has("page_id") {
-                let id = positive(r.q.text("p", r.q.text("page_id", "")))?;
+            } else if params.has("p") || params.has("page_id") {
+                let id = positive(params.text("p", params.text("page_id", "")))?;
                 scope.replies(c, posts::by_id(c.db, id)?)?;
-            } else if let Some(term) = super::selected_term(c, &r.q)? {
+            } else if let Some(term) = super::selected_term(c, params)? {
                 scope.term(c, term);
-            } else if r.q.has("author") {
-                scope.author(c, positive(r.q.text("author", ""))?)?;
-            } else if r.q.has("post_type") {
-                let kind = r.q.text("post_type", "");
+            } else if params.has("author") {
+                scope.author(c, positive(params.text("author", ""))?)?;
+            } else if params.has("post_type") {
+                let kind = params.text("post_type", "");
                 if !c.registry.public(kind) {
                     return Err(Fault::not_found());
                 }
                 scope.kind = kind.to_owned();
                 scope.title = c.registry.types.get(kind).cloned().unwrap_or_default();
             }
-            if r.q.has("s") {
-                let text = r.q.text("s", "");
+            if params.has("s") {
+                let text = params.text("s", "");
                 scope.query.set("search", text);
                 scope.title = format!("Search: {text}");
             }
-            if r.q.has("post_format") {
-                let fmt = r.q.text("post_format", "");
+            if params.has("post_format") {
+                let fmt = params.text("post_format", "");
                 if !posts::FORMATS.contains(&fmt) {
                     return Err(Fault::not_found());
                 }
@@ -128,8 +128,8 @@ impl Scope {
                     } else {
                         let base = super::archives::split_paging(root, &mut scope.query)?;
                         if let Some(text) = super::archives::search(base)? {
-                            if r.q.has("post_type") {
-                                let kind = r.q.text("post_type", "");
+                            if params.has("post_type") {
+                                let kind = params.text("post_type", "");
                                 if !c.registry.public(kind) {
                                     return Err(Fault::not_found());
                                 }
@@ -162,6 +162,77 @@ impl Scope {
         }
         Ok(scope)
     }
+}
+
+/// Resolve an article-feed URL inside this site only. This does not perform
+/// HTTP or invoke the full feed renderer, which can contain this block again.
+pub(crate) fn block_rows(c: &Ctx, url: &str, limit: usize) -> Result<Vec<Post>> {
+    if url.is_empty()
+        || url.len() > 2048
+        || url.contains(['#', '\\'])
+        || url.chars().any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return Err(Fault::not_found());
+    }
+    let local = if url.starts_with('/') {
+        url.strip_prefix(&c.prefix)
+    } else {
+        url.strip_prefix(&c.base)
+    }
+    .and_then(|raw| raw.strip_prefix('/'))
+    .ok_or_else(Fault::not_found)?;
+    let (path, query) = local.split_once('?').unwrap_or((local, ""));
+    let path = percent_encoding::percent_decode_str(path)
+        .decode_utf8()
+        .map_err(|_| Fault::not_found())?;
+    if path.starts_with('/')
+        || path.contains("//")
+        || path.contains(['\\', '?', '#'])
+        || path.chars().any(char::is_control)
+        || path.split('/').any(|s| matches!(s, "." | ".."))
+    {
+        return Err(Fault::not_found());
+    }
+    let q = Data::form(query.as_bytes())?;
+    if q.0.iter().any(|(k, v)| {
+        !v.is_string()
+            || !matches!(
+                k.as_str(),
+                "feed"
+                    | "m"
+                    | "year"
+                    | "monthnum"
+                    | "day"
+                    | "w"
+                    | "wpr_week"
+                    | "cat"
+                    | "category_name"
+                    | "taxonomy"
+                    | "term"
+                    | "tag"
+                    | "author"
+                    | "post_type"
+                    | "post_format"
+                    | "s"
+                    | "paged"
+            )
+    }) {
+        return Err(Fault::not_found());
+    }
+    let (root, key) = detect(path.trim_end_matches('/'), &q).ok_or_else(Fault::not_found)?;
+    Format::parse(key)?;
+    let guest = c.anonymous();
+    let scope = Scope::new(&guest, &q, root, key)?;
+    if scope.comments {
+        return Err(Fault::not_found());
+    }
+    // Preserve the underlying feed's page boundaries, including posts_per_rss.
+    let rows = posts::listing_preview(&guest, &scope.kind, &scope.query)?.1;
+    Ok(rows
+        .into_iter()
+        .filter(|p| p.status == "publish" && !p.protected)
+        .take(limit)
+        .collect())
 }
 
 struct Item {
@@ -444,7 +515,7 @@ pub(super) fn route(c: &Ctx, r: &Http, root: &str, key: &str) -> Result<Response
     let format = Format::parse(key)?;
     let tx = c.db.unchecked_transaction()?;
     let guest = c.anonymous();
-    let scope = Scope::new(&guest, r, root, key)?;
+    let scope = Scope::new(&guest, &r.q, root, key)?;
     if scope.comments && !matches!(format, Format::Atom | Format::Rss2) {
         return Err(Fault::not_found());
     }

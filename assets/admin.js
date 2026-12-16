@@ -1278,6 +1278,7 @@
       const messages={
         unavailable:t('Block information unavailable. Check the preview before publishing.'),
         unknown:t('Unsupported block. Its source is kept, but only permitted saved HTML can appear.'),
+        feed:t('Only article feeds on this site can appear. External URLs are not fetched.'),
         unsupported:t('No native renderer here. Review the saved source and the preview.'),
         orphan:t('This block needs a matching parent to display. Its source is kept.'),
         context:t('Rendered as part of its parent. The layout may differ.'),
@@ -1285,7 +1286,7 @@
         saved:t('Uses saved markup. Some formatting may be removed.'),
         extension:t('A local extension is registered for this content type. Check its data and preview.')
       };
-      const needsReview=status=>['unsupported','unavailable','unknown','orphan'].includes(status);
+      const needsReview=status=>['unsupported','unavailable','unknown','orphan','feed'].includes(status);
       const flagged=checks.filter(needsReview).length;
       const summary=chooser.querySelector('[data-outline-review]');
       summary.hidden=flagged===0;

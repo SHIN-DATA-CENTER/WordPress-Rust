@@ -219,6 +219,7 @@ const DYNAMIC: &[&str] = &[
     "post-comments-count",
     "read-more",
     "latest-posts",
+    "rss",
     "page-list",
     "tag-cloud",
     "categories",
@@ -304,6 +305,7 @@ struct Renderer<'a, 'b> {
     refs: Vec<i64>,
     remaining: usize,
     operations: usize,
+    recent_feeds: usize,
     shortcode_budget: usize,
     pages: query_loop::Request,
     reading: reading::Cache,
@@ -324,6 +326,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
             refs: vec![],
             remaining: 6 * 1024 * 1024,
             operations: 512,
+            recent_feeds: 8,
             shortcode_budget: crate::extensions::shortcode::LIMIT,
             pages: query_loop::Request::default(),
             reading: reading::Cache::default(),
@@ -667,6 +670,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 s = menus::pages::render(c, a, p.id, &mut self.operations)?;
             }
             "latest-posts" => return self.latest_posts(a, depth),
+            "rss" => return self.rss(a),
             "tag-cloud" | "categories" => {
                 let dropdown = k == "categories" && yes(&a["displayAsDropdown"]);
                 s = term_lists::render(c, k == "tag-cloud", a, dropdown, &mut self.operations)?;

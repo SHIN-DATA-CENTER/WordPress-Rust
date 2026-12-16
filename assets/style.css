@@ -375,6 +375,17 @@ td button,.photos button {padding:.35rem .55rem;font-size:.85rem}
 
 /* Native recent lists. Keep constrained layouts readable on mobile
    without requiring author-supplied inline styles or remote avatars. */
+.wp-block-rss {padding-inline-start:0;list-style:none}
+.wp-block-rss__item {overflow-wrap:anywhere;min-width:0;margin-bottom:1rem}
+.wp-block-rss__item-title {font-weight:650}
+.wp-block-rss__item-author,.wp-block-rss__item-publish-date {display:block;font-size:.9em}
+.wp-block-rss.is-grid {display:grid;gap:1rem;grid-template-columns:repeat(var(--rss-columns,2),minmax(0,1fr))}
+.wp-block-rss.columns-3 {--rss-columns:3}
+.wp-block-rss.columns-4 {--rss-columns:4}
+.wp-block-rss.columns-5 {--rss-columns:5}
+.wp-block-rss.columns-6 {--rss-columns:6}
+@media(max-width:55rem){.wp-block-rss.is-grid{--rss-columns:2}}
+@media(max-width:36rem){.wp-block-rss.is-grid{--rss-columns:1}}
 .wp-block-latest-posts__list,.wp-block-latest-comments:not(.no-comments) {padding-inline-start:0;list-style:none}
 .wp-block-latest-posts__list>li,.wp-block-latest-comments__comment {display:flow-root;min-width:0;overflow-wrap:anywhere;margin-block-end:1.2em}
 .wp-block-latest-posts__list.is-grid {display:grid;gap:1.25em;grid-template-columns:repeat(var(--recent-columns,3),minmax(0,1fr))}

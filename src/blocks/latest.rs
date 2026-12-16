@@ -1,5 +1,6 @@
 //! Recent article and discussion lists, bounded by the same render
 //! budget as the containing post. No remote avatar lookups.
+mod rss;
 pub(super) mod text;
 use super::{Ctx, Fault, Post, Renderer, Result, Value, author, number, posts, query_loop, yes};
 use crate::{

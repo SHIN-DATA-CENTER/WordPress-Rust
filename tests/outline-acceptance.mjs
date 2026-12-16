@@ -93,10 +93,11 @@ test('115 saved shapes and eight list operations: edit → working copy → save
     assert.ok(found.every(row=>typeof row.is_dynamic==='boolean'));
     const cases=outlineCases(found);
     assert.equal(cases.length,115);
-    assert.ok(cases.every(row=>['native','saved','context','unsupported'].includes(row.review)));
+    assert.ok(cases.every(row=>['native','saved','context','unsupported','feed'].includes(row.review)));
+    assert.deepEqual(cases.filter(row=>row.review==='feed').map(row=>row.name),['core/rss']);
     const requiringReview=cases.filter(row=>row.review==='unsupported').map(row=>row.name);
     assert.deepEqual(new Set(requiringReview),new Set([
-      'core/rss','core/legacy-widget','core/widget-group','core/missing',
+      'core/legacy-widget','core/widget-group','core/missing',
       'core/template-part','core/page-list-item','core/comment-edit-link'
     ]));
     assert.deepEqual(new Set(cases.map(row=>row.group)),new Set(Object.keys(publicChecks)));

@@ -48,6 +48,11 @@ const JAPANESE: &[(&str, &str, &str)] = &[
     ("editor", "Document blocks", "文書内のブロック"),
     (
         "editor",
+        "Only article feeds on this site can appear. External URLs are not fetched.",
+        "このサイトの記事フィードのみ表示できます。外部 URL からは取得しません。",
+    ),
+    (
+        "editor",
         "Block information unavailable. Check the preview before publishing.",
         "ブロックの情報を取得できません。公開前にプレビューで確認してください。",
     ),
