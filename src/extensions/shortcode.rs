@@ -51,8 +51,15 @@ impl Definition {
                 name,
                 "gallery" | "audio" | "video" | "playlist" | "caption" | "embed" | "shortcode"
             )
-            || !matches!(self.post_type.as_str(), "post" | "page")
-                && !manifest.post_types.contains_key(&self.post_type)
+        {
+            return Err(malformed());
+        }
+        self.compile_text(manifest)
+    }
+
+    pub(super) fn compile_text(&self, manifest: &Manifest) -> Result<Compiled> {
+        if !matches!(self.post_type.as_str(), "post" | "page")
+            && !manifest.post_types.contains_key(&self.post_type)
             || self.template.trim().is_empty()
             || !text(&self.template, 1024)
             || self.attributes.len() > 12
@@ -145,6 +152,45 @@ impl Compiled {
         let Some(attributes) = self.attributes(params) else {
             return Ok(None);
         };
+        let Some(body) = self.render_text(c, p, &attributes)? else {
+            return Ok(None);
+        };
+        Ok(Some(format!(
+            r#"<span class="wpr-shortcode wpr-shortcode-{name}">{body}</span>"#
+        )))
+    }
+
+    pub(super) fn block_text(
+        &self,
+        c: &Ctx,
+        p: &Post,
+        input: &serde_json::Value,
+    ) -> Result<Option<String>> {
+        let Some(params) = input.as_object() else {
+            return Ok(None);
+        };
+        if params.len() > self.defaults.len() {
+            return Ok(None);
+        }
+        let mut attributes = Map::new();
+        for (key, v) in params {
+            let Some(s) = v
+                .as_str()
+                .filter(|s| text(s, 256) && self.defaults.contains_key(key))
+            else {
+                return Ok(None);
+            };
+            attributes.insert(key.clone(), s.to_owned());
+        }
+        self.render_text(c, p, &attributes)
+    }
+
+    fn render_text(
+        &self,
+        c: &Ctx,
+        p: &Post,
+        attributes: &Map<String, String>,
+    ) -> Result<Option<String>> {
         let mut body = String::new();
         for part in &self.parts {
             let field;
@@ -168,9 +214,7 @@ impl Compiled {
                 return Ok(None);
             }
         }
-        Ok(Some(format!(
-            r#"<span class="wpr-shortcode wpr-shortcode-{name}">{body}</span>"#
-        )))
+        Ok(Some(body))
     }
 }
 

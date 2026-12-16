@@ -15,6 +15,8 @@ test('TS and JS extension sources compile to data only, without a runtime hook',
   assert.deepEqual(library,expected);
   const plain=JSON.parse(buildPlugin(example('notes.plugin.js')));
   assert.equal(plain.shortcodes.article_note.post_type,'post');
+  assert.equal(library.blocks['library/book-number'].post_type,'book');
+  assert.equal(plain.blocks['notes/article-label'].attributes.label,'Read');
   assert.equal(plain.id,'notes');
   assert.equal(Object.hasOwn(plain,'script'),false);
 });

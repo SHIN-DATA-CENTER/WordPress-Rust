@@ -313,6 +313,22 @@ impl<'a, 'b> Renderer<'a, 'b> {
                         .ok_or_else(|| Fault::bad("Block work limit reached."))?;
                     self.dynamic(kind, attrs, inner, post, rows, depth + 1)?;
                 }
+                Block::Part { kind, attrs, inner }
+                    if self.c.registry.block(kind).is_some()
+                        && inner.iter().all(|child| matches!(child, Block::Text(_))) =>
+                {
+                    // Never erase a nested block tree. The saved HTML is the
+                    // fallback if the manifest or the requested data does not fit.
+                    self.operations = self
+                        .operations
+                        .checked_sub(1)
+                        .ok_or_else(|| Fault::bad("Block work limit reached."))?;
+                    if let Some(body) = self.c.registry.render_block(self.c, post, kind, attrs)? {
+                        self.add(&body)?;
+                    } else {
+                        self.render(inner, post, rows, depth + 1)?;
+                    }
+                }
                 Block::Part { inner, .. } => self.render(inner, post, rows, depth + 1)?,
             }
         }
@@ -684,9 +700,19 @@ fn raw_content(
 pub fn route(c: &Ctx, r: &Http, endpoint: &str, parts: &[&str]) -> Result<Response> {
     c.require(Role::Contributor)?;
     match (endpoint, parts) {
-        ("block-types", [] | ["core"]) => Ok(ok(r
-            .q
-            .project(Value::Array(METADATA.iter().map(meta).collect()))?)),
+        ("block-types", [] | [_]) => {
+            let scope = parts.first().copied();
+            let mut types = if matches!(scope, None | Some("core")) {
+                METADATA.iter().map(meta).collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            types.extend(c.registry.block_types(scope));
+            if types.is_empty() {
+                return Err(Fault::not_found());
+            }
+            Ok(ok(r.q.project(Value::Array(types))?))
+        }
         ("block-types", ["core", kind]) => {
             let name = format!("core/{kind}");
             let item = METADATA
@@ -695,7 +721,19 @@ pub fn route(c: &Ctx, r: &Http, endpoint: &str, parts: &[&str]) -> Result<Respon
                 .ok_or_else(Fault::not_found)?;
             Ok(ok(r.q.project(meta(item))?))
         }
-        ("block-renderer", ["core", kind]) if DYNAMIC.contains(kind) => {
+        ("block-types", [scope, kind]) => {
+            let info = c
+                .registry
+                .block(&format!("{scope}/{kind}"))
+                .ok_or_else(Fault::not_found)?;
+            Ok(ok(r.q.project(info.clone())?))
+        }
+        ("block-renderer", [scope, kind]) => {
+            let name = format!("{scope}/{kind}");
+            let native = *scope == "core" && DYNAMIC.contains(kind);
+            if !native && c.registry.block(&name).is_none() {
+                return Err(Fault::not_found());
+            }
             let mut attributes = r.body.0.get("attributes").cloned().unwrap_or(json!({}));
             if !attributes.is_object() {
                 return Err(Fault::bad("Expected object attributes."));
@@ -709,6 +747,11 @@ pub fn route(c: &Ctx, r: &Http, endpoint: &str, parts: &[&str]) -> Result<Respon
                 }
             }
             let id = r.body.number("post_id", r.q.number("post_id", 0)?)?;
+            if !native && id <= 0 {
+                return Err(Fault::bad(
+                    "Select a saved, editable post for an extension preview.",
+                ));
+            }
             let post = if id > 0 {
                 let p = posts::by_id(c.db, id)?;
                 if !p.editable(c.actor()?) {
@@ -724,6 +767,16 @@ pub fn route(c: &Ctx, r: &Http, endpoint: &str, parts: &[&str]) -> Result<Respon
                     ..Post::default()
                 }
             };
+            if !native {
+                let output = c
+                    .registry
+                    .render_block(c, &post, &name, &attributes)?
+                    .ok_or_else(|| {
+                        Fault::bad("Block unavailable for this post or attribute set.")
+                    })?;
+                let html = crate::smilies::display(c, posts::render(&output))?;
+                return Ok(ok(r.q.project(json!({"rendered":html}))?));
+            }
             let mut render = Renderer::new(c);
             render.dynamic(kind, &attributes, &[], &post, None, 0)?;
             Ok(ok(

@@ -1,4 +1,4 @@
-# Native extensions v1: typed content, taxonomy, fields and shortcodes
+# Native extensions v1: content, fields, taxonomies, blocks and shortcodes
 
 This is a compatibility layer for the data contracts of [custom content types](https://developer.wordpress.org/rest-api/extending-the-rest-api/adding-rest-api-support-for-custom-content-types/), [registered meta](https://developer.wordpress.org/reference/functions/register_meta/), [post meta bindings](https://developer.wordpress.org/block-editor/reference-guides/block-api/block-bindings/) and selected [plugin management](https://developer.wordpress.org/rest-api/reference/plugins/) operations. It is **not** a runtime for PHP, a plugin ZIP installer, or a drop-in replacement for the hooks of arbitrary plugins.
 
@@ -46,10 +46,27 @@ See [library.json](examples/library.json). The file is JSON, ≤128 KiB. It decl
 
 - `post_types`: map of slug → label. The slug (≤20 ASCII characters) is also the public archive prefix and the REST base. A type is non-hierarchical, publicly queryable for published content, writable by editors and administrators. The normal draft, publishing, scheduled publication, trash, revision, media, comment, password and working-copy paths apply.
 - `taxonomies`: map of slug (≤32 characters) → `{label, types, hierarchical}`. Choose at least one of `post`, `page` and the same manifest's custom types. The hierarchical flag defaults to false. Use term IDs in the corresponding post property and filter by `?genre=2` or `?genre_exclude=2`. This is not a full WP_Tax_Query implementation.
+- `blocks`: map of namespaced block name → [fixed dynamic text rule](#native-dynamic-blocks).
 - `shortcodes`: map of standalone tag → [text replacement rule](#standalone-shortcodes). Calls only the fixed native renderer, not plugin callbacks.
 - `fields`: map of type → field key (≤64 characters) → `{label, type, public, display}`. Single scalar values only: `string` (≤65536 bytes), `integer`, `number`, `boolean`. Fields default to editor-only; `display: true` requires `public: true` and adds an escaped definition list after the article body. Editor-only means authorized editors of that specific post, including its author where allowed. These fields are **not a secret store**. Raw values are retained in WXR. Omit a key to retain its value, use JSON `null` to clear it. Unregistered keys are rejected. Multi-valued keys from imports are retained offline and not reinterpreted. Changes to registered fields or taxonomy assignments are not yet versioned along with text.
 
-IDs and slugs must start with a lowercase ASCII letter, followed by lowercase ASCII letters, digits, `-` or `_`. Internal prefixes, reserved routes and query keys are not available. The registry rejects overlapping definitions (including inactive ones), route collisions with existing posts/pages or static permalink prefixes, private field display and unrecognized configuration properties. It supports at most 32 manifests, 48 custom routes, 128 fields, 64 shortcode tags and 1 MiB of registry data per site. There is no automatic update or removal operation. Back up and test a migration in a separate copy before changing a schema.
+IDs and slugs must start with a lowercase ASCII letter, followed by lowercase ASCII letters, digits, `-` or `_`. Internal prefixes, reserved routes and query keys are not available. The registry rejects overlapping definitions (including inactive ones), route collisions with existing posts/pages or static permalink prefixes, private field display and unrecognized configuration properties. It supports at most 32 manifests, 48 custom routes, 128 fields, 64 block types, 64 shortcode tags and 1 MiB of registry data per site. There is no automatic update or removal operation. Back up and test a migration in a separate copy before changing a schema.
+
+## Native dynamic blocks
+
+A [dynamic block](https://developer.wordpress.org/block-editor/getting-started/fundamentals/static-dynamic-rendering/) can keep just its attributes or save static HTML as a fallback. The bundled `library` TypeScript example declares `library/book-number` for Books and `library/source` for Posts. The plain JavaScript example declares `notes/article-label` for Posts. Build and activate the manifest above. In the native editor's source mode choose **Extension block → Insert block** (rechecks the registration before changing the draft, never saves automatically). For explicit attributes or a saved fallback, use raw source:
+
+```html
+<!-- wp:library/book-number {"label":"Shelf"} /-->
+<!-- wp:library/book-number --><p>See printed catalogue.</p><!-- /wp:library/book-number -->
+```
+
+With ISBN `ABC` the first renders as `<div class="wp-block-library-book-number">Shelf: ABC</div>` and the second shows `ISBN: ABC`. When the registration is inactive or data is missing, the self-closing block produces nothing and the second keeps its saved paragraph. Reactivating can restore dynamic rendering without changing the stored source or a WXR export. This does **not** load a PHP callback, a third-party editor script or arbitrary block JavaScript.
+
+- The registration name must be `plugin-id/block-slug`. Use lowercase ASCII letters, digits and single internal hyphens, beginning with a letter. Core and internal namespaces are reserved. Declare `title`, `post_type`, `template` and optional `attributes` (string defaults only). See [the sample](examples/library.json). Text rules and per-value limits below apply: `{{title}}`, `{{attr:label}}` and a same-manifest public `{{meta:key}}`. No direct database queries, HTML, callbacks, assets or expressions. Defaults apply to omitted attributes only. Unknown or non-string attributes, mismatched types and nested child blocks keep the saved fallback. The shared renderer budget includes dynamic blocks, queries and references.
+- In a Query Loop the binding resolves against the current row. Access to the record and its public fields is checked at render time. Rendered values are escaped; replacement text is not re-evaluated as shortcodes.
+- Contributors and above can inspect `GET /wp-json/wp/v2/block-types`, `.../block-types/library` and `.../block-types/library/book-number`. The per-type `wpr_blocks` list is only included for editors of that content type. Preview via `POST .../block-renderer/library/book-number` with `{"post_id":12,"attributes":{"label":"Shelf"}}` using an **existing editable** Book ID; GET with `post_id=12&attributes%5Blabel%5D=Shelf` also works. Preview does not post changes. Missing required values and incompatible attributes are explicit errors here, not fallback HTML.
+- These are native source-mode controls, not a full Gutenberg visual third-party block editor. Existing block names work only when the local author supplies an equivalent, compatible definition and migrates the associated public fields. Review a copy in isolation, never activate imported executable plugins.
 
 ## Standalone shortcodes
 

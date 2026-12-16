@@ -2,10 +2,23 @@
   "api_version": 1,
   "id": "library",
   "name": "Library",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "post_types": { "book": "Books" },
   "taxonomies": {
     "genre": { "label": "Genres", "types": ["book"], "hierarchical": true }
+  },
+  "blocks": {
+    "library/book-number": {
+      "title": "Book number",
+      "post_type": "book",
+      "attributes": { "label": "ISBN" },
+      "template": "{{attr:label}}: {{meta:isbn}}"
+    },
+    "library/source": {
+      "title": "Reading source",
+      "post_type": "post",
+      "template": "{{title}} · {{meta:source}}"
+    }
   },
   "shortcodes": {
     "book_isbn": {

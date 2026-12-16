@@ -482,6 +482,10 @@ fn dictionary(c: &Ctx, ep: &str) -> Result<Value> {
                         if id == "post" {
                             info["wpr_default_post_format"] = json!(posts::formats::default(c)?);
                         }
+                        let blocks = c.registry.choices(id);
+                        if !blocks.is_empty() {
+                            info["wpr_blocks"] = json!(blocks);
+                        }
                         info["wpr_templates"] = theme.choices(id);
                         info["wpr_footnotes"] = json!(c.registry.core_notes(id));
                     }

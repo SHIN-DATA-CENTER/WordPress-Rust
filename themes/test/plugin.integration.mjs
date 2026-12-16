@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtempDisposableSync } from 'node:fs';
+import { mkdtempDisposableSync, readFileSync } from 'node:fs';
+import { parseImage } from '../../tests/pinned-parser.mjs';
 import { dirname, resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +29,14 @@ test('both generated manifests install inactive, activate and deactivate in the 
     for(const [name,ext] of [['library','ts'],['notes','js']]){
       const output=join(tmp.path,name+'.wpr-plugin.json');
       buildPlugin(join(root,'themes','examples',name+'.plugin.'+ext),output);
+      const manifest=JSON.parse(readFileSync(output,'utf8'));
+      for(const [kind,def] of Object.entries(manifest.blocks)){
+        const attrs=def.attributes||{};
+        const parsed=parseImage(`<!-- wp:${kind} ${JSON.stringify(attrs)} /-->`,kind);
+        assert.deepEqual(JSON.parse(JSON.stringify(parsed.attrs)),attrs);
+        const backup=parseImage(`<!-- wp:${kind} --><p>Archive</p><!-- /wp:${kind} -->`,kind);
+        assert.equal(backup.innerHTML,'<p>Archive</p>');
+      }
       run('plugin','install',output);
       assert.equal(status(name),'inactive');
       run('plugin','activate',name);

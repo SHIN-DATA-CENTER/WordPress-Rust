@@ -16,6 +16,13 @@ interface WprPlugin {
     public?: boolean;
     display?: boolean;
   }>>>>;
+  /** Lowercase plugin-id/block-name. Server-rendered escaped text only. */
+  readonly blocks?: Readonly<Record<string, {
+    title: string;
+    post_type: string;
+    attributes?: Readonly<Record<string,string>>;
+    template: string;
+  }>>;
   readonly shortcodes?: Readonly<Record<string, {
     post_type: string;
     attributes?: Readonly<Record<string,string>>;

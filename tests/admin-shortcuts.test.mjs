@@ -6,7 +6,7 @@ import { setImmediate as flush } from 'node:timers/promises';
 import { Script } from 'node:vm';
 
 const admin = new Script(readFileSync(new URL('../assets/admin.js', import.meta.url), 'utf8'));
-async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', starters = [], savedPatterns=[], selectedPattern, patternMode, defaultFormat, postFormat, notes, recoveredNotes, blockedNotes=false, secure=true } = {}) {
+async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', starters = [], savedPatterns=[], selectedPattern, extensionBlocks=[], registeredBlock, patternMode, defaultFormat, postFormat, notes, recoveredNotes, blockedNotes=false, secure=true } = {}) {
   const notice = {}, writes = [], previews=[];
   const isPattern=patternMode!==undefined;
   const record = { id:42, status, template, version:7, title:{raw:'Title'}, content:{raw:'Body'}, excerpt:{raw:''},
@@ -33,6 +33,7 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
       this.form=Object.assign(new EventTarget(), {
         dataset:{}, elements:{namedItem:name=>fields[name]}, submits:0,
         querySelector:sel=>sel==='[data-image-picker]'?{querySelector:()=>new EventTarget()}:
+          sel==='#extension-block'?{value:extensionBlocks[0]?.name}:
           sel==='#copy-pattern'?{value:String(savedPatterns.find(p=>p.wp_pattern_sync_status==='unsynced')?.id)}:
           sel==='#insert-source'?{value:String(savedPatterns.find(p=>p.wp_pattern_sync_status!=='unsynced')?.id)}:
           sel==='#starter-pattern' ? {value:starters[0]?.name} : sel==='[data-save]' ? save : sel==='[data-note-tools]'?noteTools:{},
@@ -71,7 +72,8 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
       'blocks?per_page=100&status=publish&context=edit&_fields=id,title,wp_pattern_sync_status,wpr_pattern_sync_unavailable':savedPatterns,
       'types/wp_block':{rest_base:'blocks',taxonomies:[]},'blocks/42?context=edit':record,
       'block-patterns/patterns?_fields=name,title,content,inserter':starters,
-      'types/post':{rest_base:'posts',taxonomies:[],wpr_default_post_format:defaultFormat,wpr_templates:templates,wpr_footnotes:!!notes}, 'posts/42?context=edit':record,
+      'block-types/library/source?_fields=name,wpr_post_type':registeredBlock,
+      'types/post':{rest_base:'posts',taxonomies:[],wpr_blocks:extensionBlocks,wpr_default_post_format:defaultFormat,wpr_templates:templates,wpr_footnotes:!!notes}, 'posts/42?context=edit':record,
       'posts/42/autosaves':recovery ? [{...record,id:8,...(recoveredNotes?{meta:{footnotes:JSON.stringify(recoveredNotes)}}:{})}] : []
     };
     if(request.method==='POST') writes.push({url,body:JSON.parse(request.body),nonce:request.headers['X-WP-Nonce']});
@@ -335,4 +337,20 @@ test('Admin chooses a format on new posts but leaves an existing selection alone
   const chosen=await editor({defaultFormat:'video',postFormat:'aside'});
   chosen.fields.format.value='standard';chosen.edit();chosen.key();await flush();
   assert.equal(chosen.writes[0].body.format,'standard');
+});
+
+test('Insert a currently registered native block in source mode without saving',async()=>{
+  const name='library/source',extensionBlocks=[{name,title:'Source <detail>'}];
+  const ui=await editor({extensionBlocks,registeredBlock:{name,wpr_post_type:'post'}});
+  assert.match(ui.panel.html,/Source &lt;detail&gt;/);
+  await ui.act('insert-extension');
+  assert.equal(ui.fields.content.value,'Body\n\n<!-- wp:library/source /-->');
+  assert.equal(ui.writes.length,0);
+  for(const registeredBlock of [undefined,{name,wpr_post_type:'book'}]){
+    const stale=await editor({extensionBlocks,registeredBlock});
+    await stale.act('insert-extension');
+    assert.equal(stale.fields.content.value,'Body');
+    assert.equal(stale.notice.className,'error');
+    assert.equal(stale.writes.length,0);
+  }
 });

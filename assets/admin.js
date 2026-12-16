@@ -945,6 +945,9 @@
     const checks = (key,label,list,chosen) => list.length ? `<fieldset><legend>${e(label)}</legend>${list.map(t =>
       `<label class="check"><input type="checkbox" name="${key}" value="${t.id}" ${chosen.includes(t.id)?'checked':''}>${e(t.name)}</label>`).join('')}</fieldset>` : '';
     const insert = (list,label,action) => list.length ? `<label>${label}<select id="insert-source">${list.map(t=>option(t.id,decode(t.title.rendered)||'#'+t.id,'')).join('')}</select></label>${button(action,'Insert')}` : '';
+    const extensionBlocks=story?(definition.wpr_blocks||[]).filter(b=>
+      typeof b?.name==='string'&&/^[a-z][a-z0-9-]{0,63}\/[a-z][a-z0-9-]{0,63}$/.test(b.name)&&!b.name.includes('--')&&b.title):[];
+    const extensionChooser=extensionBlocks.length?`<label>Extension block<select id="extension-block">${extensionBlocks.map(b=>option(b.name,b.title,'')).join('')}</select></label>${button('insert-extension','Insert block')}`:'';
     const synced=patterns.filter(p=>!p.wpr_pattern_sync_unavailable&&['','partial'].includes(p.wp_pattern_sync_status));
     const independent=patterns.filter(p=>!p.wpr_pattern_sync_unavailable&&p.wp_pattern_sync_status==='unsynced');
     const copyChooser=independent.length ? `<label>Unsynced pattern<select id="copy-pattern">${independent.map(p=>option(p.id,p.title.raw||decode(p.title.rendered)||'#'+p.id,'')).join('')}</select></label>${button('insert-copy','Insert copy')}` : '';
@@ -955,7 +958,7 @@
     const patternChooser=starters.length ? `<label>Starter pattern<select id="starter-pattern">${starters.map(p=>option(p.name,p.title,'')).join('')}</select></label>${button('insert-starter','Insert copy')}` : '';
     const controls = menu
       ? `${button('insert-home','+ Home')}${insert(targets,'Published page','insert-page')}<small>Add links here, publish, then select the menu under Settings.</small>`
-      : `${button('visual','Visual editor')}${insert(synced,'Synced pattern','insert-pattern')}${copyChooser}${patternChooser}<small>Gutenberg · WordPress 7.2</small>`;
+      : `${button('visual','Visual editor')}${insert(synced,'Synced pattern','insert-pattern')}${copyChooser}${patternChooser}${extensionChooser}<small>Gutenberg · WordPress 7.2</small>`;
     panel.innerHTML = `<form id="editor">${intro((id ? 'Edit ' : 'New ') + label, (story ? button('preview-text','Preview text ↗') : '') + (id && story ? link(p.link,'View saved ↗') : '') + '<button type="submit" data-save aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S or Command+S)">Save</button>')}
       ${copies.length?`<div class="card recovery" data-recovery><strong>Previous working copy · ${e(shortDate(copies[0].date))} UTC</strong><p>${e(copies[0].title.raw)}</p><div class="actions">${button('recover','Recover in editor')}${button('discard','Discard','danger')}</div></div>`:''}
       <div class="editor-grid"><div class="card">
@@ -1045,6 +1048,21 @@
       if(op.startsWith('insert-')){
         const starter=op==='insert-starter' ? starters.find(p=>p.name===form.querySelector('#starter-pattern')?.value) : null;
         if(op==='insert-starter'&&!starter){show('Choose a starter pattern first.',true);return;}
+        let extension='';
+        if(op==='insert-extension'){
+          const input=form.querySelector('#extension-block');
+          const chosen=extensionBlocks.find(b=>b.name===input?.value);
+          if(!chosen){show('Choose an available extension block.',true);return;}
+          loadingPattern=true;
+          try{
+            const current=await get('block-types/'+chosen.name+'?_fields=name,wpr_post_type');
+            if(panel.querySelector('#editor')!==form||form.dataset.busy||input.value!==chosen.name)return;
+            if(current.name!==chosen.name||current.wpr_post_type!==type){
+              show('Block registration changed. Reload before inserting.',true);return;
+            }
+            extension='<!-- wp:'+chosen.name+' /-->';
+          }finally{loadingPattern=false;}
+        }
         const copy=op==='insert-copy';
         const selector=copy?'#copy-pattern':'#insert-source';
         const id=Number(form.querySelector(selector)?.value);
@@ -1066,13 +1084,14 @@
           }finally{loadingPattern=false;}
         }
         sourceMode();
-        const snippet=copy?copied:starter ? starter.content : op==='insert-home'?'<!-- wp:home-link /-->':op==='insert-page'
+        const snippet=extension?extension:copy?copied:starter ? starter.content : op==='insert-home'?'<!-- wp:home-link /-->':op==='insert-page'
           ? '<!-- wp:navigation-link '+JSON.stringify({kind:'post-type',type:'page',id})+' /-->'
           : '<!-- wp:block '+JSON.stringify({ref:id})+' /-->';
         const area=form.elements.namedItem('content');
         area.value+= (area.value.trim() ? '\n\n' : '')+snippet;
         area.dispatchEvent(new Event('input',{bubbles:true}));
         area.focus();area.setSelectionRange(area.value.length,area.value.length);
+        if(extension)show('Inserted in source mode. Check any required public fields before saving.');
         if(starter||copy) show('Inserted an editable copy in source mode. Save to keep it.');
         if(op==='insert-pattern') show('Synced pattern added. This block uses source editing.');
       }
@@ -1704,7 +1723,8 @@
     panel.innerHTML=intro('Native plugins')+
       '<p>Install a reviewed, local JSON manifest from the command line. No executable code is loaded.</p>'+
       table(['Plugin','Registers','Status',''],entries.map(item=>{
-        const types=Object.keys(item.post_types).concat(Object.keys(item.taxonomies));
+        const types=Object.keys(item.post_types).concat(Object.keys(item.taxonomies),
+          Object.keys(item.blocks||{}).map(key=>'wp:'+key),Object.keys(item.shortcodes||{}).map(key=>'['+key+']'));
         const fields=Object.entries(item.fields).flatMap(([kind,map])=>Object.keys(map).map(key=>kind+'.'+key));
         const on=item.status==='active';
         return row([`<strong>${e(item.name)}</strong><br><small>${e(item.version)}</small>`,e(types.concat(fields).join(', ')),pill(item.status),
