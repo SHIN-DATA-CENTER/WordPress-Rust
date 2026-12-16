@@ -263,9 +263,25 @@ Use **Media → Upload** as an author or higher. Files are **public**, even when
 
 | Files | Handling |
 |---|---|
-| JPEG, PNG, WebP, GIF | Decode, validate dimensions and re-encode one frame. Generate downsized variants. The post editor lists recent images. |
+| JPEG, PNG, WebP, GIF | Decode, validate dimensions and re-encode one frame. Normalize JPEG orientation, then [generate downsized variants](#image-size-settings). The post editor lists recent images. |
 | MP3, PCM-style WAV, Ogg Vorbis/Opus, MP4, WebM | Accept recognized containers and MIME types. Serve with byte ranges. No transcoding or playback guarantee. |
 | PDF | Attachment download, not an inline viewer. |
+
+### Image size settings
+
+Administrators can change **Settings → Image sizes**. The native REST settings endpoint exposes the WordPress option names as additional fields, not a claim that the stock core REST schema includes them. Each axis accepts an integer from 0–2048 px. A zero on one axis keeps proportions, two zeroes disable the named size. The source is never enlarged. Defaults follow the pinned [WordPress resize rules](https://developer.wordpress.org/reference/functions/image_resize_dimensions/):
+
+| Label | Width × height | Options |
+|---|---|---|
+| thumbnail | 150 × 150, center crop | `thumbnail_size_w`, `thumbnail_size_h`, `thumbnail_crop` |
+| medium | 300 × 300, fit | `medium_size_w`, `medium_size_h` |
+| medium_large | 768 × unconstrained, fit | `medium_large_size_w`, `medium_large_size_h` |
+| large | 1024 × 1024, fit | `large_size_w`, `large_size_h` |
+| 1536x1536, 2048x2048 | fixed bounds, fit | Not configurable |
+
+- JPEG uploads, offline recovery and local imports apply the [EXIF orientation](https://developer.wordpress.org/reference/classes/wp_image_editor/maybe_exif_rotate/) before storing the normalized full image and renditions. Original metadata is not copied. The Rust decoder follows the [image crate's orientation contract](https://docs.rs/image/0.25.10/image/enum.DynamicImage.html#method.apply_orientation). A native edit acts on the normalized pixels. No second rotation is needed.
+- Changing the settings leaves existing files and URLs alone. Site Health, `missing_image_sizes` and `POST /wp-json/wp/v2/media/ID/post-process` use the same rules for **absent labels**, not automatic regeneration of every existing size. New uploads and newly edited attachments use the updated policy. Files with the same output dimensions but different labels get distinct URLs.
+- The full image remains subject to the native input and pixel limits; there is no stored unmodified camera file, animated frame pipeline, general filter system or 2560 px “big image” replacement. Keep your own originals offline. See `cargo test --locked --test image_policy`.
 
 File signatures and MIME checks are not malware scanning. Accept content from trusted authors only. There is no PHP, HTML, SVG, shell or build-hook upload mode. The media endpoint applies `nosniff` and a separate restrictive CSP. Browser codec support varies. Filtering uses `media?media_type=image` (or `audio`, `video` and `application`); the output field distinguishes `image` from `file`.
 

@@ -1,5 +1,6 @@
 pub(crate) mod binary;
 pub(crate) mod branding;
+pub(crate) mod policy;
 pub(crate) mod subsizes;
 use crate::{
     auth::Role,
@@ -10,7 +11,7 @@ use crate::{
     web::{Ctx, Http, created},
 };
 use axum::response::Response;
-use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader, Limits};
+use image::{DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader, Limits};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 use std::io::Cursor;
@@ -67,31 +68,51 @@ fn decode(bytes: &[u8], declared: &str) -> Result<(DynamicImage, ImageFormat)> {
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
     reader.limits(limits.clone());
-    let (w, h) = reader
-        .into_dimensions()
+    let mut header = reader
+        .into_decoder()
         .map_err(|_| Fault::bad("Invalid image."))?;
+    let (w, h) = header.dimensions();
     if w == 0 || h == 0 || w > 8192 || h > 8192 || u64::from(w) * u64::from(h) > 16_000_000 {
         return Err(Fault::bad("Image dimensions are too large."));
     }
+    // WP_Image_Editor::maybe_exif_rotate handles JPEG at upload. Normalize
+    // pixels before deriving sizes; never carry source EXIF into public bytes.
+    let orientation = if format == ImageFormat::Jpeg {
+        Some(
+            header
+                .orientation()
+                .map_err(|_| Fault::bad("Invalid image orientation."))?,
+        )
+    } else {
+        None
+    };
+    drop(header);
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(limits);
-    Ok((
-        reader
-            .decode()
-            .map_err(|_| Fault::bad("Could not decode the image."))?,
-        format,
-    ))
+    let mut pixels = reader
+        .decode()
+        .map_err(|_| Fault::bad("Could not decode the image."))?;
+    if let Some(orientation) = orientation {
+        pixels.apply_orientation(orientation);
+    }
+    Ok((pixels, format))
 }
 struct Asset {
+    policy: Option<policy::Policy>,
     mime: &'static str,
     full: Rendition,
     variants: Vec<Rendition>,
 }
-fn process(bytes: &[u8], declared: &str, name: &str) -> Result<Asset> {
+fn process(db: &rusqlite::Connection, bytes: &[u8], declared: &str, name: &str) -> Result<Asset> {
     let (img, format) = decode(bytes, declared)?;
-    variants(img, format, name)
+    variants(db, img, format, name)
 }
-fn variants(img: DynamicImage, format: ImageFormat, name: &str) -> Result<Asset> {
+fn variants(
+    db: &rusqlite::Connection,
+    img: DynamicImage,
+    format: ImageFormat,
+    name: &str,
+) -> Result<Asset> {
     let (mtype, ext) = mime(format)?;
     let root = format!(
         "{}-{}",
@@ -99,8 +120,10 @@ fn variants(img: DynamicImage, format: ImageFormat, name: &str) -> Result<Asset>
         &crate::auth::random()[..12]
     );
     let full = encode("full", format!("{root}.{ext}"), &img, format)?;
-    let variants = subsizes::derive(&img, format, &root, |_| true)?;
+    let policy = policy::Policy::load(db)?;
+    let variants = subsizes::derive(&policy, &img, format, &root, Default::default(), |_| true)?;
     Ok(Asset {
+        policy: Some(policy),
         mime: mtype,
         full,
         variants,
@@ -108,10 +131,18 @@ fn variants(img: DynamicImage, format: ImageFormat, name: &str) -> Result<Asset>
 }
 fn store(db: &rusqlite::Connection, id: i64, alt: &str, images: Asset) -> Result<()> {
     let Asset {
+        policy,
         mime: mtype,
         full,
         variants,
     } = images;
+    if let Some(planned) = policy
+        && planned != policy::Policy::load(db)?
+    {
+        return Err(Fault::conflict(
+            "Image sizes changed. Please repeat the upload.",
+        ));
+    }
     db.execute(
         "UPDATE wp_posts SET post_mime_type=? WHERE ID=?",
         params![mtype, id],
@@ -126,12 +157,12 @@ fn store(db: &rusqlite::Connection, id: i64, alt: &str, images: Asset) -> Result
 
     Ok(())
 }
-fn prepare(bytes: &[u8], declared: &str, name: &str) -> Result<Asset> {
+fn prepare(db: &rusqlite::Connection, bytes: &[u8], declared: &str, name: &str) -> Result<Asset> {
     if bytes.is_empty() || bytes.len() > binary::LIMIT {
         return Err(Fault::bad("Expected a file no larger than 10 MiB."));
     }
     if declared.starts_with("image/") {
-        return process(bytes, declared, name);
+        return process(db, bytes, declared, name);
     }
     let (kind, ext) =
         binary::identify(bytes).ok_or_else(|| Fault::bad("Unsupported media format."))?;
@@ -141,6 +172,7 @@ fn prepare(bytes: &[u8], declared: &str, name: &str) -> Result<Asset> {
         ));
     }
     Ok(Asset {
+        policy: None,
         mime: kind,
         full: Rendition {
             label: "full",
@@ -173,7 +205,7 @@ pub fn import_file(
     alt: &str,
 ) -> Result<(String, bool)> {
     let declared = supported(bytes).ok_or_else(|| Fault::bad("Unsupported attachment."))?;
-    let asset = prepare(bytes, declared, name)?;
+    let asset = prepare(db, bytes, declared, name)?;
     let file = asset.full.filename.clone();
     store(db, id, alt, asset)?;
     Ok((file, declared.starts_with("image/")))
@@ -218,7 +250,7 @@ pub fn upload(c: &Ctx, r: &Http) -> Result<Response> {
     if name.is_empty() || fields.text("alt_text", "").len() > 4096 {
         return Err(Fault::bad("Invalid filename or alternative text."));
     }
-    let asset = prepare(bytes, declared, &name)?;
+    let asset = prepare(c.db, bytes, declared, &name)?;
     create(c, &fields, asset, stem, name)
 }
 fn create(c: &Ctx, fields: &Data, asset: Asset, stem: &str, name: String) -> Result<Response> {
@@ -287,11 +319,11 @@ pub fn add_fields(c: &Ctx, p: &Post, v: &mut Value, edit: bool) -> Result<()> {
         sizes[label] = json!({"file":f,"width":row.get::<_,i64>(2)?,"height":row.get::<_,i64>(3)?,"mime_type":p.mime,"source_url":url(&f),"filesize":row.get::<_,i64>(4)?});
     }
     if edit {
-        let missing =
-            subsizes::expected(u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0))
-                .map(|(label, _)| label)
-                .filter(|key| sizes.get(*key).is_none())
-                .collect::<Vec<_>>();
+        let missing = policy::Policy::load(c.db)?
+            .expected(u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0))
+            .map(|target| target.label)
+            .filter(|key| sizes.get(*key).is_none())
+            .collect::<Vec<_>>();
         v["missing_image_sizes"] = json!(missing);
     }
     v["source_url"] = json!(url(&filename));
@@ -505,6 +537,6 @@ pub fn edit(c: &Ctx, r: &Http, id: i64) -> Result<Response> {
     if name.is_empty() || fields.text("alt_text", "").len() > 4096 {
         return Err(Fault::bad("Invalid slug or alternative text."));
     }
-    let asset = variants(img, format, &name)?;
+    let asset = variants(c.db, img, format, &name)?;
     create(c, &fields, asset, &title, name)
 }

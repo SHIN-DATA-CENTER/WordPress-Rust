@@ -200,6 +200,7 @@ pub fn settings(c: &Ctx) -> Result<Value> {
     ] {
         result[name] = json!(c.opt(option, "")?)
     }
+    crate::media::policy::Policy::load(c.db)?.settings(&mut result);
     result["use_smilies"] = json!(c.opt("use_smilies", "1")? == "1");
     let format = posts::formats::default(c)?;
     result["default_post_format"] = json!(if format == "standard" {
@@ -363,7 +364,13 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                 {
                     db::set(c.db, key, if text == "standard" { "0" } else { text })?;
                 }
+                key if crate::media::policy::dimension(key)
+                    && (0..=i64::from(crate::media::policy::MAX)).contains(&d.number(key, -1)?) =>
+                {
+                    db::set(c.db, key, &d.number(key, -1)?.to_string())?;
+                }
                 "use_smilies"
+                | "thumbnail_crop"
                 | "thread_comments"
                 | "page_comments"
                 | "comment_moderation"

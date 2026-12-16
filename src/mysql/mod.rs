@@ -487,6 +487,9 @@ fn settings(
                 Some(val.into())
             }
             "start_of_week" if val.parse::<usize>().is_ok_and(|i| i <= 6) => Some(val.into()),
+            key if crate::media::policy::dimension(key) || key == "thumbnail_crop" => {
+                crate::media::policy::imported(key, val)
+            }
             "blog_public" | "rss_use_excerpt" | "use_smilies" if matches!(val, "0" | "1") => {
                 Some(val.into())
             }
@@ -703,6 +706,9 @@ pub fn import(db: &Connection, base: &str, sql: &str, options: &Options) -> Resu
         ));
     }
     let zone = source_zone(&opts)?.unwrap_or(crate::clock::Zone::load(db)?);
+    if options.settings {
+        crate::media::policy::early(db, &opts)?;
+    }
     report.content =
         wxr::import_in_transaction(db, base, &xml, options.uploads, options.dry_run, zone, None)?;
     if report.content.created + report.content.skipped_existing == 0 {

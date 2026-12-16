@@ -7,6 +7,8 @@ import { Script } from 'node:vm';
 const script = new Script(readFileSync(new URL('../assets/admin.js', import.meta.url),'utf8'));
 const catalog = {
   'Default post format':'既定の投稿フォーマット','Emoticons':'顔文字',
+  'Image sizes':'画像サイズ','Thumbnail':'サムネイル','Width':'幅','Height':'高さ',
+  'Thumbnail crop':'サムネイルの切り抜き','Fit inside':'縦横比を維持する',
   Settings:'一般設定', 'Site language':'サイトの言語', 'Settings saved.':'設定を保存しました。',
   'Who may comment':'コメントできるユーザー','Logged-in users only':'ログイン済みのユーザーのみ',
   'Save changes':'変更を保存', 'Sidebar pattern ID':'サイドバーのパターン ID', 'No sidebar':'サイドバーなし'
@@ -30,7 +32,7 @@ async function settings(lang, next, ok=true) {
     return {
       ok:success,
       headers:{get:()=>null},
-      json:async()=>success ? route==='settings' ? {language:lang==='ja' ? 'ja' : 'en_US',site_logo:212, site_icon:11,sidebar_pattern:212,comment_page_mode:'threads',comment_order:'desc',default_comments_page:'newest',comment_registration:true,close_comments_for_old_posts:true,close_comments_days_old:30}
+      json:async()=>success ? route==='settings' ? {language:lang==='ja' ? 'ja' : 'en_US',site_logo:212, site_icon:11,sidebar_pattern:212,thumbnail_size_w:172,thumbnail_size_h:0,thumbnail_crop:false,comment_page_mode:'threads',comment_order:'desc',default_comments_page:'newest',comment_registration:true,close_comments_for_old_posts:true,close_comments_days_old:30}
       : route.startsWith('blocks?') ? [{id:73,title:{rendered:'Events &amp; &lt;music&gt;'}}]
       : route.startsWith('media?') ? [
         {id:10,title:{rendered:'Wide &amp; &lt;bright&gt;'},media_details:{width:900,height:350}},
@@ -51,6 +53,10 @@ test('renders selected language aside from untranslated fallback and saved field
   assert.match(panel.innerHTML,/<h1>一般設定<\/h1>/);
   assert.match(panel.innerHTML,/<label>既定の投稿フォーマット<select name="default_post_format">/);
   assert.match(panel.innerHTML,/<label>顔文字<select name="use_smilies">/);
+  assert.match(panel.innerHTML,/<summary>画像サイズ<\/summary>/);
+  assert.match(panel.innerHTML,/<label>サムネイル · 幅<input [^>]*name="thumbnail_size_w"[^>]*value="172"/);
+  assert.match(panel.innerHTML,/<label>サムネイル · 高さ<input [^>]*name="thumbnail_size_h"[^>]*value="0"/);
+  assert.match(panel.innerHTML,/<label>サムネイルの切り抜き<select name="thumbnail_crop">\s*<option value="true" >[^<]*<\/option><option value="false" selected>縦横比を維持する/);
   assert.match(panel.innerHTML,/<label>サイトの言語<select name="language">/);
   assert.match(panel.innerHTML,/<option value="ja" selected>日本語/);
   assert.match(panel.innerHTML,/<label>Site title<input/);

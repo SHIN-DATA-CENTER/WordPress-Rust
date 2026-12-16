@@ -47,6 +47,10 @@ fn fields() -> Value {
         .chain(posts::FORMATS.iter().copied())
         .collect::<Vec<_>>();
     p["default_post_format"] = json!({"type":"string","enum":formats});
+    for (key, default) in crate::media::policy::OPTIONS {
+        p[key] = json!({"type":"integer","minimum":0,"maximum":crate::media::policy::MAX,"default":default});
+    }
+    p["thumbnail_crop"] = json!({"type":"boolean","default":true});
     for name in [
         "use_smilies",
         "blog_public",

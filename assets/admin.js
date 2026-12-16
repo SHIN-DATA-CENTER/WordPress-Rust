@@ -1463,6 +1463,17 @@
         `<datalist id="${key}-choices">${option(0,t('No image'))}${choices.map(m=>option(m.id,
           decode(m.title.rendered)+' · '+m.media_details.width+' × '+m.media_details.height)).join('')}</datalist>`;
     };
+    const imageSizes=[
+      ['thumbnail','Thumbnail',150,150],['medium','Medium',300,300],
+      ['medium_large','Medium large',768,0],['large','Large',1024,1024]
+    ].map(([name,label,w,h])=>{
+      const sizeField=(axis,text,def)=>{
+        const key=name+'_size_'+axis;
+        return input(key,t(label)+' · '+t(text),s[key]??def,'number',
+          'min="0" max="2048" step="1" required aria-describedby="size-help"');
+      };
+      return sizeField('w','Width',w)+sizeField('h','Height',h);
+    }).join('');
     panel.innerHTML=intro(t('Settings'))+`<form id="settings" class="card narrow">
       ${input('title',t('Site title'),s.title,'text','required')}${input('description',t('Tagline'),s.description)}${input('email',t('Administration email'),s.email,'email','required')}
       <p id="image-help">${e(t('Choose from recent public images or enter a media ID. Icons must be square and at least 512 × 512 pixels. Use 0 to remove.'))}
@@ -1478,6 +1489,11 @@
       ${input('category_base',t('Category base'),s.category_base,'text','maxlength="240" placeholder="category"')}
       ${input('tag_base',t('Tag base'),s.tag_base,'text','maxlength="240" placeholder="tag"')}
       <p>${e(t('Use local paths like library/topics. Blank restores the default.'))}</p>
+      <details><summary>${e(t('Image sizes'))}</summary>
+      <p id="size-help">${e(t('Pixels, 0–2048. A single zero keeps proportions. Two zeroes disable a size. Changes do not replace existing files.'))}</p>
+      ${imageSizes}
+      ${select('thumbnail_crop',t('Thumbnail crop'),[[true,t('Center crop')],[false,t('Fit inside')]],s.thumbnail_crop!==false)}
+      </details>
       ${input('posts_per_page',t('Posts per page'),s.posts_per_page,'number','min="1" max="100" required')}
       ${input('posts_per_rss',t('Items per feed'),s.posts_per_rss,'number','min="1" max="100" required')}
       ${select('default_post_format',t('Default post format'),formatChoices(true),s.default_post_format||'0')}

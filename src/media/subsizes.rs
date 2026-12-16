@@ -12,58 +12,82 @@ use axum::response::Response;
 use image::{DynamicImage, GenericImageView, ImageFormat};
 use rusqlite::{OptionalExtension, params};
 
-const SIZES: &[(&str, u32)] = &[
-    ("thumbnail", 150),
-    ("medium", 300),
-    ("medium_large", 768),
-    ("large", 1024),
-];
-/// Count affected images, not missing files. Share exactly the eligibility
-/// thresholds used by the upload and repair paths without reading any blob.
+use super::policy::Policy;
+use std::collections::BTreeSet;
+
+/// Use the same geometry as upload and recovery, including one-axis sizes
+/// and the near-identical size rule. Never read attachment blobs into memory.
 pub(crate) fn missing_count(db: &rusqlite::Connection) -> Result<i64> {
-    use rusqlite::{params_from_iter, types::Value};
-    let rows = vec!["(?,?)"; SIZES.len()].join(",");
-    let bindings = SIZES
-        .iter()
-        .flat_map(|&(name, px)| [Value::Text(name.into()), Value::Integer(i64::from(px))]);
-    let sql=format!("WITH expected(label,limit_px) AS (VALUES {rows})
-        SELECT COUNT(*) FROM wp_posts p JOIN media m ON p.ID=m.attachment
-        WHERE p.post_type='attachment' AND p.post_status='inherit' AND p.post_mime_type LIKE 'image/%'
-        AND length(m.bytes)>0 AND EXISTS (
-            SELECT 1 FROM expected e WHERE max(m.width,m.height)>e.limit_px
-            AND NOT EXISTS(SELECT 1 FROM media_sizes s WHERE s.attachment=m.attachment AND s.size=e.label)
-        )");
-    Ok(db.query_row(&sql, params_from_iter(bindings), |row| row.get(0))?)
+    let policy = Policy::load(db)?;
+    let mut stmt = db.prepare(
+        "SELECT m.width,m.height,coalesce(group_concat(s.size,','),'')
+        FROM wp_posts p JOIN media m ON p.ID=m.attachment
+        LEFT JOIN media_sizes s ON s.attachment=m.attachment
+        WHERE p.post_type='attachment' AND p.post_status='inherit'
+            AND p.post_mime_type LIKE 'image/%' AND length(m.bytes)>0
+        GROUP BY m.attachment",
+    )?;
+    let mut rows = stmt.query([])?;
+    let mut count = 0;
+    while let Some(r) = rows.next()? {
+        let sizes: String = r.get(2)?;
+        if policy
+            .expected(r.get(0)?, r.get(1)?)
+            .any(|target| !sizes.split(',').any(|s| s == target.label))
+        {
+            count += 1;
+        }
+    }
+    Ok(count)
 }
 
-pub(super) fn expected(w: u32, h: u32) -> impl Iterator<Item = (&'static str, u32)> {
-    SIZES.iter().copied().filter(move |&(_, px)| w.max(h) > px)
-}
 pub(super) fn derive(
+    policy: &Policy,
     img: &DynamicImage,
     format: ImageFormat,
     root: &str,
+    mut used: BTreeSet<String>,
     wanted: impl Fn(&str) -> bool,
 ) -> Result<Vec<Rendition>> {
     let (_, ext) = mime(format)?;
     let (w, h) = img.dimensions();
     let mut output = Vec::new();
-    for (label, px) in expected(w, h) {
+    for target in policy.expected(w, h) {
+        let label = target.label;
         if !wanted(label) {
             continue;
         }
-        let small = if label == "thumbnail" && w.min(h) >= px {
-            img.resize_to_fill(px, px, image::imageops::FilterType::Triangle)
+        let filter = image::imageops::FilterType::Triangle;
+        let (x, y) = (target.width, target.height);
+        let (cw, ch) = (target.crop_w, target.crop_h);
+        // Crop before resampling, avoiding huge temporary expansion for a
+        // long, narrow panorama or scan.
+        let small = if (cw, ch) == (w, h) {
+            img.resize_exact(x, y, filter)
         } else {
-            img.thumbnail(px, px)
+            let crop = img.crop_imm((w - cw) / 2, (h - ch) / 2, cw, ch);
+            if (cw, ch) == (x, y) {
+                crop
+            } else {
+                crop.resize_exact(x, y, filter)
+            }
         };
-        let file = format!("{root}-{}x{}.{ext}", small.width(), small.height());
+        let mut file = format!("{root}-{x}x{y}.{ext}");
+        if !used.insert(file.clone()) {
+            // Several configured labels may resolve to identical dimensions.
+            file = format!("{root}-{label}-{x}x{y}.{ext}");
+            if !used.insert(file.clone()) {
+                return Err(Fault::conflict("Conflicting rendition names."));
+            }
+        }
         output.push(encode(label, file, &small, format)?);
     }
     Ok(output)
 }
 
 struct Source {
+    policy: Policy,
+    filenames: BTreeSet<String>,
     file: String,
     w: u32,
     h: u32,
@@ -82,15 +106,23 @@ fn read(c: &Ctx, post: &Post) -> Result<Source> {
         [post.id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))
     ).optional()?.ok_or_else(||Fault::conflict("No usable full image."))?;
     let mut stmt =
-        c.db.prepare_cached("SELECT size FROM media_sizes WHERE attachment=?")?;
-    let existing = stmt
-        .query_map([post.id], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let missing = expected(w, h)
-        .map(|(name, _)| name)
-        .filter(|name| !existing.iter().any(|item| item.as_str() == *name))
+        c.db.prepare_cached("SELECT size,filename FROM media_sizes WHERE attachment=?")?;
+    let mut rows = stmt.query([post.id])?;
+    let mut existing = BTreeSet::<String>::new();
+    let mut filenames = BTreeSet::<String>::new();
+    while let Some(row) = rows.next()? {
+        existing.insert(row.get(0)?);
+        filenames.insert(row.get(1)?);
+    }
+    let policy = Policy::load(c.db)?;
+    let missing = policy
+        .expected(w, h)
+        .map(|target| target.label)
+        .filter(|key| !existing.contains(*key))
         .collect();
     Ok(Source {
+        policy,
+        filenames,
         file,
         w,
         h,
@@ -136,7 +168,14 @@ pub(crate) fn post_process(c: &Ctx, r: &Http, id: i64) -> Result<Response> {
     }
     // Decode and resize outside the write transaction; recheck the complete
     // source and edit preconditions before inserting any generated file.
-    let images = derive(&img, format, base, |label| source.missing.contains(&label))?;
+    let images = derive(
+        &source.policy,
+        &img,
+        format,
+        base,
+        source.filenames.clone(),
+        |label| source.missing.contains(&label),
+    )?;
     db::atomic(c.db, || {
         let current = posts::get(c.db, "attachment", id)?;
         let latest = read(c, &current)?;
@@ -145,6 +184,8 @@ pub(crate) fn post_process(c: &Ctx, r: &Http, id: i64) -> Result<Response> {
             || source.file != latest.file
             || (source.w, source.h) != (latest.w, latest.h)
             || source.missing != latest.missing
+            || source.policy != latest.policy
+            || source.filenames != latest.filenames
             || !c.db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM media WHERE attachment=? AND bytes=?)",
                 params![id, bytes],
