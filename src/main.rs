@@ -18,7 +18,7 @@ Themes: theme convert SOURCE [NEW_DIRECTORY] [--starter-patterns] [--starter-ima
 Native plugins: plugin list | plugin install FILE.json | plugin activate ID | plugin deactivate ID | plugin history ID | plugin update ID FILE.json [--dry-run | --apply PLAN_SHA256] | plugin rollback ID [--dry-run | --apply PLAN_SHA256]
 Authors: user imported-authors SOURCE_URL | user reassign-import SOURCE_URL FROM_ID TO_ID [--include-nonpublic] [--dry-run | --apply PLAN_SHA256]
 Inventory: plugin-inventory wxr FILE [--check-blocks MANIFEST.json] | plugin-inventory mysql FILE [--prefix wp_] [--check-blocks MANIFEST.json]
-Compare: audit-import wxr FILE [--uploads DIR] [--strict] | audit-import mysql FILE [--prefix wp_] [--source-url URL] [--source-permalinks] [--settings] [--uploads DIR] [--strict]
+Compare: audit-import wxr FILE [--uploads DIR] [--public-paths [--old-slugs]] [--strict] | audit-import mysql FILE [--prefix wp_] [--source-url URL] [--source-permalinks] [--settings] [--uploads DIR] [--public-paths [--old-slugs]] [--strict]
 Later replies: import-comments wxr|mysql FILE [--prefix wp_] [--source-url URL] [--dry-run | --apply PLAN_SHA256]
 Old paths: import-redirects wxr|mysql FILE [--prefix wp_] [--source-url URL] [--old-slugs] [--remove] [--dry-run | --apply PLAN_SHA256]
 Privacy: privacy export USER_ID --operator ADMIN_ID NEW_DIRECTORY [--dry-run | --apply PLAN_SHA256]

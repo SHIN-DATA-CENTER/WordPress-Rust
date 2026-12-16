@@ -24,6 +24,34 @@ use std::{
     path::Path,
 };
 
+// [element, fixed taxonomy (empty for custom), slug, name, description, parent].
+const TERM_TAGS: [[&str; 6]; 3] = [
+    [
+        "category",
+        "category",
+        "category_nicename",
+        "cat_name",
+        "category_description",
+        "category_parent",
+    ],
+    [
+        "tag",
+        "post_tag",
+        "tag_slug",
+        "tag_name",
+        "tag_description",
+        "tag_parent",
+    ],
+    [
+        "term",
+        "",
+        "term_slug",
+        "term_name",
+        "term_description",
+        "term_parent",
+    ],
+];
+
 const WP: &str = "http://wordpress.org/export/1.2/";
 const CONTENT: &str = "http://purl.org/rss/1.0/modules/content/";
 const EXCERPT: &str = "http://wordpress.org/export/1.2/excerpt/";
@@ -353,32 +381,7 @@ impl<'a> Import<'a> {
             }
         }
         let mut parents = vec![];
-        for (tag, kind, slug_key, name_key, description_key, parent_key) in [
-            (
-                "category",
-                "category",
-                "category_nicename",
-                "cat_name",
-                "category_description",
-                "category_parent",
-            ),
-            (
-                "tag",
-                "post_tag",
-                "tag_slug",
-                "tag_name",
-                "tag_description",
-                "tag_parent",
-            ),
-            (
-                "term",
-                "",
-                "term_slug",
-                "term_name",
-                "term_description",
-                "term_parent",
-            ),
-        ] {
+        for [tag, kind, slug_key, name_key, description_key, parent_key] in TERM_TAGS {
             for n in children(channel, Some(WP), tag) {
                 let tax = if kind.is_empty() {
                     field(n, "term_taxonomy")
@@ -945,14 +948,15 @@ pub(crate) fn redirect_input(text: &str) -> Result<crate::legacy_links::Input> {
             return Err(Fault::bad("Ambiguous WXR fields in redirect input."));
         }
         let kind = field(item, "post_type");
-        let public = matches!(kind.as_str(), "post" | "page")
-            && field(item, "status") == "publish"
-            && children(item, Some(WP), "post_password").next().is_some()
-            && field(item, "post_password").is_empty();
+        let published =
+            matches!(kind.as_str(), "post" | "page") && field(item, "status") == "publish";
+        let unverified = published && children(item, Some(WP), "post_password").next().is_none();
+        let public = published && !unverified && field(item, "post_password").is_empty();
         items.push(Entry {
             external_id,
             kind,
             public,
+            unverified,
             link: value(item, None, "link"),
             slug: field(item, "post_name"),
             old_slugs: raw_meta(item, "postmeta")

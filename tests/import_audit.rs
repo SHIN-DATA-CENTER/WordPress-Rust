@@ -486,3 +486,138 @@ fn pending_images_and_unmapped_features_do_not_pass_strict_comparison() {
     assert_eq!(d["dates_unverifiable"], 1);
     assert_eq!(d["now_public"], 0);
 }
+
+#[test]
+fn audits_author_identities_unused_terms_hierarchies_and_ordered_assignment_changes() {
+    let site = Site::new(false);
+    let xml=WXR.replace("<item>\n<title>CanaryParent",r#"
+    <wp:author><wp:author_id>28</wp:author_id><wp:author_login>CanaryEditor</wp:author_login><wp:author_display_name>Canary editor</wp:author_display_name><wp:author_email>Canary@example.test</wp:author_email></wp:author>
+    <wp:category><wp:term_id>20</wp:term_id><wp:category_nicename>canary-parent</wp:category_nicename><wp:cat_name>Parent</wp:cat_name></wp:category>
+    <wp:category><wp:term_id>24</wp:term_id><wp:category_nicename>canary-child</wp:category_nicename><wp:category_parent>canary-parent</wp:category_parent><wp:cat_name>Child</wp:cat_name><wp:category_description>Unused</wp:category_description>
+    <wp:termmeta><wp:meta_key>rating</wp:meta_key><wp:meta_value>Canary one</wp:meta_value></wp:termmeta>
+    <wp:termmeta><wp:meta_key>rating</wp:meta_key><wp:meta_value>Canary two</wp:meta_value></wp:termmeta>
+    <wp:termmeta><wp:meta_key>_edit_lock</wp:meta_key><wp:meta_value>Canary ignored</wp:meta_value></wp:termmeta>
+    </wp:category>
+    <wp:tag><wp:term_id>27</wp:term_id><wp:tag_slug>canary-term</wp:tag_slug><wp:tag_name>Canary tag</wp:tag_name></wp:tag>
+    <wp:term><wp:term_taxonomy>series</wp:term_taxonomy><wp:term_slug>canary-series</wp:term_slug><wp:term_name>Series</wp:term_name></wp:term>
+    <item>
+<title>CanaryParent"#);
+    let source = site.temp.path().join("catalog.xml");
+    fs::write(&source, &xml).unwrap();
+    run(&site, &["import", "catalog.xml"], true);
+    let db = site.db();
+    let args = ["audit-import", "wxr", "catalog.xml", "--strict"];
+    let report = run(&site, &args, true);
+    let counts = &report["checks"]["catalog"];
+    assert_eq!(counts["source_authors"], 2);
+    assert_eq!(counts["implicit_authors"], 1);
+    assert_eq!(counts["checked_authors"], 3);
+    assert_eq!(counts["source_terms"], 4);
+    assert_eq!(counts["checked_terms"], 4);
+    assert_eq!(counts["terms_without_ids"], 1);
+    assert_eq!(counts["source_assignments"], 1);
+    db.execute_batch("
+    UPDATE wp_users SET display_name='changed',user_email='test@example.invalid' WHERE ID=(SELECT local_id FROM wxr_objects WHERE kind='author' AND external_id='CanaryEditor');
+    UPDATE wp_term_taxonomy SET description='changed',parent=0 WHERE term_id=(SELECT term_id FROM wp_terms WHERE slug='canary-child');
+    DELETE FROM wp_termmeta WHERE meta_key='rating' AND meta_value='Canary two';
+    UPDATE wp_terms SET slug='changed-tag' WHERE slug='canary-term';
+    DELETE FROM wxr_objects WHERE kind='term' AND external_id='20';
+    INSERT INTO wp_term_relationships(object_id,term_taxonomy_id,term_order)
+      SELECT p.ID,x.term_taxonomy_id,0 FROM wp_posts p JOIN wp_term_taxonomy x ON x.taxonomy='series' WHERE p.post_name='parent';
+    ").unwrap();
+    let before = version(&db);
+    let changed = run(&site, &args, false);
+    let diff = &changed["checks"]["differences"];
+    for (key, n) in [
+        ("author_profile_changes", 1),
+        ("author_placeholder_changes", 1),
+        ("missing_terms", 1),
+        ("term_identifier_changes", 1),
+        ("term_definition_changes", 1),
+        ("term_parent_changes", 1),
+        ("term_metadata_changes", 1),
+        ("missing_term_links", 1),
+        ("extra_term_links", 2),
+    ] {
+        assert_eq!(diff[key], n, "{key}: {diff}");
+    }
+    assert_eq!(version(&db), before);
+    for bad in [
+        xml.replace("<wp:author_id>28", "<wp:author_id>7"),
+        xml.replace("<wp:term_id>24", "<wp:term_id>20"),
+        xml.replace(
+            "<wp:term_name>Series",
+            "<wp:term_name>First</wp:term_name><wp:term_name>Series",
+        ),
+    ] {
+        fs::write(&source, bad).unwrap();
+        assert!(run(&site, &args, false).is_null());
+    }
+}
+
+#[test]
+fn sql_assignments_follow_relative_term_order_and_expose_export_side_omissions() {
+    let site = Site::new(false);
+    let data = r#"INSERT INTO wp_options(option_name,option_value) VALUES('home','https://canary.example.test'),('permalink_structure','/%postname%/');
+        INSERT INTO wp_terms VALUES (2,'West','west',0),(4,'East','east',0),(9,'Quote','post-format-quote',0);
+        INSERT INTO wp_term_taxonomy VALUES(7,2,'category','',0,1),(8,4,'category','',0,1),(27,9,'post_format','',0,1);
+        INSERT INTO wp_term_relationships VALUES(19,7,40),(19,27,11),(19,8,2);
+        INSERT INTO wp_posts(ID,post_type,post_status,post_password,post_name,post_title,post_date_gmt,post_date) VALUES
+        (19,'post','publish','','reporting','Canary post','2025-12-10 11:20:21','2025-12-10 11:20:21');"#;
+    let file = site.temp.path().join("source.sql");
+    fs::write(&file, data).unwrap();
+    let import = ["import-mysql", "source.sql", "--source-permalinks"];
+    run(&site, &import, true);
+    let args = [
+        "audit-import",
+        "mysql",
+        "source.sql",
+        "--source-permalinks",
+        "--public-paths",
+        "--strict",
+    ];
+    let report = run(&site, &args, true);
+    assert_eq!(report["checks"]["catalog"]["source_assignments"], 3);
+    assert_eq!(report["checks"]["public_paths"]["direct"], 1);
+    let db = site.db();
+    let slugs=db.prepare("SELECT t.slug FROM wp_term_relationships r JOIN wp_term_taxonomy x USING(term_taxonomy_id)
+        JOIN wp_terms t USING(term_id) WHERE r.object_id=19 AND x.taxonomy='category' ORDER BY r.term_order").unwrap()
+        .query_map([],|row|row.get::<_,String>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+    assert_eq!(slugs, ["east", "west"]);
+    assert!(
+        run(
+            &site,
+            &["audit-import", "mysql", "source.sql", "--public-paths"],
+            false
+        )
+        .is_null()
+    );
+    run(&site, &import, true);
+    assert_eq!(run(&site, &args, true), report);
+    db.execute_batch(
+        "UPDATE wp_posts SET post_format='standard' WHERE ID=19;
+        UPDATE wp_term_relationships SET term_order=9 WHERE object_id=19 AND term_order=1;",
+    )
+    .unwrap();
+    let changed = run(&site, &args, false);
+    assert_eq!(changed["checks"]["differences"]["post_format_changes"], 1);
+    assert_eq!(changed["checks"]["differences"]["term_order_changes"], 1);
+    let input=format!("{data}
+        INSERT INTO wp_terms VALUES(52,'Canary','unused',0);
+        INSERT INTO wp_termmeta(term_id,meta_key,meta_value) VALUES(61,'private','Canary metadata');
+        INSERT INTO wp_commentmeta(comment_id,meta_key,meta_value) VALUES(62,'private','Canary comment');")
+        .replace("'category','',0,1),(8","'category','',72,1),(8")
+        .replace("ID,post_type","ID,post_author,post_type").replace("(19,'post'","(19,98,'post'");
+    fs::write(&file, input).unwrap();
+    let orphan = run(&site, &args, false);
+    for name in [
+        "unpaired_termmeta",
+        "unpaired_commentmeta",
+        "unclassified_terms",
+        "orphan_term_parents",
+        "unresolved_sql_authors",
+    ] {
+        assert_eq!(orphan["mysql"][name], 1, "{name}: {orphan}");
+    }
+    assert_eq!(orphan["checks"]["differences"]["unpaired_sql_rows"], 5);
+}

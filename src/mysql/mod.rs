@@ -175,7 +175,24 @@ fn to_wxr(
     let authors = keyed(dump.rows("users"), "id")?;
     let terms = keyed(dump.rows("terms"), "term_id")?;
     let taxonomy = keyed(dump.rows("term_taxonomy"), "term_taxonomy_id")?;
-    let relationships = groups(dump.rows("term_relationships"), "object_id")?;
+    let mut relationships = groups(dump.rows("term_relationships"), "object_id")?;
+    // Preserve the source's relative within-taxonomy ordering. Equal ranks
+    // keep their dump order; the native table stores dense 0-based ranks.
+    for entries in relationships.values_mut() {
+        let mut ordered = Vec::with_capacity(entries.len());
+        for row in entries.iter() {
+            let raw = row.text("term_order");
+            let order = if raw.is_empty() {
+                0
+            } else {
+                raw.parse::<i64>()
+                    .map_err(|_| Fault::bad("Invalid relationship order."))?
+            };
+            ordered.push((order, *row));
+        }
+        ordered.sort_by_key(|(order, _)| *order);
+        *entries = ordered.into_iter().map(|(_, row)| row).collect();
+    }
     let termmeta = groups(dump.rows("termmeta"), "term_id")?;
     let postmeta = groups(dump.rows("postmeta"), "post_id")?;
     let comments = groups(dump.rows("comments"), "comment_post_id")?;
@@ -700,6 +717,11 @@ pub(crate) struct AuditInput {
     pub unpaired_comments: usize,
     pub unpaired_relationships: usize,
     pub missing_taxonomy_rows: usize,
+    pub unpaired_commentmeta: usize,
+    pub unpaired_termmeta: usize,
+    pub unclassified_terms: usize,
+    pub orphan_term_parents: usize,
+    pub unresolved_sql_authors: usize,
 }
 pub(crate) fn audit_source(
     sql: &str,
@@ -746,6 +768,37 @@ pub(crate) fn audit_source(
             if !posts.contains_key(&row.id(column)?) {
                 *counter += 1;
             }
+        }
+    }
+    let comments = keyed(dump.rows("comments"), "comment_id")?;
+    for row in dump.rows("commentmeta") {
+        input.unpaired_commentmeta += usize::from(!comments.contains_key(&row.id("comment_id")?));
+    }
+    // A term can exist in wp_terms but be absent from the WXR intermediary
+    // when there is no matching taxonomy. Count those omissions separately.
+    let mut classified = HashSet::new();
+    let mut taxonomy = HashSet::new();
+    for row in dump.rows("term_taxonomy") {
+        let id = row.id("term_id")?;
+        classified.insert(id);
+        taxonomy.insert((row.text("taxonomy"), id));
+    }
+    for row in dump.rows("terms") {
+        input.unclassified_terms += usize::from(!classified.contains(&row.id("term_id")?));
+    }
+    for row in dump.rows("termmeta") {
+        input.unpaired_termmeta += usize::from(!classified.contains(&row.id("term_id")?));
+    }
+    for row in dump.rows("term_taxonomy") {
+        let old = row.optional_id("parent")?;
+        input.orphan_term_parents +=
+            usize::from(old != 0 && !taxonomy.contains(&(row.text("taxonomy"), old)));
+    }
+    let authors = keyed(dump.rows("users"), "id")?;
+    for (table, key) in [("posts", "post_author"), ("comments", "user_id")] {
+        for row in dump.rows(table) {
+            let id = row.optional_id(key)?;
+            input.unresolved_sql_authors += usize::from(id != 0 && !authors.contains_key(&id));
         }
     }
     input.dump = dump;

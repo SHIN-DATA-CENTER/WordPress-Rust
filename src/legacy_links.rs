@@ -1,5 +1,6 @@
 //! Explicit, reviewed source-path redirects. No response ever trusts a URL
 //! supplied by the source: only the current local canonical link can win.
+pub(crate) mod audit;
 use crate::{
     auth,
     clock::Clock,
@@ -23,6 +24,7 @@ pub(crate) struct Entry {
     pub kind: String,
     pub link: String,
     pub public: bool,
+    pub unverified: bool,
     pub slug: String,
     pub old_slugs: Vec<String>,
 }

@@ -17,6 +17,27 @@ Use the same `WP_DATA_DIR`, `WP_SITE` and `WP_ORIGIN` that selected the destinat
 * Differences may overlap. The command follows the import’s source-to-local IDs for parents, authors, posts, terms assigned to each item, featured media, nested block attributes and comments. It replays known URL rewrites and compares body, excerpt, normalized slug when present, publication instant, title, page attributes, discussion settings, sticky flag and ordered retained post/comment metadata (including duplicates). Saved comment byline fields and local account references, type and date are checked too. A changed modification or reply timestamp counts as drift if a source date can be interpreted. Some exports omit these dates: `modification_dates_omitted` and `reply_dates_omitted` count absent or unusable source dates, **not** successful comparisons. By default the attachment check asks only whether bytes exist. Use `--uploads` to compare decoded/re-encoded files and their expected image sizes. A missing post also prevents checking its replies.
 * The SQL path uses the same literal-row reader and WXR normalization as migration. The separate `mysql` object counts skipped transient posts, revisions excluded from the XML intermediary (checked separately below), ignored inserts and excluded options. It flags post metadata, comments or term relationships whose owner post is absent and terms lost to missing taxonomy rows. These are **not** counts of every record the original database may have held.
 
+## Authors, terms and links
+
+`checks.catalog` includes all declared creators, including those with no posts, implicit placeholders for undeclared creators and all exported categories, tags and other term definitions. An author must resolve to the expected disabled, generated subscriber with the same display label and two private source identity markers. No password hashes, identities or mail addresses are returned. Missing placeholders, changed profiles or shared mappings require review. An intentional transfer to a native author will still be visible as a byline change; the audit does not reverse it.
+
+For terms the comparison includes taxonomy, normalized slug, label, description, same-taxonomy parent and retained metadata in order, including duplicates. A term with no source ID is matched by taxonomy and slug and counted separately. A local term reused by slug is **not** overwritten: an existing description or metadata difference remains visible. The audit checks missing and extra assignments, their relative order within each taxonomy and post format. Where a post had no category, compare with the destination's current default. A later settings change can therefore need review. Ambiguous author or term definitions fail rather than silently choose a match.
+
+The SQL-only orphan check also counts absent post/comment authors, comment metadata without a comment, terms without a taxonomy, term metadata without a classified term, and parents missing from the same taxonomy. These counts can overlap. Native relationship order is dense from zero, preserving relative source `term_order` and using dump order for ties. The source numeric ranks themselves are not retained.
+
+## Optional public path checks
+
+```text
+wordpress-rust audit-import wxr original.xml --public-paths --old-slugs --strict
+wordpress-rust audit-import mysql original.sql --source-permalinks --public-paths --strict
+```
+
+`--public-paths` compares eligible published posts and pages against **anonymous local resolution** in the same read-only snapshot. SQL requires `--source-permalinks` so the source paths can be reconstructed. Add `--old-slugs` to check historical post slug candidates under the same restrictions as `import-redirects`. The report contains counts, not paths, hosts or IDs. It does not add aliases, open URLs or follow external redirects.
+
+* `direct` is a path that resolves to the mapped object without redirection. `canonical_redirects` follows the native permalink resolver. `migration_redirects` additionally checks the registered alias's source, external ID, destination ID, type and current public canonical target. A stored redirect to a now private post is not credited.
+* Ambiguous, reserved, missing, unavailable, misdirected and unsupported paths count as differences, including missing explicit password evidence for a published post or page. Drafts, protected items and unsupported types are excluded from path credit. Review `published_paths` and `excluded_items` before treating a clean result as meaningful.
+* This checks the bounded pretty-path subset of the redirect importer, up to 2,000 source items; query strings, the root, some archive and extension routes and unresolvable SQL permalink patterns are not inferred. A public item with no usable source path needs review. No HTTP server, domain, browser, proxy, TLS or rendered destination is tested by this command. Pair it with real route tests and the separately reviewed `import-redirects` plan. Use `cargo test --test legacy_links` for synthetic before/after CLI and HTTP cases.
+
 ## SQL history and settings
 
 The `checks.sql_history` section compares revision mappings, parent and author, normalized timestamp, remapped body, excerpt, title, supported footnote metadata and autosave policy. The importer turns an exported autosave into ordinary history; it must never become a working copy in the destination. Missing mappings, shared targets, invalid or unverified dates, unresolvable block references and unhandled revision notes count as differences. Earlier imports that retained literal source URLs in historical bodies or excerpts may also differ: existing history is **never** overwritten on retry.
@@ -31,7 +52,7 @@ This optional pass decodes recognized images, applies the current orientation an
 
 ## Limits and safe follow-up
 
-Zero reported differences is a match for these export-side checks only. This does not compare arbitrary plugin tables or behavior, all extra destination rows, unassigned taxonomy metadata, account credentials, unhandled revision metadata, options outside the selected subset, rendered layouts, redirects, perceptual quality or playback. It cannot detect defects shared by both the importer and the comparison. Do not use it as the sole acceptance test. Pair it with [fixture and network restore checks](MIGRATION-ACCEPTANCE.md), media review, frontend URL checks, browser tests and the [open acceptance gates](CORE-ACCEPTANCE.md).
+Zero reported differences is a match for these export-side checks only. This does not compare arbitrary plugin tables or behavior, all extra destination rows, source account credentials, unhandled revision metadata, options outside the selected subset, rendered layouts, externally served redirects, perceptual quality or playback. It cannot detect defects shared by both the importer and the comparison. Do not use it as the sole acceptance test. Pair it with [fixture and network restore checks](MIGRATION-ACCEPTANCE.md), media review, frontend URL checks, browser tests and the [open acceptance gates](CORE-ACCEPTANCE.md).
 
 If differences are unexpected, keep the export and pre-import backup, inspect the mapping in a private staging copy, and compare before and after restoration there. A second import skips existing mapped records; it is not an overwrite or a repair operation.
 

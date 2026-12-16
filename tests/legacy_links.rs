@@ -379,3 +379,107 @@ fn imported_history_must_match_and_cannot_claim_nested_or_nonpublic_source_paths
             .success()
     );
 }
+
+fn path_audit(site: &Site, history: bool, success: bool) -> Value {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_wordpress-rust"));
+    cmd.env("WP_DATA_DIR", site.temp.path())
+        .env("WP_ORIGIN", BASE)
+        .env_remove("WP_SITE")
+        .args(["audit-import", "wxr"])
+        .arg(site.temp.path().join("legacy.xml"))
+        .args(["--strict", "--public-paths"]);
+    if history {
+        cmd.arg("--old-slugs");
+    }
+    let res = cmd.output().unwrap();
+    let output = String::from_utf8(res.stdout).unwrap();
+    assert_eq!(
+        res.status.success(),
+        success,
+        "{output} {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    assert!(
+        !output.contains("private-canary") && !output.contains(OLD) && !output.contains("archive/")
+    );
+    serde_json::from_str(&output).unwrap()
+}
+
+#[tokio::test]
+async fn path_checks_measure_real_canonical_and_registered_results_before_and_after_review() {
+    let site = Site::new(false);
+    let xml=doc(&(item(37,"journal","archive/journal/").replace("</item>",r#"<wp:postmeta><wp:meta_key>_wp_old_slug</wp:meta_key><wp:meta_value>diary</wp:meta_value></wp:postmeta></item>"#)
+        +&item(38,"direct","direct/")
+        +&item(39,"private-canary","archive/private-canary/").replace(">publish<",">draft<")));
+    import(&site, &xml);
+    let plan = ok(&site, &xml, &[]);
+    let report = path_audit(&site, true, false);
+    let paths = &report["checks"]["public_paths"];
+    assert_eq!(paths["published_paths"], 2);
+    assert_eq!(paths["excluded_items"], 1);
+    assert_eq!(paths["direct"], 1);
+    assert_eq!(paths["not_found"], 1);
+    assert_eq!(paths["historical"]["not_found"], 1);
+    assert_eq!(report["checks"]["differences"]["public_path_issues"], 2);
+    site.visit("/direct/").await.expect(200);
+    site.visit("/archive/journal/").await.expect(404);
+    site.visit("/archive/diary/").await.expect(404);
+    assert_eq!(ok(&site, &xml, &["--apply", digest(&plan)])["changed"], 1);
+    let reviewed = path_audit(&site, false, true);
+    assert_eq!(reviewed["checks"]["public_paths"]["migration_redirects"], 1);
+    assert!(
+        reviewed["checks"]["public_paths"]
+            .get("historical")
+            .is_none()
+    );
+    let old = ok(&site, &xml, &["--old-slugs"]);
+    assert_eq!(
+        ok(&site, &xml, &["--old-slugs", "--apply", digest(&old)])["changed"],
+        1
+    );
+    let report = path_audit(&site, true, true);
+    assert_eq!(
+        report["checks"]["public_paths"]["historical"]["migration_redirects"],
+        1
+    );
+    for uri in ["/archive/journal/", "/archive/diary/"] {
+        assert_eq!(
+            site.visit(uri).await.expect(301).headers["location"],
+            format!("{BASE}/journal/")
+        );
+    }
+    site.visit("/journal/").await.expect(200);
+    site.visit("/archive/private-canary/").await.expect(404);
+    site.db()
+        .execute("UPDATE wp_posts SET post_status='private' WHERE ID=37", [])
+        .unwrap();
+    let report = path_audit(&site, true, false);
+    assert_eq!(report["checks"]["public_paths"]["unavailable"], 1);
+    assert_eq!(
+        report["checks"]["public_paths"]["historical"]["unavailable"],
+        1
+    );
+    site.visit("/archive/journal/").await.expect(404);
+    site.visit("/archive/diary/").await.expect(404);
+}
+
+#[test]
+fn path_checks_refuse_to_credit_ambiguous_incomplete_or_reserved_routes() {
+    let site = Site::new(false);
+    let xml = doc(&(item(37, "one", "same/")
+        + &item(38, "two", "same/")
+        + &item(39, "three", "tag/fruits/")
+        + &item(40, "four", "source/?p=40")
+        + &item(41, "five", "five/").replace("<wp:post_password></wp:post_password>", "")
+        + &item(42, "six", "one/")));
+    import(&site, &xml);
+    std::fs::write(site.temp.path().join("legacy.xml"), &xml).unwrap();
+    let report = path_audit(&site, false, false);
+    let paths = &report["checks"]["public_paths"];
+    assert_eq!(paths["ambiguous"], 2);
+    assert_eq!(paths["reserved"], 1);
+    assert_eq!(paths["outside_or_invalid"], 1);
+    assert_eq!(paths["missing_password_evidence"], 1);
+    assert_eq!(paths["collisions"], 1);
+    assert_eq!(report["checks"]["differences"]["public_path_issues"], 6);
+}

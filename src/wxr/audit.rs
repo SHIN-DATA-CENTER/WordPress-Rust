@@ -1,5 +1,6 @@
 //! Check one export against the corresponding imported rows in a read-only
 //! snapshot. No content, user data, attachment paths or source URLs in reports.
+mod catalog;
 use super::{
     CONTENT, DC, EXCERPT, Element, Import, MAX_XML, Report, WP, channel, children, document, field,
     integer, limited_read, meta, metadata, normalized, retained_key, source_name, stamp, value,
@@ -11,7 +12,7 @@ use crate::{
     error::{Fault, Result},
     mysql, paths,
 };
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use serde_json::json;
 use std::{collections::HashSet, path::Path, time::Duration};
@@ -41,6 +42,9 @@ impl Buckets {
 
 #[derive(Default, Serialize)]
 struct Checks {
+    catalog: catalog::Counts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    public_paths: Option<crate::legacy_links::audit::Report>,
     source_by_kind: Buckets,
     matched_by_kind: Buckets,
     compare_uploads: bool,
@@ -65,6 +69,7 @@ struct Checks {
 #[derive(Default, Serialize, PartialEq)]
 struct Differences {
     unpaired_sql_rows: usize,
+    public_path_issues: usize,
     missing_items: usize,
     shared_targets: usize,
     type_changes: usize,
@@ -82,7 +87,8 @@ struct Differences {
     body_changes: usize,
     excerpt_changes: usize,
     metadata_changes: usize,
-    missing_term_links: usize,
+    #[serde(flatten)]
+    catalog: catalog::Differences,
     missing_files: usize,
     missing_source_files: usize,
     unrecognized_source_files: usize,
@@ -377,23 +383,7 @@ fn check_item(state: &mut Import<'_>, out: &mut Checks, item: Element, id: i64) 
         d.featured_image_changes += 1;
     }
     d.metadata_changes += usize::from(retained(state.db, "postmeta", id)? != expected_meta);
-    for term in children(item, None, "category") {
-        let tax = term.attribute("domain").unwrap_or("category");
-        let name = term.attribute("nicename").unwrap_or("");
-        let mut slug = normalized(name);
-        if slug.is_empty() {
-            let label = term.text().filter(|v| !v.is_empty()).unwrap_or(name);
-            slug = normalized(label);
-            if slug.is_empty() {
-                slug = format!("term-{}", &crate::auth::digest(label)[..12])
-            }
-        }
-        let found=state.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM wp_term_relationships r JOIN wp_term_taxonomy x USING(term_taxonomy_id)
-             JOIN wp_terms t ON t.term_id=x.term_id WHERE r.object_id=? AND x.taxonomy=? AND t.slug=?)",
-            params![id,tax,slug],|r|r.get::<_,bool>(0))?;
-        d.missing_term_links += usize::from(!found);
-    }
+    catalog::relationships(state, out, item, id, &kind, &post.format)?;
     Ok(())
 }
 
@@ -432,14 +422,6 @@ fn inspect(
     }
     let mut state = Import::from_source(db, base, source, zone)?;
     state.uploads = uploads;
-    for n in children(root, Some(WP), "author") {
-        let old = integer(n, "author_id")?;
-        if old > 0
-            && let Some(id) = lookup(&state, "author", &field(n, "author_login"))?
-        {
-            state.by_author_id.insert(old, id);
-        }
-    }
     let mut records = vec![];
     let mut seen = HashSet::new();
     let mut targets = HashSet::new();
@@ -447,6 +429,7 @@ fn inspect(
         compare_uploads: uploads.is_some(),
         ..Checks::default()
     };
+    catalog::definitions(&mut state, root, &mut out)?;
     for item in children(root, None, "item") {
         for key in [
             "post_id",
@@ -520,6 +503,7 @@ fn audit(
     zone: Option<Zone>,
     uploads: Option<&Path>,
     scope: Option<&mysql::AuditInput>,
+    public_paths: Option<bool>,
 ) -> Result<Checks> {
     let db = Connection::open_with_flags(
         paths::ordinary(path)?,
@@ -539,7 +523,16 @@ fn audit(
         Some(zone) => zone,
         None => Zone::load(&tx)?,
     };
-    let report = inspect(&tx, base, xml, zone, uploads, scope)?;
+    let mut report = inspect(&tx, base, xml, zone, uploads, scope)?;
+    if let Some(old) = public_paths {
+        let root = path
+            .parent()
+            .ok_or_else(|| Fault::bad("Expected a database directory."))?;
+        let checked =
+            crate::legacy_links::audit::compare(&tx, root, base, super::redirect_input(xml)?, old)?;
+        report.differences.public_path_issues = checked.differences();
+        report.public_paths = Some(checked);
+    }
     tx.rollback()?;
     Ok(report)
 }
@@ -558,6 +551,8 @@ pub fn command(path: &Path, base: &str, args: &[String]) -> Result<()> {
     let mut permalinks = false;
     let mut strict = false;
     let mut settings = false;
+    let mut public_paths = false;
+    let mut old_slugs = false;
     let mut uploads = None;
     let mut flags = flags.iter();
     while let Some(flag) = flags.next() {
@@ -576,6 +571,8 @@ pub fn command(path: &Path, base: &str, args: &[String]) -> Result<()> {
                 uploads = Some(paths::ordinary(Path::new(value()?))?)
             }
             "--settings" if sql && !settings => settings = true,
+            "--public-paths" if !public_paths => public_paths = true,
+            "--old-slugs" if !old_slugs => old_slugs = true,
             "--strict" if !strict => strict = true,
             _ => {
                 return Err(Fault::bad(
@@ -583,6 +580,11 @@ pub fn command(path: &Path, base: &str, args: &[String]) -> Result<()> {
                 ));
             }
         }
+    }
+    if old_slugs && !public_paths || public_paths && sql && !permalinks {
+        return Err(Fault::bad(
+            "Use --old-slugs with --public-paths; SQL path checks require --source-permalinks.",
+        ));
     }
     if uploads.as_ref().is_some_and(|folder| !folder.is_dir()) {
         return Err(Fault::bad("Expected an uploads directory."));
@@ -604,13 +606,18 @@ pub fn command(path: &Path, base: &str, args: &[String]) -> Result<()> {
     let (xml, zone) = scope
         .as_ref()
         .map_or((text, None), |input| (input.xml.as_str(), input.zone));
-    let mut report=audit(path,base,xml,zone,uploads.as_deref(),scope.as_ref())
+    let mut report=audit(path,base,xml,zone,uploads.as_deref(),scope.as_ref(),public_paths.then_some(old_slugs))
     .map_err(|_|Fault::bad("Unable to compare. Check the site, schema, export format and previously imported source."))?;
     if let Some(sql) = &scope {
         report.differences.unpaired_sql_rows = sql.unpaired_comments
             + sql.unpaired_postmeta
             + sql.unpaired_relationships
-            + sql.missing_taxonomy_rows;
+            + sql.missing_taxonomy_rows
+            + sql.unpaired_commentmeta
+            + sql.unpaired_termmeta
+            + sql.unclassified_terms
+            + sql.orphan_term_parents
+            + sql.unresolved_sql_authors;
     }
     let needs_review = report.differences != Differences::default();
     println!(
