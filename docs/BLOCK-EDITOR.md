@@ -414,6 +414,8 @@ Published records can appear in a header, a theme's `{{navigation}}` slot or a p
 
 Nested links use semantic lists and native keyboard/touch disclosures. A parent destination is separate from the disclosure button; a label-only parent has no invented home link. `submenuVisibility:"always"` on a navigation block renders its children expanded. The default is disclosure even for saved hover configurations. No WordPress JavaScript overlay, hover animation or arbitrary HTML labels/styles are executed. See [menu migration and rendering](CLASSIC-MENUS.md).
 
+A top-level `<!-- wp:navigation-overlay-close {"displayMode":"both","text":"Close menu"} /-->` among navigation items now produces a single native **Open menu / Close menu** disclosure rather than dropping the whole menu. The close control accepts `icon`, `text` or `both` with a short plain-text name, never a URL. Duplicate or nested controls invalidate the menu. An explicit `overlayMenu:"always"` requests this disclosure without needing a control; `"never"` uses the bare list. This is not a viewport-sensitive overlay: without either request the default remains an ordinary list. The source editor preserves the original attributes. Covered by `tests/menu_navigation.rs`; browser and screen reader behavior still need review.
+
 ## Local exercise
 
 1. Install an empty test site, start `serve`, log in as the test administrator and select **New post**.

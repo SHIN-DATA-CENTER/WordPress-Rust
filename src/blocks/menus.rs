@@ -37,6 +37,7 @@ fn allowed(nodes: &[Block], level: usize, left: &mut usize) -> bool {
             match kind.as_str() {
                 "navigation-link" | "navigation-submenu" => allowed(inner, level + 1, left),
                 "home-link" | "page-list" => inner.is_empty(),
+                "navigation-overlay-close" => level == 1 && inner.is_empty(),
                 _ => false,
             }
         }
@@ -224,6 +225,9 @@ impl Menu<'_, '_> {
                 continue;
             };
             self.spend(1)?;
+            if kind == "navigation-overlay-close" {
+                continue;
+            }
             if kind == "page-list" {
                 self.pages(attrs, 0)?;
                 continue;
@@ -303,13 +307,52 @@ fn bounded(result: Result<String>) -> Result<String> {
     }
 }
 
+/// A full-screen JavaScript overlay is not available in this theme. A
+/// single server-side disclosure keeps exactly one copy of the actual
+/// links, operates from the keyboard, and requires no editor-supplied JS.
+fn disclosure(menu: String, attrs: Option<&Value>, overlay: &str, ja: bool) -> String {
+    if overlay == "never" || (attrs.is_none() && overlay != "always") {
+        return menu;
+    }
+    let attrs = attrs.unwrap_or(&Value::Null);
+    let (open, close) = if ja {
+        ("メニューを開く", "メニューを閉じる")
+    } else {
+        ("Open menu", "Close menu")
+    };
+    let text = attrs["text"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().count() <= 120 && !s.chars().any(char::is_control))
+        .unwrap_or(close);
+    let text = literal(text);
+    let cross = r#"<span aria-hidden="true">×</span>"#;
+    let close = match attrs["displayMode"].as_str() {
+        Some("text") => text,
+        Some("both") => format!("{cross} {text}"),
+        _ => format!(r#"{cross}<span class="wpr-screen-reader">{text}</span>"#),
+    };
+    format!(
+        r#"<details class="wpr-nav-disclosure"><summary><span class="wpr-nav-open">{open}</span><span class="wpr-nav-close">{close}</span></summary>{menu}</details>"#
+    )
+}
+
 fn list(
     c: &Ctx,
     nodes: &[Block],
     work: &mut usize,
     always: bool,
     overrides: &super::bindings::Overrides,
+    overlay: &str,
 ) -> Result<String> {
+    let mut controls = nodes.iter().filter_map(|node| match node {
+        Block::Part { kind, attrs, .. } if kind == "navigation-overlay-close" => Some(attrs),
+        _ => None,
+    });
+    let control = controls.next();
+    if controls.next().is_some() {
+        return Ok(String::new());
+    }
     let mut left = MAX_ITEMS;
     if !allowed(nodes, 1, &mut left) {
         return Ok(String::new());
@@ -327,13 +370,14 @@ fn list(
     if renderer.out.is_empty() {
         return Ok(String::new());
     }
-    Ok(format!(
+    let html = format!(
         r#"<ul class="wp-block-navigation__container">{}</ul>"#,
         renderer.out
-    ))
+    );
+    Ok(disclosure(html, control, overlay, renderer.ja))
 }
 
-fn stored(c: &Ctx, id: i64, work: &mut usize, always: bool) -> Result<String> {
+fn stored(c: &Ctx, id: i64, work: &mut usize, always: bool, overlay: &str) -> Result<String> {
     if id <= 0 || *work == 0 {
         return Ok(String::new());
     }
@@ -355,12 +399,13 @@ fn stored(c: &Ctx, id: i64, work: &mut usize, always: bool) -> Result<String> {
         work,
         always,
         &super::bindings::Overrides::default(),
+        overlay,
     )
 }
 
 pub(super) fn header(c: &Ctx, id: i64) -> Result<Option<String>> {
     let mut work = MAX_ITEMS;
-    let html = bounded(stored(c, id, &mut work, false))?;
+    let html = bounded(stored(c, id, &mut work, false, ""))?;
     Ok((!html.is_empty()).then_some(html))
 }
 
@@ -374,10 +419,11 @@ pub(super) fn block(
 ) -> Result<String> {
     let always = a["submenuVisibility"] == "always";
     if k == "navigation" {
+        let overlay = a["overlayMenu"].as_str().unwrap_or_default();
         let menu = bounded(if a.get("ref").is_some() {
-            stored(c, number(&a["ref"], 0), work, always)
+            stored(c, number(&a["ref"], 0), work, always, overlay)
         } else {
-            list(c, inner, work, always, overrides)
+            list(c, inner, work, always, overrides, overlay)
         })?;
         if menu.is_empty() {
             return Ok(String::new());

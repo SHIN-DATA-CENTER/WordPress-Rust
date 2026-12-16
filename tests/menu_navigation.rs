@@ -134,6 +134,99 @@ async fn menu_keeps_ancestry_and_resolves_current_entities_after_restart() {
 }
 
 #[tokio::test]
+async fn navigation_close_is_a_single_native_disclosure_not_a_dropped_menu_or_link() {
+    let mut s = Site::new(true);
+    let a = s.admin().await;
+    let menu = r#"<!-- wp:home-link {"label":"Home path"} /-->
+<!-- wp:navigation-link {"label":"About","url":"/about/","kind":"custom"} /-->
+<!-- wp:navigation-submenu {"label":"Trails","url":"/trails/","kind":"custom"} -->
+<!-- wp:navigation-link {"label":"Highlands","url":"/trails/hills/","kind":"custom"} /-->
+<!-- /wp:navigation-submenu -->
+<!-- wp:navigation-overlay-close {"displayMode":"both","text":"Close <this> [gallery]","url":"/not-a-link/","label":"No extra link"} /-->"#;
+    let id = create(
+        &s,
+        &a,
+        "navigation",
+        json!({"title":"Trail menu","content":menu,"status":"publish"}),
+    )
+    .await;
+    select(&s, &a, id, 200).await;
+    let article = format!(
+        r#"<!-- wp:navigation -->{menu}<!-- /wp:navigation -->
+<!-- wp:navigation {{"ref":{id}}} /-->
+<!-- wp:navigation {{"ref":{id},"overlayMenu":"never"}} /-->
+<!-- wp:navigation {{"overlayMenu":"always"}} --><!-- wp:home-link {{"label":"Other"}} /--><!-- /wp:navigation -->"#
+    );
+    let post = create(
+        &s,
+        &a,
+        "posts",
+        json!({"title":"Trail post","slug":"walk","content":article,"status":"publish"}),
+    )
+    .await;
+    s.reset_server();
+    let mast = header(&s).await;
+    assert_eq!(mast.matches("wpr-nav-disclosure").count(), 1, "{mast}");
+    assert_eq!(mast.matches("Highlands").count(), 1);
+    assert!(!mast.contains("not-a-link") && !mast.contains("No extra link"));
+    let anon = s
+        .visit(&format!("/wp-json/wp/v2/posts/{post}"))
+        .await
+        .expect(200)
+        .json();
+    let rendered = anon["content"]["rendered"].as_str().unwrap();
+    assert_eq!(
+        rendered
+            .matches(r#"<details class="wpr-nav-disclosure">"#)
+            .count(),
+        3,
+        "{rendered}"
+    );
+    assert_eq!(rendered.matches("Open menu").count(), 3);
+    assert_eq!(rendered.matches("Close &lt;this&gt; [gallery]").count(), 2);
+    assert_eq!(rendered.matches("Highlands").count(), 3);
+    assert!(rendered.contains("Close menu") && rendered.contains("×"));
+    assert!(
+        !rendered.contains("not-a-link")
+            && !rendered.contains("No extra link")
+            && !rendered.contains("<this>")
+    );
+    let body = s.visit("/walk/").await.expect(200).text();
+    assert!(body.contains(rendered));
+}
+
+#[tokio::test]
+async fn navigation_close_needs_a_top_level_singleton_and_a_visible_menu() {
+    let s = Site::new(true);
+    let a = s.admin().await;
+    let button =
+        r#"<!-- wp:navigation-overlay-close {"text":"Close menu now","displayMode":"text"} /-->"#;
+    let link = r#"<!-- wp:home-link {"label":"Valid link"} /-->"#;
+    let source = format!(
+        r#"<!-- wp:navigation -->{button}<!-- /wp:navigation -->
+<!-- wp:navigation -->{link}{button}{button}<!-- /wp:navigation -->
+<!-- wp:navigation -->{link}<!-- wp:navigation-submenu {{"label":"More"}} -->{button}<!-- /wp:navigation-submenu --><!-- /wp:navigation -->
+<!-- wp:navigation -->{button}{link}<!-- /wp:navigation -->"#
+    );
+    let id = create(
+        &s,
+        &a,
+        "pages",
+        json!({"title":"Mixed","content":source,"status":"publish"}),
+    )
+    .await;
+    let result = s
+        .visit(&format!("/wp-json/wp/v2/pages/{id}"))
+        .await
+        .expect(200)
+        .json();
+    let html = result["content"]["rendered"].as_str().unwrap();
+    assert_eq!(html.matches("Valid link").count(), 1, "{html}");
+    assert_eq!(html.matches("Close menu now").count(), 1);
+    assert!(!html.contains("×"));
+}
+
+#[tokio::test]
 async fn article_references_and_inline_groups_share_accessible_literal_navigation() {
     let site = Site::new(true);
     let admin = site.admin().await;
