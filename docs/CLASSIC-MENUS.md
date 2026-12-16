@@ -15,6 +15,25 @@ new empty site and keep a verified backup. Include the menu, all its items,
 and the target content and terms together. Register native custom types and
 taxonomies before importing their menus.
 
+## Manage native classic menus
+
+The Rust REST API has a separate, explicitly managed **classic** menu collection. Existing imported records do not appear as live menus. The block menu endpoint `/wp-json/wp/v2/navigation` still edits `wp_navigation` posts, including private review copies. Classic menu IDs are term IDs and classic item IDs are post IDs. They are **not** block navigation IDs.
+
+If an older native extension already reserves any of `menus`, `menu-items` or `menu-locations`, even while inactive, its routes take precedence. The classic family and selector stay unavailable on that site. New manifests cannot claim those routes.
+
+For an administrator with a valid REST session, under `/wp-json/wp/v2/`:
+
+1. `POST menus` with `{"name":"Library","slug":"library"}`. Keep the new numeric `id`. Initially no location is selected.
+2. `POST menu-items` with `{"menus":12,"type":"post_type","object":"page","object_id":35}`, substituting that menu ID and a public page ID. Keep the returned item ID.
+3. `POST menu-items` with `{"menus":12,"title":"Map","url":"/map/","parent":41,"target":"_blank"}` using the parent **item** ID. A custom link needs a title and an HTTP(S), root-relative or fragment URL. No external lookup occurs. `taxonomy` targets need a visible taxonomy and a term ID; `post_type_archive` needs an active native post type. Entity links and fallback labels are resolved from current public records.
+4. Review `GET menu-items?menus=12&context=edit&status=any&per_page=100`. Follow pagination. Publish intentionally: the default item status is `publish`; use `draft` to keep items out of the header. A draft, missing target or protected parent never promotes its children into the header.
+5. Assign **one** primary location via `POST menus/12` with `{"locations":["primary"]}` or use **Settings → Header menu → Classic menu · Library**. Check `GET menu-locations/primary` and the public site. An active classic choice displaces the block choice and vice versa. To clear the classic assignment submit `{"locations":[]}` to that menu, or choose **Automatic page list**. No alternate theme locations are implied. A theme rendering its own navigation instead of the native header may not use this location.
+6. For updates include the `wpr_version` obtained with `context=edit`. Editing an item increments its menu version. A stale token is rejected. `DELETE menu-items/41?force=true` removes a leaf; remove children first, then use `DELETE menus/12?force=true` only on an empty menu. This is permanent, not trash. Keep a backup. A relationship to any imported item blocks menu deletion.
+
+The site's limit is 64 managed menus, 128 items per menu, 2,048 managed items total and 12 levels. Siblings use `menu_order` then ID. This subset does not translate custom walkers, CSS classes, XFN, PHP callbacks, multiple locations or automatic insertion of new pages. Nonempty unsupported item fields are rejected. Menu records keep `nav_menu` terms, `nav_menu_item` posts, relationships and conventional `_menu_item_*` metadata for WXR. Internal ownership markers, approval and location choices are not transferred: importing that export goes through the same private-review path as any other source.
+
+See the pinned [menu](../wp-includes/rest-api/endpoints/class-wp-rest-menus-controller.php), [item](../wp-includes/rest-api/endpoints/class-wp-rest-menu-items-controller.php) and [location](../wp-includes/rest-api/endpoints/class-wp-rest-menu-locations-controller.php) controllers for the reference behavior. Run `cargo test --test rest_menus --test classic_menus --test menu_navigation` for the native path and private import boundary. The optional field `classic_primary` on `/settings` is Rust-specific.
+
 ## What is created
 
 WordPress stores a classic menu as a `nav_menu` term connected to

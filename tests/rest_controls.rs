@@ -33,6 +33,7 @@ fn sample(pattern: &str) -> String {
             "core/arrow-down",
         ),
         ("(?P<name>[a-zA-Z0-9_-]+)", "paragraph"),
+        ("(?P<location>[a-zA-Z0-9_-]+)", "primary"),
         ("(?P<namespace>[a-zA-Z0-9_-]+)", "core"),
         (r"(?P<id>[\d]+)", "1"),
         (r"(?P<parent>[\d]+)", "1"),

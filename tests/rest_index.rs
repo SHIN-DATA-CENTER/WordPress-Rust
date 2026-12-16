@@ -248,10 +248,12 @@ async fn literal_v2_collection_reads_and_head_requests_match_by_caller() {
                 | "/wp/v2/block-patterns/patterns"
                 | "/wp/v2/icons"
                 | "/wp/v2/icon-collections"
-                | "/wp/v2/block-types" => 2,
+                | "/wp/v2/block-types"
+                | "/wp/v2/menus"
+                | "/wp/v2/menu-items" => 2,
                 "/wp/v2/blocks" | "/wp/v2/navigation" => 4,
                 // This is the unfiltered theme list, not the active theme.
-                "/wp/v2/settings" | "/wp/v2/themes" => 5,
+                "/wp/v2/settings" | "/wp/v2/themes" | "/wp/v2/menu-locations" => 5,
                 _ => 0,
             };
             let expected = if rank >= required {

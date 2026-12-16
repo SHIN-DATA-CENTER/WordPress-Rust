@@ -1262,7 +1262,9 @@ pub(crate) fn export_body(db: &Connection, base: &str) -> Result<String> {
             wp(&mut out, name, row.get::<_, String>(1)?);
             wp(&mut out, desc, row.get::<_, String>(4)?);
             for (key, v) in values(db, "termmeta", id)? {
-                pairs(&mut out, "termmeta", &key, &v)
+                if !key.starts_with("_wpr_") {
+                    pairs(&mut out, "termmeta", &key, &v)
+                }
             }
             writeln!(out, "</wp:{kind}>").unwrap();
         }

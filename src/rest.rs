@@ -59,6 +59,11 @@ pub(crate) const ENDPOINTS: &[&str] = &[
 fn wp_routes(c: &Ctx, help: bool) -> Result<Value> {
     let mut routes = json!({});
     widgets::register(c, help, &mut routes);
+    if crate::classic::available(c) {
+        for ep in crate::classic::ROUTES {
+            crate::classic::register(c, ep, help, &mut routes);
+        }
+    }
     control_routes::register(c, help, &mut routes)?;
     for ep in ENDPOINTS.iter().copied().chain(
         c.registry
@@ -139,6 +144,9 @@ pub fn settings(c: &Ctx) -> Result<Value> {
     ] {
         result[name] = json!(c.opt(option, "")?)
     }
+    if crate::classic::available(c) {
+        result["classic_primary"] = json!(crate::classic::assigned(c)?);
+    }
     crate::media::policy::Policy::load(c.db)?.settings(&mut result);
     result["use_smilies"] = json!(c.opt("use_smilies", "1")? == "1");
     let format = posts::formats::default(c)?;
@@ -205,6 +213,11 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
     c.require(Role::Administrator)?;
     db::atomic(c.db, || {
         let d = &r.body;
+        if d.number("classic_primary", 0)? != 0 && d.number("primary_navigation", 0)? != 0 {
+            return Err(Fault::bad(
+                "Select either a classic menu or a block navigation menu.",
+            ));
+        }
         if d.has("theme_expected_active") {
             let expected = d.required("theme_expected_active", 48)?;
             if !d.has("theme") || !crate::themes::valid_slug(expected) {
@@ -274,12 +287,18 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                     }
                     db::set(c.db, key, &id.to_string())?;
                 }
+                "classic_primary" if crate::classic::available(c) => {
+                    crate::classic::select(c, d.number(key, 0)?)?
+                }
                 "primary_navigation" => {
                     let id = d.number(key, 0)?;
                     if id != 0 && crate::blocks::navigation(c, id)?.is_none() {
                         return Err(Fault::bad(
                             "Choose a published navigation menu with supported links.",
                         ));
+                    }
+                    if id > 0 {
+                        crate::classic::select_blocks(c)?;
                     }
                     db::set(c.db, key, &id.to_string())?;
                 }
@@ -389,6 +408,9 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     let parts: Vec<_> = tail.split('/').collect();
     let ep = parts[0];
     let rest = &parts[1..];
+    if crate::classic::ROUTES.contains(&ep) && crate::classic::available(c) {
+        return crate::classic::route(c, r, ep, rest);
+    }
     if let Some(resource) = catalog::identify(ep) {
         return catalog::route(c, r, resource, rest);
     }

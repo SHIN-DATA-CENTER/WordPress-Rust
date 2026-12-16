@@ -4,6 +4,7 @@ pub mod attachment_recovery;
 pub mod auth;
 pub mod blocks;
 mod calendar;
+mod classic;
 pub mod clock;
 pub mod comments;
 pub mod data;

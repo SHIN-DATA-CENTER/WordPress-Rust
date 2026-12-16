@@ -10,7 +10,7 @@ pub(crate) mod conversation;
 mod latest;
 mod linked;
 mod math;
-mod menus;
+pub(crate) mod menus;
 pub(crate) mod patterns;
 mod query_loop;
 pub(crate) use query_loop::ListingDisplay;

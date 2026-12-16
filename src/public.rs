@@ -113,7 +113,12 @@ fn resource_page(
     };
     let root = &c.prefix;
     let menu = c.opt("primary_navigation", "0")?.parse().unwrap_or(0);
-    let mut nav = crate::blocks::navigation(c, menu)?.unwrap_or_default();
+    let mut nav = if menu > 0 {
+        crate::blocks::navigation(c, menu)?
+    } else {
+        crate::classic::header(c)?
+    }
+    .unwrap_or_default();
     if nav.is_empty() {
         let mut q = Data::default();
         q.set("orderby", "menu_order");

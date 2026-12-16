@@ -44,7 +44,7 @@ fn allowed(nodes: &[Block], level: usize, left: &mut usize) -> bool {
     })
 }
 
-pub(super) fn custom(url: &str) -> bool {
+pub(crate) fn custom(url: &str) -> bool {
     if url.is_empty()
         || url.len() > 4096
         || url.starts_with("//")
@@ -401,6 +401,32 @@ fn stored(c: &Ctx, id: i64, work: &mut usize, always: bool, overlay: &str) -> Re
         &super::bindings::Overrides::default(),
         overlay,
     )
+}
+
+/// Resolve native menu references through the same public-only whitelist
+/// and live permalink logic as the navigation block. Labels are escaped.
+pub(crate) fn classic_destination(c: &Ctx, attrs: &Value) -> Result<Option<(String, String)>> {
+    let dest = Destination::resolve(
+        c,
+        "navigation-link",
+        attrs,
+        false,
+        &super::bindings::Overrides::default(),
+    )?;
+    Ok(dest.and_then(|d| d.href.map(|href| (href, d.label))))
+}
+
+pub(crate) fn classic_header(c: &Ctx, nodes: &[Block]) -> Result<Option<String>> {
+    let mut work = MAX_ITEMS;
+    let html = bounded(list(
+        c,
+        nodes,
+        &mut work,
+        false,
+        &super::bindings::Overrides::default(),
+        "",
+    ))?;
+    Ok((!html.is_empty()).then_some(html))
 }
 
 pub(super) fn header(c: &Ctx, id: i64) -> Result<Option<String>> {

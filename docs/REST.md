@@ -52,6 +52,10 @@ Search matches the qualified name, English label or keywords, e.g. `/wp-json/wp/
 - When a native extension is active, appropriate collections show that type's assigned taxonomy ID filters and arrays, and public scalar metadata. Private field names stay outside discovery, including authenticated OPTIONS. Use authorized edit-context requests for editor-only values. Deactivation drops the registered routes and descriptors, not the data.
 - See `cargo test --test rest_discovery --test rest_batch --test extensions --test pattern_sync`. This is a shared native controller, not every capability or raw field from the WordPress controllers.
 
+## Classic menu routes
+
+The [classic menu workflow](CLASSIC-MENUS.md#manage-native-classic-menus) exposes `menus`, `menu-items` and `menu-locations` under `wp/v2`. An administrator can read location assignments and manage native classic records. A contributor, author or editor can read menu records and valid published items in view context, not drafts, editing data or location resources. Subscribers and anonymous users cannot read the collections. Discovery and OPTIONS describe shapes, not authorization to perform writes. The keyed location collection matches the single native `primary` slot. Item and menu collections support `include`, `exclude`, `search`, `orderby`, `order`, `page`, `per_page` and `_fields`. Use `menus`, `parent` and `status` on items. `search` checks explicit titles, not a resolved fallback. Unfiltered items default to `publish`. Read `context=edit` before writing to obtain an optional revision guard.
+
 ## Discovery and collections
 
 Public HTML advertises the REST root with a `Link` header and `link[rel="https://api.w.org/"]`. Published, unlocked single articles and pages additionally identify their JSON resource (alternate, `application/json`). `/wp-json/`, `/wp-json/wp/v2` and `/?rest_route=/wp/v2/posts` are supported. Prefix paths with `/sites/SLUG` for a subsite. Route discovery and `OPTIONS` describe the supported subset; they do not imply that the current credential may write.

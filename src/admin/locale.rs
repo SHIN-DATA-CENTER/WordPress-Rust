@@ -1626,6 +1626,7 @@ const JAPANESE: &[(&str, &str, &str)] = &[
     ("settings", "Full articles", "全文"),
     ("settings", "Excerpts only", "抜粋のみ"),
     ("settings", "Header menu", "ヘッダーメニュー"),
+    ("settings", "Classic menu", "クラシックメニュー"),
     ("settings", "Sidebar pattern ID", "サイドバーのパターン ID"),
     ("settings", "No sidebar pattern", "パターンなし"),
     (

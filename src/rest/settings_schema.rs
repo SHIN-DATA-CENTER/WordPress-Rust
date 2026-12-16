@@ -69,6 +69,7 @@ fn fields() -> Value {
         "page_for_posts",
         "page_for_privacy_policy",
         "primary_navigation",
+        "classic_primary",
         "sidebar_pattern",
         "site_logo",
         "site_icon",
@@ -90,7 +91,13 @@ fn fields() -> Value {
 }
 
 pub(super) fn descriptor(c: &Ctx, help: bool) -> Value {
-    let properties = fields();
+    let mut properties = fields();
+    if !crate::classic::available(c) {
+        properties
+            .as_object_mut()
+            .unwrap()
+            .remove("classic_primary");
+    }
     let mut args = properties.clone();
     args.as_object_mut().unwrap().remove("url");
     args["theme_revision"] = json!({"type":"string","pattern":"^[a-f0-9]{64}$"});

@@ -13,7 +13,7 @@ const catalog = {
   'Who may comment':'コメントできるユーザー','Logged-in users only':'ログイン済みのユーザーのみ',
   'Save changes':'変更を保存', 'Sidebar pattern ID':'サイドバーのパターン ID', 'No sidebar pattern':'パターンなし'
 };
-async function settings(lang, next, ok=true) {
+async function settings(lang, next, ok=true, nav=null) {
   const notice={}, writes=[];
   const form=Object.assign(new EventTarget(),{dataset:{}});
   const panel={lang,querySelector:()=>form,setAttribute(){}};
@@ -23,16 +23,17 @@ async function settings(lang, next, ok=true) {
       ...(lang==='ja' && {settingsCatalog:JSON.stringify(catalog)})}},
     querySelector:sel=>sel==='#panel' ? panel : notice
   };
-  class FormData extends Map { constructor(){super([['language',next]]);} }
+  class FormData extends Map { constructor(){super([['language',next]]);if(nav!==null)this.set('primary_navigation',nav);} }
   async function fetch(url,request) {
     const route=url.slice('/test/wp-json/wp/v2/'.length);
-    assert.ok(route==='settings' || route.startsWith('navigation?') || route.startsWith('media?') || route.startsWith('blocks?'));
+    assert.ok(route==='settings' || route.startsWith('menus?') || route.startsWith('navigation?') || route.startsWith('media?') || route.startsWith('blocks?'));
     if(request.method==='POST') writes.push(JSON.parse(request.body));
     const success=request.method==='GET' || ok;
     return {
       ok:success,
       headers:{get:()=>null},
-      json:async()=>success ? route==='settings' ? {language:lang==='ja' ? 'ja' : 'en_US',site_logo:212, site_icon:11,sidebar_pattern:212,thumbnail_size_w:172,thumbnail_size_h:0,thumbnail_crop:false,comment_page_mode:'threads',comment_order:'desc',default_comments_page:'newest',comment_registration:true,close_comments_for_old_posts:true,close_comments_days_old:30}
+      json:async()=>success ? route==='settings' ? {language:lang==='ja' ? 'ja' : 'en_US',classic_primary:78,site_logo:212, site_icon:11,sidebar_pattern:212,thumbnail_size_w:172,thumbnail_size_h:0,thumbnail_crop:false,comment_page_mode:'threads',comment_order:'desc',default_comments_page:'newest',comment_registration:true,close_comments_for_old_posts:true,close_comments_days_old:30}
+      : route.startsWith('menus?') ? [{id:78,name:'Docs & <Team>'},{id:82,name:'More'}]
       : route.startsWith('blocks?') ? [{id:73,title:{rendered:'Events &amp; &lt;music&gt;'}}]
       : route.startsWith('media?') ? [
         {id:10,title:{rendered:'Wide &amp; &lt;bright&gt;'},media_details:{width:900,height:350}},
@@ -80,6 +81,19 @@ test('discussion settings keep the effective age and sign-in selections in eithe
     }
     assert.ok(panel.innerHTML.includes(lang==='ja'?'コメントできるユーザー':'Who may comment'));
     assert.ok(panel.innerHTML.includes(lang==='ja'?'ログイン済みのユーザーのみ':'Logged-in users only'));
+  }
+});
+
+test('classic settings keep an unchanged choice out of writes and distinguish block IDs',async()=>{
+  for(const [choice,expected] of [
+    ['classic:78',{}],['classic:82',{classic_primary:82,primary_navigation:0}],
+    ['0',{classic_primary:0,primary_navigation:'0'}],['78',{classic_primary:0,primary_navigation:'78'}]
+  ]){
+    const {panel,save,writes}=await settings('en','en_US',true,choice);
+    assert.match(panel.innerHTML,/value="classic:78" selected/);
+    assert.match(panel.innerHTML,/Classic menu · Docs &amp; &lt;Team&gt;/);
+    await save();
+    assert.deepEqual(writes,[{language:'en_US',...expected}]);
   }
 });
 

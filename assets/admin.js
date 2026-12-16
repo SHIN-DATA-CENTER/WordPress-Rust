@@ -1906,6 +1906,12 @@
     const [s,menus,images,patterns]=await Promise.all([get('settings'),get('navigation?status=publish&per_page=100&_fields=id,title'),
       get('media?media_type=image&per_page=100&_fields=id,title,media_details'),
       get('blocks?per_page=100&status=publish&_fields=id,title')]);
+    const hasClassic=Object.hasOwn(s,'classic_primary');
+    const classic=hasClassic?await get('menus?per_page=100&_fields=id,name'):[];
+    let navChoice=s.classic_primary?'classic:'+s.classic_primary:(s.primary_navigation??0);
+    const menuOptions=[[0,t('Automatic page list')],...menus.map(menu=>[menu.id,decode(menu.title.rendered)]),
+      ...classic.map(menu=>['classic:'+menu.id,t('Classic menu')+' · '+menu.name])];
+    if(!menuOptions.some(([id])=>String(id)===String(navChoice)))menuOptions.push([navChoice,t('Header menu')+' #'+navChoice]);
     const imageField=(key,label)=>{
       const choices=images.filter(({media_details: d}) => d?.width>0 && d.height>0 &&
         (key!=='site_icon' || d.width===d.height && d.width>=512));
@@ -1949,7 +1955,7 @@
       ${select('default_post_format',t('Default post format'),formatChoices(true),s.default_post_format||'0')}
       ${select('use_smilies',t('Emoticons'),[[true,t('Convert on display')],[false,t('Leave as text')]],s.use_smilies!==false)}
       ${select('rss_use_excerpt',t('Feed content'),[[false,t('Full articles')],[true,t('Excerpts only')]],s.rss_use_excerpt)}
-      ${select('primary_navigation',t('Header menu'),[[0,t('Automatic page list')],...menus.map(menu=>[menu.id,decode(menu.title.rendered)])],s.primary_navigation)}
+      ${select('primary_navigation',t('Header menu'),menuOptions,navChoice)}
       ${input('sidebar_pattern',t('Sidebar pattern ID'),s.sidebar_pattern??0,'number','min="0" step="1" required list="sidebar-patterns" aria-describedby="sidebar-help"')}
       <datalist id="sidebar-patterns">${option(0,t('No sidebar pattern'))}${patterns.map(m=>option(m.id,decode(m.title.rendered))).join('')}</datalist>
       <p id="sidebar-help">${e(t('Use 0 to disable the pattern only. Active widgets are separate. Only layouts with {{sidebar}} show them.'))}</p>
@@ -1973,7 +1979,18 @@
       ${select('blog_public',t('Search engines'),[[true,t('Allow indexing')],[false,t('Discourage indexing')]],s.blog_public)}
       <button>${e(t('Save changes'))}</button></form>`;
     submit('#settings',async d=>{
+      const intended=d.primary_navigation;
+      if(d.primary_navigation!==undefined){
+        const choice=String(d.primary_navigation);
+        if(choice===String(navChoice)){
+          // Saving an unrelated setting should not restore a stale selection.
+          delete d.primary_navigation;
+        }else if(choice.startsWith('classic:')){
+          d.classic_primary=Number(choice.slice(8)); d.primary_navigation=0;
+        }else if(hasClassic)d.classic_primary=0;
+      }
       await call('settings',d);
+      if(intended!==undefined)navChoice=intended;
       if(d.language!==s.language) location.reload();
       else show(t('Settings saved.'),false,panel.lang);
     });
