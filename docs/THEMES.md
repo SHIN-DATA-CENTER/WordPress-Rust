@@ -210,6 +210,7 @@ patterns: [{
     { type: 'paragraph', text: 'Summarize the change in one sentence.' },
     { type: 'details', summary: 'How do I participate?', text: 'Use the contact form.', open: true },
     { type: 'button', text: 'Contact', href: '/contact/' },
+    { type: 'search', label: 'Search', showLabel: false, placeholder: 'Find a story', ariaLabel: 'Stories' },
     { type: 'separator' }
   ]
 }]
@@ -220,6 +221,7 @@ Only the active package contributes to the editor’s **Starter pattern** menu a
 - Use distinct single-segment slugs following the theme slug rules. The `core` namespace is reserved. Up to 24 patterns, 1–32 blocks each, with at least one text-bearing block or image. The combined generated block markup must fit 96 KiB and the package still has its usual size limit.
 - Titles (180 UTF-8 bytes), heading text (512 bytes; level 1–6), details summaries (512 bytes), and paragraph or details body text (2,048 bytes) are plain nonempty text. No control characters, angle/square brackets, or double-brace placeholders. Arbitrary HTML, bindings, dynamic data, callbacks and shortcodes are not accepted. The Rust renderer handles escaping and block serialization.
 - A standalone `link` has `text` and `href`. A `button` has `text` and an optional `href`. Labels are plain text (512 bytes); destinations are origin-relative paths or fragments (512 bytes maximum, letters, digits, `-`, `_`, `.`, `~`, path separators and one optional fragment). No query strings, external origins or path traversal. On a subsite, include the site prefix in a path. A missing button destination or `#` is only a placeholder; replace it before publishing.
+- A `search` entry produces a [core Search marker](../wp-includes/blocks/search/block.json), not saved form HTML. Optional `label`, `placeholder`, `buttonText` and `ariaLabel` are plain text up to 160 Unicode scalars each. `showLabel: false` leaves an accessible label. Use `tagName: 'search'` for a semantic landmark or the default `'form'` for the classic search role. A submit icon (`buttonUseIcon: true`) and hiding the submit button (`buttonPosition: 'no-button'`) are mutually exclusive. The renderer always sends `s` to the current site's root by GET. No arbitrary action, query fields, callbacks or markup are accepted.
 - Each `details` entry becomes a standard Gutenberg Details block with an editable paragraph. The optional boolean `open` sets the initial state; it defaults to collapsed. There is no JavaScript dependency.
 - [Offline conversion](THEME-CONVERSION.md) can opt into extracting a limited text subset and, separately, the local images described below. Review the report before using a converted package.
 

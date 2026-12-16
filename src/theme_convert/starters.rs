@@ -133,6 +133,29 @@ fn lines(
                         };
                         output.push(images.as_mut().ok_or(UNSUPPORTED)?.extract(raw)?);
                     }
+                    "search" if inner.is_empty() => {
+                        // Literal translations in block comments were escaped as
+                        // HTML by the approved helpers. Decode text once before
+                        // serializing it to JSON; never turn it into markup.
+                        let mut fields = attrs.clone();
+                        let obj = fields.as_object_mut().ok_or(UNSUPPORTED)?;
+                        for key in ["label", "buttonText", "placeholder", "ariaLabel"] {
+                            if let Some(serde_json::Value::String(value)) = obj.get_mut(key) {
+                                if value.contains(['<', '>']) {
+                                    return Err(UNSUPPORTED);
+                                }
+                                if value.contains('&') {
+                                    *value = read(&format!("<p>{value}</p>"), false, false)?.value;
+                                }
+                                if value.contains(super::image::MARKER.trim_end_matches('/')) {
+                                    return Err(UNSUPPORTED);
+                                }
+                            }
+                        }
+                        let form = serde_json::from_value(fields)
+                            .map_err(|_| "unsupported search fields")?;
+                        output.push(Line::Search(form));
+                    }
                     "accordion" => {
                         if attrs["autoclose"] == true {
                             return Err("exclusive accordion");
@@ -237,9 +260,7 @@ fn project(raw: &str, images: &mut Option<Inventory<'_>>) -> Project<(String, St
         if let Some(text) = super::literal::extract(&m[1]) {
             return text;
         }
-        if images.is_some()
-            && let Some(text) = super::literal::image(&m[1])
-        {
+        if let Some(text) = super::literal::attribute(&m[1], images.is_some()) {
             return text;
         }
         dynamic = true;
@@ -342,7 +363,7 @@ impl Analyzer {
             self.limit("Starter links with a missing or # destination remain placeholders. Review starter_placeholders and supply an intended destination before publishing.");
         }
         if !accepted.is_empty() {
-            self.limit("Starter patterns keep headings, paragraphs, separators, single links, local buttons and simple FAQ items as independent details. Layouts, formatting and spacing are not preserved. Review the new registered names before updating named references.");
+            self.limit("Starter patterns keep headings, paragraphs, separators, single links, local buttons, local search controls and simple FAQ items as independent details. Layouts, formatting and spacing are not preserved. Review the new registered names before updating named references.");
         }
         Ok(accepted)
     }

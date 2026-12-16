@@ -83,10 +83,26 @@ pub(crate) fn search(c: &Ctx, lang: &str, attrs: &Value) -> String {
             esc(kind)
         );
     }
-    format!(
-        r#"<form class="wp-block-search" method="get" action="{}/" role="search"><label><span class="{label_class}">{label}</span><input class="wp-block-search__input" name="s" type="search" placeholder="{placeholder}" required></label>{filter}{button}</form>"#,
-        c.prefix
-    )
+    let aria = text("ariaLabel", "");
+    let name = if aria.is_empty() {
+        String::new()
+    } else {
+        format!(r#" aria-label="{aria}""#)
+    };
+    let fields = format!(
+        r#"<label><span class="{label_class}">{label}</span><input class="wp-block-search__input" name="s" type="search" placeholder="{placeholder}" required></label>{filter}{button}"#
+    );
+    if attrs["tagName"] == "search" {
+        format!(
+            r#"<search class="wp-block-search"{name}><form method="get" action="{}/">{fields}</form></search>"#,
+            c.prefix
+        )
+    } else {
+        format!(
+            r#"<form class="wp-block-search" method="get" action="{}/" role="search"{name}>{fields}</form>"#,
+            c.prefix
+        )
+    }
 }
 
 /// Link to an account screen, not a form. This block does not include a

@@ -57,6 +57,7 @@ wordpress-rust theme convert wp-content/themes/twentytwentyfive out/faq --starte
 - リンクは段落全体が単一リンクのものに限り、ボタンは元のラベルと同一サイトのパスまたはフラグメントのみを引き継ぎます。未設定のボタンやリンク先 `#` はそのまま残し、`starter_placeholders` に登録名別の件数を出します。公開前に正しい遷移先を設定してください。外部URLやリンクに文章が混ざった段落は対象外です。
 - 翻訳関数の固定文字列に加え、固定文の強調タグと、単一の `%s` を別の固定文字列で補う限定形式を認識します。変数、コールバック、他の書式指定は実行も評価もしません。
 - Ipsum の `text-faqs` のような、質問と1段落の回答からなるアコーディオンは、項目ごとに独立した「詳細」ブロックに変換し、初期の開閉状態を保持します。連動して1件だけ開く設定、複雑なパネル、独自トグルは変換対象外です。
+- Ipsum の `cta-search`、Twenty Twenty-Five の `cta-heading-search` など、静的な検索パターンは画像の許可なしで変換できます。ラベル、入力例、送信ボタン、ランドマーク名はテキストとして保持します。送信先は表示中のサイト内に限定します。任意の検索条件、外部フォーム、子要素や未対応の属性を含むパターンは、意味を変えて公開せず除外理由を記録します。[`search` の定義](THEMES.md#local-starter-patterns)を参照。
 - `starter_patterns` は元のスラッグと変換後の登録名の対応表、`excluded_starter_patterns` は除外ファイルと理由です。最大256件・合計2 MiB（1ファイル64 KiB以下）を対象に、[テーマ仕様](THEMES.md#local-starter-patterns)に収まる最大24件を登録します。指定なしなら登録しません。
 - 変換後のテーマを有効化すると管理画面でコピー挿入できます。たとえば Twenty Twenty-Five の `twentytwentyfive/text-faqs` は通常 `wp-twentytwentyfive/text-faqs` になります。既存記事の参照名を自動で書き換えません。たとえば、元の `ipsum/text-faqs` を記事の編集なしで維持するには、同名の既存パッケージがないことを確認し、`theme convert wp-content/themes/ipsum --slug ipsum --starter-patterns --dry-run` を試します。`starter_patterns` の元名と変換名が一致した項目だけが、同じ指定で出力・導入して有効化したときに表示されます。コピーはテーマ変更後も残りますが、名前参照は対象テーマの有効時のみ表示されます。変換後の TS/JS の両方で確認してください。
 

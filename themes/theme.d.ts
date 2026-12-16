@@ -32,6 +32,10 @@ interface WprTheme {
       | { type: 'details'; summary: string; text: string; open?: boolean }
       | { type: 'link'; text: string; href: string }
       | { type: 'button'; text: string; href?: string }
+      /** Local search only. No callbacks, external action or hidden fields. */
+      | { type: 'search'; label?: string; showLabel?: boolean; placeholder?: string;
+          buttonText?: string; ariaLabel?: string; tagName?: 'form' | 'search';
+          buttonUseIcon?: boolean; buttonPosition?: 'button-outside' | 'no-button' }
       /** Images stay unavailable until a local administrator reviews and publishes the set. */
       | { type: 'image'; file: string; sha256: string; alt: string }
       | { type: 'separator' }

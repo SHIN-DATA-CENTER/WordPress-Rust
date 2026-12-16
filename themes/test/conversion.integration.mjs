@@ -76,6 +76,8 @@ for(const name of fixtures) {
         if (starter) {
           assert.equal(report.starter_patterns[name+'/'+starter],report.slug+'/'+starter);
           const rows=original.patterns.find(p=>p.slug===starter).blocks;
+          const search={ipsum:'cta-search',twentytwentyfive:'cta-heading-search'}[name];
+          if(search)assert.equal(report.starter_patterns[name+'/'+search],report.slug+'/'+search);
           const extra={ipsum:'format-link',twentytwentyfour:'cta-subscribe-centered',twentytwentyfive:'cta-centered-heading'}[name];
           assert.equal(report.starter_placeholders[name+'/'+extra],1);
           assert.ok(original.patterns.find(p=>p.slug===extra).blocks.some(b=>b.type===(name==='ipsum'?'link':'button')));
@@ -121,7 +123,18 @@ for(const name of fixtures) {
           const review=JSON.parse(invoke('review',compiled));
           assert.equal(review.patterns.length,original.patterns.length);
           for(const pattern of review.patterns) {
-            parseStarter(pattern);
+            const blocks=parseStarter(pattern);
+            const label={ipsum:'cta-search',twentytwentyfive:'cta-heading-search'}[name];
+            if(label && pattern.name===report.slug+'/'+label) {
+              const block=blocks.find(block=>block.blockName==='core/search');
+              assert.ok(block);
+              assert.equal(block.innerHTML,'');
+              assert.equal(block.attrs.showLabel,false);
+              assert.equal(block.attrs.label,'Search');
+              assert.equal(block.attrs.buttonText,'Search');
+              assert.equal(block.attrs.placeholder,name==='ipsum'?'A word you remember…':'Type here...');
+              if(name==='ipsum')assert.equal(block.attrs.ariaLabel,'Posts');
+            }
             assert.equal(pattern.placeholders,report.starter_placeholders[name+'/'+pattern.name.split('/')[1]]||0);
           }
         }

@@ -35,12 +35,66 @@ pub(crate) enum Line {
         #[serde(default)]
         open: bool,
     },
+    Search(Search),
     Image {
         file: String,
         sha256: String,
         alt: String,
     },
     Separator {},
+}
+
+/// An inert core Search marker, not a URL, callback, raw form or list
+/// of query fields. The renderer supplies the current site's action.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Search {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    label: String,
+    #[serde(default = "show")]
+    show_label: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    placeholder: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    button_text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    aria_label: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    tag_name: String,
+    #[serde(default)]
+    button_use_icon: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    button_position: String,
+}
+fn show() -> bool {
+    true
+}
+impl Search {
+    fn valid(&self) -> bool {
+        matches!(self.tag_name.as_str(), "" | "form" | "search")
+            && matches!(
+                self.button_position.as_str(),
+                "" | "button-outside" | "no-button"
+            )
+            && !(self.button_position == "no-button" && self.button_use_icon)
+            && [
+                &self.label,
+                &self.button_text,
+                &self.placeholder,
+                &self.aria_label,
+            ]
+            .iter()
+            .all(|s| s.is_empty() || (plain(s, 640) && s.chars().count() <= 160))
+    }
+    fn marker(&self) -> String {
+        let attrs = serde_json::to_string(self)
+            .expect("text and flags")
+            .replace("--", r"\u002d\u002d")
+            .replace('&', r"\u0026")
+            .replace('<', r"\u003c")
+            .replace('>', r"\u003e");
+        format!("<!-- wp:search {attrs} /-->")
+    }
 }
 
 pub(crate) fn destination(value: &str) -> bool {
@@ -95,6 +149,7 @@ pub(crate) fn validate(items: &[Starter]) -> Result<()> {
                     plain(text, 512) && (href.is_empty() || destination(href))
                 }
                 Line::Details { summary, text, .. } => plain(summary, 512) && plain(text, 2048),
+                Line::Search(form) => form.valid(),
                 Line::Image { file, sha256, alt } => {
                     super::images::mime(file).is_some()
                         && sha256.len() == 64
@@ -167,6 +222,7 @@ impl Starter {
                     let (attr,expanded)=if *open{(r#" {"showContent":true}"#," open")}else{("","")};
                     write!(output,"<!-- wp:details{attr} -->\n<details class=\"wp-block-details\"{expanded}><summary>{}</summary><!-- wp:paragraph -->\n<p>{}</p>\n<!-- /wp:paragraph --></details>\n<!-- /wp:details -->",esc(summary),esc(text)).unwrap();
                 }
+                Line::Search(form)=>output.push_str(&form.marker()),
                 Line::Image{sha256,alt,..}=>{
                     // No approval yet: count a conservative placeholder toward
                     // package limits, never return placeholder markup to clients.

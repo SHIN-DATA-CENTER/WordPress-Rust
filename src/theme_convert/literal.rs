@@ -138,9 +138,10 @@ pub(super) fn extract(src: &str) -> Option<String> {
     input.0.trim().is_empty().then(|| esc(&text))
 }
 
-/// Recognize two fixed theme helper forms and literal alt translations.
+/// Recognize literal attribute translations. Only the image opt-in also
+/// permits the two fixed helpers for local file references.
 /// No arbitrary expression or second statement is accepted.
-pub(super) fn image(src: &str) -> Option<String> {
+pub(super) fn attribute(src: &str, images: bool) -> Option<String> {
     if src.len() > 8192 {
         return None;
     }
@@ -149,7 +150,7 @@ pub(super) fn image(src: &str) -> Option<String> {
         if !input.0.starts_with(char::is_whitespace) {
             return None;
         }
-        if input.take("esc_url") {
+        if images && input.take("esc_url") {
             input.expect("(")?;
             let tail = if input.take("get_parent_theme_file_uri") {
                 input.expect("(")?;

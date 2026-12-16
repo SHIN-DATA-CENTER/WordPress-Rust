@@ -285,6 +285,146 @@ async fn explicit_source_namespace_preserves_existing_references_without_editing
     );
 }
 
+#[tokio::test]
+async fn local_search_starters_survive_conversion_activation_and_pattern_copy() {
+    for (name, slug, hint, heading) in [
+        (
+            "ipsum",
+            "cta-search",
+            "A word you remember…",
+            "Find the post you half-remember.",
+        ),
+        (
+            "twentytwentyfive",
+            "cta-heading-search",
+            "Type here...",
+            "What are you looking for?",
+        ),
+    ] {
+        let mut site = Site::new(false);
+        let actor = site.admin().await;
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("wp-content/themes")
+            .join(name);
+        let result = analyze(
+            &path,
+            &Options {
+                starter_patterns: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let qualified = format!("{}/{slug}", result.report.slug);
+        assert_eq!(
+            result
+                .report
+                .starter_patterns
+                .get(&format!("{name}/{slug}")),
+            Some(&qualified)
+        );
+        install(&site, &result.package);
+        site.reset_server();
+        let index = site
+            .api(&actor, "GET", LIST, Value::Null)
+            .await
+            .expect(200)
+            .json();
+        let item = index
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == qualified)
+            .unwrap();
+        let copied = item["content"].as_str().unwrap();
+        assert!(
+            copied.contains("<!-- wp:search ")
+                && !copied.contains("<form")
+                && !copied.contains("<?php")
+        );
+        content(&site, &reference(&qualified));
+        let page = site.visit("/hello-world/").await.expect(200).text();
+        assert!(page.contains(heading) && page.contains(hint));
+        let article = site
+            .visit("/wp-json/wp/v2/posts/1")
+            .await
+            .expect(200)
+            .json();
+        let rendered = article["content"]["rendered"].as_str().unwrap();
+        assert!(rendered.contains(hint) && rendered.contains("wpr-screen-reader"));
+        assert!(rendered.contains(r#"method="get" action="/" role="search""#));
+        if name == "ipsum" {
+            assert!(rendered.contains(r#"aria-label="Posts""#));
+        }
+        themes::activate(&site.db(), "paper").unwrap();
+        assert!(
+            !site
+                .visit("/hello-world/")
+                .await
+                .expect(200)
+                .text()
+                .contains(hint)
+        );
+        content(&site, copied);
+        site.reset_server();
+        assert!(
+            site.visit("/hello-world/")
+                .await
+                .expect(200)
+                .text()
+                .contains(hint)
+        );
+        assert!(
+            site.visit("/?s=Hello")
+                .await
+                .expect(200)
+                .text()
+                .contains("Hello world!")
+        );
+    }
+}
+
+#[tokio::test]
+async fn search_starter_fields_are_closed_and_markers_stay_parseable() {
+    let mut spec: Value = serde_json::from_str(TS).unwrap();
+    let base = json!({"type":"search","placeholder":"近く -- A & B","label":"件名","buttonText":"対象",
+        "tagName":"search","ariaLabel":"Search \"books\" & news","buttonUseIcon":true});
+    spec["patterns"][0]["blocks"] = json!([base]);
+    let site = Site::new(false);
+    let admin = site.admin().await;
+    install(&site, &spec.to_string());
+    let items = site
+        .api(&admin, "GET", LIST, Value::Null)
+        .await
+        .expect(200)
+        .json();
+    let text = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["source"] == "theme")
+        .unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(text.contains(r#"\u002d\u002d"#) && text.contains(r#"\u0026"#));
+    content(&site, text);
+    let page = site.visit("/hello-world/").await.expect(200).text();
+    assert!(page.contains(r#"<search class="wp-block-search" aria-label="Search &quot;books&quot; &amp; news"><form method="get" action="/">"#));
+    assert!(page.contains("近く -- A &amp; B") && page.contains(r#"aria-label="対象""#));
+    for (key, value) in [
+        ("action", json!("/elsewhere")),
+        ("query", json!({"post_type":"page"})),
+        ("tagName", json!("section")),
+        ("showLabel", json!("true")),
+        ("buttonPosition", json!("no-button")),
+        ("label", json!("x".repeat(161))),
+        ("placeholder", json!("<b>format</b>")),
+    ] {
+        let mut invalid = spec.clone();
+        invalid["patterns"][0]["blocks"][0][key] = value;
+        assert!(Package::parse(&invalid.to_string()).is_err(), "{key}");
+    }
+}
+
 #[test]
 fn conversion_is_opt_in_and_excludes_restricted_or_unrepresentable_sources() {
     let tmp = tempfile::tempdir().unwrap();
@@ -306,6 +446,21 @@ fn conversion_is_opt_in_and_excludes_restricted_or_unrepresentable_sources() {
             "intro",
             "",
             "<!-- wp:heading --><h3>A &amp; B</h3><!-- /wp:heading --><!-- wp:paragraph --><p><?php esc_html_e( 'An observer\\'s log', 'press' ); ?></p><!-- /wp:paragraph -->",
+        ),
+        (
+            "search-option",
+            "",
+            r#"<!-- wp:search {"label":"Local","query":{"post_type":"page"}} /-->"#,
+        ),
+        (
+            "search-marker",
+            "",
+            r#"<!-- wp:search {"label":"wpr-theme-local&#58;icons"} /-->"#,
+        ),
+        (
+            "search-child",
+            "",
+            r#"<!-- wp:search {"label":"Local"} --><p>Child</p><!-- /wp:search -->"#,
         ),
         (
             "hidden",
@@ -362,7 +517,19 @@ fn conversion_is_opt_in_and_excludes_restricted_or_unrepresentable_sources() {
     assert!(result.report.dry_run && result.report.partial && result.report.installable);
     assert_eq!(result.report.starter_patterns.len(), 1);
     let skipped = result.report.excluded_starter_patterns;
-    assert_eq!(skipped.len(), 6);
+    assert_eq!(skipped.len(), 9);
+    assert_eq!(
+        skipped["patterns/search-option.php"],
+        "unsupported search fields"
+    );
+    assert_eq!(
+        skipped["patterns/search-child.php"],
+        "unsupported HTML or block"
+    );
+    assert_eq!(
+        skipped["patterns/search-marker.php"],
+        "unsupported HTML or block"
+    );
     assert_eq!(skipped["patterns/hidden.php"], "hidden pattern");
     assert_eq!(skipped["patterns/limited.php"], "restricted pattern");
     assert_eq!(skipped["patterns/callback.php"], "dynamic PHP or binding");

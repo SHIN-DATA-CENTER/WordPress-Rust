@@ -33,7 +33,7 @@ export function parseStarter(starter) {
   });
   assert.equal(blocks.length,starter.block_count,starter.name);
   for(const block of blocks) {
-    assert.ok(['core/heading','core/paragraph','core/separator','core/details','core/buttons'].includes(block.blockName));
+    assert.ok(['core/heading','core/paragraph','core/separator','core/details','core/buttons','core/search'].includes(block.blockName));
     if(block.blockName==='core/details'||block.blockName==='core/buttons'){
       assert.equal(block.innerBlocks.length,1);
       assert.equal(block.innerBlocks[0].blockName,block.blockName==='core/details'?'core/paragraph':'core/button');
