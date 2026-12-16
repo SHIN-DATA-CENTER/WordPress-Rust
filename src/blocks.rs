@@ -7,6 +7,7 @@ mod breadcrumbs;
 pub(crate) mod controls;
 pub(crate) mod conversation;
 mod latest;
+mod linked;
 mod menus;
 pub(crate) mod patterns;
 mod query_loop;
@@ -107,6 +108,10 @@ const DYNAMIC: &[&str] = &[
     "embed",
     "accordion",
     "tabs",
+    "playlist",
+    "playlist-track",
+    "social-links",
+    "social-link",
     "navigation",
     "navigation-link",
     "navigation-submenu",
@@ -394,6 +399,9 @@ impl<'a, 'b> Renderer<'a, 'b> {
         match k {
             "accordion" => return self.accordion(a, inner, p, rows, depth),
             "tabs" => return self.tabs(a, inner, p, rows, depth),
+            "playlist" | "social-links" => return self.linked(k, a, inner, p, rows, depth),
+            "playlist-track" | "social-link" if inner.is_empty() => return self.linked_child(k, a),
+            "playlist-track" | "social-link" => return self.render(inner, p, rows, depth),
             "embed" => {
                 if let Some(card) = crate::oembed::block(c, a, inner)? {
                     s = card;
@@ -878,7 +886,7 @@ pub(crate) fn remap(
                 }
                 &[]
             }
-            "image" | "audio" | "video" | "file" | "cover" => &[("id", "post")],
+            "image" | "audio" | "video" | "file" | "cover" | "playlist-track" => &[("id", "post")],
             "media-text" => &[("mediaId", "post")],
             "gallery" => &[("ids", "post")],
             "terms-query" => {

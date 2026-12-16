@@ -94,7 +94,7 @@ fn list(
         *remaining = remaining
             .checked_sub(1)
             .ok_or_else(|| Fault::bad("Too many embedded media references."))?;
-        let Some((filename,alt,caption,mime))=c.db.query_row("SELECT filename,substr(alt_text,1,4096),substr(post_excerpt,1,4096),post_mime_type FROM media JOIN wp_posts ON ID=attachment WHERE attachment=? AND post_type='attachment' AND post_status='inherit'",[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional()?else{continue;};
+        let Some((filename,alt,caption,mime))=c.db.query_row("SELECT filename,substr(alt_text,1,4096),substr(post_excerpt,1,4096),post_mime_type FROM media JOIN wp_posts ON ID=attachment WHERE attachment=? AND post_type='attachment' AND post_status='inherit' AND NOT EXISTS(SELECT 1 FROM post_passwords WHERE post_id=wp_posts.ID)",[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional()?else{continue;};
         if mime.split('/').next() != Some(family) {
             continue;
         }

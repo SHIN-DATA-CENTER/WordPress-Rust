@@ -222,6 +222,77 @@ fn cannot_initialize_unrelated_sites_or_silently_accept_wrong_flags() {
 }
 
 #[test]
+fn optional_original_check_covers_generated_sizes_and_never_repairs_drift() {
+    let site = Site::new(true);
+    let root = site.temp.path();
+    fs::create_dir(root.join("files")).unwrap();
+    let source = root.join("files/frame.png");
+    let image = image::DynamicImage::new_rgb8(400, 240);
+    image.save(&source).unwrap();
+    fs::write(root.join("input.sql"),"INSERT INTO lab_options(option_name,option_value) VALUES ('home','https://canary.example.test');
+      INSERT INTO lab_posts(ID,post_type,post_status,post_password,post_name,post_title,post_date_gmt) VALUES (19,'attachment','inherit','','frame','Canary Frame','2026-03-14 10:20:30');
+      INSERT INTO lab_postmeta(post_id,meta_key,meta_value) VALUES(19,'_wp_attached_file','frame.png');").unwrap();
+    run(
+        &site,
+        &[
+            "import-mysql",
+            "input.sql",
+            "--prefix",
+            "lab_",
+            "--uploads",
+            "files",
+        ],
+        true,
+    );
+    let args = [
+        "audit-import",
+        "mysql",
+        "input.sql",
+        "--prefix",
+        "lab_",
+        "--uploads",
+        "files",
+        "--strict",
+    ];
+    let db = site.db();
+    let now = version(&db);
+    let clean = run(&site, &args, true);
+    assert_eq!(clean["checks"]["compare_uploads"], true);
+    assert_eq!(clean["checks"]["checked_originals"], 1);
+    assert!(clean["checks"]["expected_sizes"].as_u64().unwrap() >= 2);
+    assert_eq!(now, version(&db));
+    db.execute(
+        "UPDATE media_sizes SET bytes=x'01' WHERE attachment=19 AND size='thumbnail'",
+        [],
+    )
+    .unwrap();
+    db.execute("UPDATE media SET width=401 WHERE attachment=19", [])
+        .unwrap();
+    let now = version(&db);
+    let drift = run(&site, &args, false);
+    assert_eq!(
+        drift["checks"]["differences"]["missing_or_changed_sizes"],
+        1
+    );
+    assert_eq!(drift["checks"]["differences"]["changed_originals"], 1);
+    assert_eq!(now, version(&db));
+    assert_eq!(
+        run(&site, &args[..5], true)["checks"]["compare_uploads"],
+        false
+    );
+    fs::write(&source, b"Not an image").unwrap();
+    assert_eq!(
+        run(&site, &args, false)["checks"]["differences"]["unrecognized_source_files"],
+        1
+    );
+    fs::rename(&source, root.join("files/source-moved.png")).unwrap();
+    assert_eq!(
+        run(&site, &args, false)["checks"]["differences"]["missing_source_files"],
+        1
+    );
+}
+
+#[test]
 fn pending_images_and_unmapped_features_do_not_pass_strict_comparison() {
     let site = Site::new(true);
     let source = site.temp.path().join("src.xml");

@@ -27,7 +27,7 @@ The first compares the names and eight metadata fields of **all 115** shipped `b
 | Gate | Exercised | Required to close |
 |---|---|---|
 | T1 · site editor and themes | Offline TS and JS packaging, existing theme conversion, named templates, parts, styles, reviewed updates and rollback. `theme_conversion`, `theme_starters`, `template_hierarchy`, `site_editor`, `theme_history` and the SDK integration cases. | Render each bundled theme and supported variant against a shared view matrix (home, single, page, archive, search, 404, mobile/desktop). Compare hierarchy, layout, CSS, content, accessibility, variation changes and persisted site-editor edits. Report unsupported templates and patterns individually; an install alone is not a rendering pass. |
-| P1 · public site, queries and media | Feeds, archives, terms, menus, comments, scheduled posts, local media and settings. `query_loop`, `term_archives`, `comment_threads`, `syndication`, `media`, `rest_media`, `timezone`. | Compare public HTML landmarks and linked resources, feed entries and canonical redirects for every permalink setting, language, page, term hierarchy and protected state. Reconcile expected media sizes, missing-file policy, archive counts and scheduled publication at DST boundaries. |
+| P1 · public site, queries and media | Feeds, archives, terms, menus, comments, scheduled posts, local media and settings. `query_loop`, `term_archives`, `comment_threads`, `syndication`, `media`, `linked_blocks`, `rest_media`, `timezone`. | Compare public HTML landmarks and linked resources, feed entries and canonical redirects for every permalink setting, language, page, term hierarchy and protected state. Reconcile expected media sizes, missing-file policy, archive counts and scheduled publication at DST boundaries. |
 | N1 · multisite and repeatable operations | Independent path-based sites, archive/unarchive, backup/restore, executable packaging. `network`, `runtime`, `live`. | Exercise shared identities, cross-site roles and super-admin boundaries, network plugin state, concurrent jobs, domain mapping and interruption recovery in an isolated multi-site fixture. Compare per-site content and visibility before and after restore on each supported platform. |
 | X1 · extensions without PHP | Offline plugin inventory, typed fields, custom post types and terms, bounded shortcodes, dynamic native blocks and rollback. `plugin_inventory`, `plugin_releases`, `extensions`, `extension_blocks`. | For each agreed extension, document its data contract and replace required behavior natively. Test activation, update, deactivation, access, content parity and rollback. Keep unknown data inert. Unmodified PHP plugins, arbitrary callbacks and a PHP bridge are **outside** the PHP-free target, not pending work to enable. |
 
@@ -39,7 +39,7 @@ Use a disposable working copy with the locked dependencies already available. `W
 cargo fmt --check
 cargo clippy --locked --offline --all-targets -- -D warnings
 cargo test --locked --offline
-node --test tests/admin-*.test.mjs tests/block-focus.test.mjs tests/public-tabs.test.mjs tests/migration-acceptance.mjs
+node --test tests/admin-*.test.mjs tests/block-focus.test.mjs tests/public-tabs.test.mjs tests/public-playlist.test.mjs tests/migration-acceptance.mjs
 npm --prefix themes test
 npm --prefix themes run test:conversion
 ```

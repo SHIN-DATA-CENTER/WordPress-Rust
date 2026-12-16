@@ -268,6 +268,12 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
             include_str!("../assets/style.css"),
         ));
     }
+    if r.path == "/assets/public-playlist.js" && r.read() {
+        return Ok(content(
+            "text/javascript; charset=utf-8",
+            include_str!("../assets/public-playlist.js"),
+        ));
+    }
     if r.path == "/assets/public-tabs.js" && r.read() {
         return Ok(content(
             "text/javascript; charset=utf-8",

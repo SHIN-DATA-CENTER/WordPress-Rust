@@ -10,7 +10,7 @@ use url::Url;
 
 static ENTRY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-    r#"(?is)<pre\b[^>]*>.*?</pre\s*>|<code\b[^>]*>.*?</code\s*>|<!--\s*wp:(?:core/)?(embed|image|audio|video|media-text|cover|file|button|block|navigation-link|navigation-submenu|site-logo)\s*(.*?)-->|<!--.*?-->|(<(?:a|img|source|audio|video|track|figure)\b[^<>]*>|\[\[?(?:video|audio)\b[^\]\r\n]{0,4096}\]\]?)|<[a-z/][^<>]*>|\[\[?embed(?:\s+[^\]\r\n<>]{0,256})?\]\s*((?:https?://|/)[^\s\[\]<>]+)\s*\[/embed\]\]?"#
+    r#"(?is)<pre\b[^>]*>.*?</pre\s*>|<code\b[^>]*>.*?</code\s*>|<!--\s*wp:(?:core/)?(embed|image|audio|video|playlist-track|social-link|media-text|cover|file|button|block|navigation-link|navigation-submenu|site-logo)\s*(.*?)-->|<!--.*?-->|(<(?:a|img|source|audio|video|track|figure)\b[^<>]*>|\[\[?(?:video|audio)\b[^\]\r\n]{0,4096}\]\]?)|<[a-z/][^<>]*>|\[\[?embed(?:\s+[^\]\r\n<>]{0,256})?\]\s*((?:https?://|/)[^\s\[\]<>]+)\s*\[/embed\]\]?"#
 ).unwrap()
 });
 // A core Embed block stores its URL in two places. Only change a plain
@@ -325,7 +325,11 @@ impl Links {
                         "link",
                         "downloadUrl",
                         "fileLink",
+                        "image",
                     ] {
+                        if key == "image" && !entry[1].eq_ignore_ascii_case("playlist-track") {
+                            continue;
+                        }
                         if let Some(Value::String(value)) = attrs.get_mut(key)
                             && let Some(new) = self.rewrite(value, report)
                         {

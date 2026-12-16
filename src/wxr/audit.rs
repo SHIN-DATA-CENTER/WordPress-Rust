@@ -43,6 +43,11 @@ impl Buckets {
 struct Checks {
     source_by_kind: Buckets,
     matched_by_kind: Buckets,
+    compare_uploads: bool,
+    checked_originals: usize,
+    expected_sizes: usize,
+    #[serde(skip)]
+    media_bytes: usize,
     source_items: usize,
     checked_items: usize,
     remapped_ids: usize,
@@ -75,6 +80,11 @@ struct Differences {
     metadata_changes: usize,
     missing_term_links: usize,
     missing_files: usize,
+    missing_source_files: usize,
+    unrecognized_source_files: usize,
+    changed_originals: usize,
+    missing_or_changed_sizes: usize,
+    extra_sizes: usize,
     featured_image_changes: usize,
     missing_block_references: usize,
     unresolved_media_links: usize,
@@ -249,6 +259,30 @@ fn check_item(state: &mut Import<'_>, out: &mut Checks, item: Element, id: i64) 
             |r| r.get::<_, bool>(0),
         )?;
         d.missing_files += usize::from(!has_file);
+        if let Some(folder) = state.uploads {
+            if out.source_by_kind.attachments > 512 {
+                return Err(Fault::bad("Compare at most 512 attachments per export."));
+            }
+            if let Some(raw) =
+                super::local_file(folder, &metadata(&expected_meta, "_wp_attached_file"))?
+            {
+                out.media_bytes += raw.len();
+                if out.media_bytes > 64 * 1024 * 1024 {
+                    return Err(Fault::bad("Compare at most 64 MiB of media per export."));
+                }
+                if let Some(result) = crate::media::compare::compare(state.db, id, &raw)? {
+                    out.checked_originals += 1;
+                    out.expected_sizes += result.expected_sizes;
+                    d.changed_originals += usize::from(has_file && !result.full_match);
+                    d.missing_or_changed_sizes += result.changed_sizes;
+                    d.extra_sizes += result.extra_sizes;
+                } else {
+                    d.unrecognized_source_files += 1;
+                }
+            } else {
+                d.missing_source_files += 1;
+            }
+        }
     }
     let thumb = metadata(&expected_meta, "_thumbnail_id");
     if !thumb.is_empty() {
@@ -286,7 +320,13 @@ fn check_item(state: &mut Import<'_>, out: &mut Checks, item: Element, id: i64) 
     Ok(())
 }
 
-fn inspect(db: &Connection, base: &str, xml: &str, zone: Zone) -> Result<Checks> {
+fn inspect(
+    db: &Connection,
+    base: &str,
+    xml: &str,
+    zone: Zone,
+    uploads: Option<&Path>,
+) -> Result<Checks> {
     let doc = document(xml)?;
     if children(doc.root_element(), None, "channel").count() != 1 {
         return Err(Fault::bad("Expected a single source."));
@@ -313,6 +353,7 @@ fn inspect(db: &Connection, base: &str, xml: &str, zone: Zone) -> Result<Checks>
         return Err(Fault::bad("No previous post import for this source."));
     }
     let mut state = Import::from_source(db, base, source, zone)?;
+    state.uploads = uploads;
     for n in children(root, Some(WP), "author") {
         let old = integer(n, "author_id")?;
         if old > 0
@@ -324,7 +365,10 @@ fn inspect(db: &Connection, base: &str, xml: &str, zone: Zone) -> Result<Checks>
     let mut records = vec![];
     let mut seen = HashSet::new();
     let mut targets = HashSet::new();
-    let mut out = Checks::default();
+    let mut out = Checks {
+        compare_uploads: uploads.is_some(),
+        ..Checks::default()
+    };
     for item in children(root, None, "item") {
         for key in [
             "post_id",
@@ -381,7 +425,13 @@ fn inspect(db: &Connection, base: &str, xml: &str, zone: Zone) -> Result<Checks>
     Ok(out)
 }
 
-fn audit(path: &Path, base: &str, xml: &str, zone: Option<Zone>) -> Result<Checks> {
+fn audit(
+    path: &Path,
+    base: &str,
+    xml: &str,
+    zone: Option<Zone>,
+    uploads: Option<&Path>,
+) -> Result<Checks> {
     let db = Connection::open_with_flags(
         paths::ordinary(path)?,
         OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -400,7 +450,7 @@ fn audit(path: &Path, base: &str, xml: &str, zone: Option<Zone>) -> Result<Check
         Some(zone) => zone,
         None => Zone::load(&tx)?,
     };
-    let report = inspect(&tx, base, xml, zone)?;
+    let report = inspect(&tx, base, xml, zone, uploads)?;
     tx.rollback()?;
     Ok(report)
 }
@@ -418,6 +468,7 @@ pub fn command(path: &Path, base: &str, args: &[String]) -> Result<()> {
     let mut source = None;
     let mut permalinks = false;
     let mut strict = false;
+    let mut uploads = None;
     let mut flags = flags.iter();
     while let Some(flag) = flags.next() {
         let mut value = || {
@@ -431,6 +482,9 @@ pub fn command(path: &Path, base: &str, args: &[String]) -> Result<()> {
             "--prefix" if sql && prefix.is_none() => prefix = Some(value()?),
             "--source-url" if sql && source.is_none() => source = Some(value()?),
             "--source-permalinks" if sql && !permalinks => permalinks = true,
+            "--uploads" if uploads.is_none() => {
+                uploads = Some(paths::ordinary(Path::new(value()?))?)
+            }
             "--strict" if !strict => strict = true,
             _ => {
                 return Err(Fault::bad(
@@ -438,6 +492,9 @@ pub fn command(path: &Path, base: &str, args: &[String]) -> Result<()> {
                 ));
             }
         }
+    }
+    if uploads.as_ref().is_some_and(|folder| !folder.is_dir()) {
+        return Err(Fault::bad("Expected an uploads directory."));
     }
     let input = paths::ordinary(Path::new(input))?;
     if !input.is_file() {
@@ -456,7 +513,7 @@ pub fn command(path: &Path, base: &str, args: &[String]) -> Result<()> {
     let (xml, zone) = scope
         .as_ref()
         .map_or((text, None), |input| (input.xml.as_str(), input.zone));
-    let mut report=audit(path,base,xml,zone)
+    let mut report=audit(path,base,xml,zone,uploads.as_deref())
     .map_err(|_|Fault::bad("Unable to compare. Check the site, schema, export format and previously imported source."))?;
     if let Some(sql) = &scope {
         report.differences.unpaired_sql_rows = sql.unpaired_comments

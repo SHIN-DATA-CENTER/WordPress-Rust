@@ -404,3 +404,10 @@ img.wp-smiley{display:inline;height:1em;max-height:1em;width:auto;vertical-align
 .wpr-tabs>.wp-block-tab-list>button:focus-visible,.wpr-tab-panel>summary:focus-visible,.wpr-tab-body:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .wpr-tab-body{padding-block:1rem}
 .wpr-tab-body[hidden]{display:none!important}
+.wpr-playlist .wp-block-playlist-track{padding:.8rem 1rem;border-inline-start:.2rem solid transparent;overflow-wrap:anywhere}
+.wpr-playlist .wpr-track-active{border-color:currentColor}
+.wpr-playlist :is(audio,video){display:block;width:100%;max-width:40rem;margin-block-start:.5rem}
+.wpr-playlist .wpr-cover{width:3rem;height:3rem;object-fit:cover;vertical-align:middle;margin-inline-end:.75rem}
+.wpr-playlist ul,.wpr-social{padding-inline-start:0;list-style:none}
+.wpr-social{display:flex;flex-wrap:wrap;gap:.8rem 1.2rem}
+.wpr-social a{overflow-wrap:anywhere}

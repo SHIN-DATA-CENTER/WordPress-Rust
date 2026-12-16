@@ -101,10 +101,18 @@ pub fn render(value: &str) -> String {
             "video",
             "source",
         ])
-        .add_tag_attributes("audio", ["src", "controls", "preload"])
+        .add_tag_attributes("audio", ["src", "controls", "preload", "aria-label"])
         .add_tag_attributes(
             "video",
-            ["src", "controls", "preload", "poster", "width", "height"],
+            [
+                "src",
+                "controls",
+                "preload",
+                "poster",
+                "width",
+                "height",
+                "aria-label",
+            ],
         )
         .add_tag_attributes("source", ["src", "type"])
         .add_tag_attributes("img", ["loading"])

@@ -1,5 +1,6 @@
 pub(crate) mod binary;
 pub(crate) mod branding;
+pub(crate) mod compare;
 pub(crate) mod policy;
 pub(crate) mod subsizes;
 use crate::{
@@ -424,8 +425,8 @@ pub fn serve(c: &Ctx, filename: &str, range: &str) -> Result<Response> {
     if filename.len() > 256 || filename.contains('/') || filename.contains("..") {
         return Err(Fault::not_found());
     }
-    let (mime,bytes):(String,Vec<u8>)=c.db.query_row("SELECT p.post_mime_type,m.bytes FROM media m JOIN wp_posts p ON p.ID=m.attachment WHERE m.filename=?1 AND p.post_status='inherit'
-         UNION ALL SELECT p.post_mime_type,s.bytes FROM media_sizes s JOIN wp_posts p ON p.ID=s.attachment WHERE s.filename=?1 AND p.post_status='inherit'",[filename],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(Fault::not_found)?;
+    let (mime,bytes):(String,Vec<u8>)=c.db.query_row("SELECT p.post_mime_type,m.bytes FROM media m JOIN wp_posts p ON p.ID=m.attachment WHERE m.filename=?1 AND p.post_type='attachment' AND p.post_status='inherit' AND NOT EXISTS(SELECT 1 FROM post_passwords WHERE post_id=p.ID)
+         UNION ALL SELECT p.post_mime_type,s.bytes FROM media_sizes s JOIN wp_posts p ON p.ID=s.attachment WHERE s.filename=?1 AND p.post_type='attachment' AND p.post_status='inherit' AND NOT EXISTS(SELECT 1 FROM post_passwords WHERE post_id=p.ID)",[filename],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(Fault::not_found)?;
     binary::response(&mime, bytes, range)
 }
 /// WordPress's /media/{id}/edit creates a new attachment, never edits the source in place.
