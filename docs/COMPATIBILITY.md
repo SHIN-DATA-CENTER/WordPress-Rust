@@ -1,5 +1,7 @@
 # WordPress 7.2 compatibility ledger
 
+[Prioritized acceptance gates, verified subsets and remaining reference tests](CORE-ACCEPTANCE.md).
+
 Baseline: [WordPress 7.2 source](https://github.com/WordPress/WordPress/tree/7.2), [official releases](https://wordpress.org/download/releases/), [REST reference](https://developer.wordpress.org/rest-api/reference/), [REST authentication](https://developer.wordpress.org/rest-api/using-the-rest-api/authentication/). This is a behavioral reimplementation, not a PHP interpreter. **No claim of complete conversion, production readiness or full WordPress compatibility.**
 
 | Area | Native implementation in this branch | Gaps |
