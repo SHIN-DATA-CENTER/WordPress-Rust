@@ -2,7 +2,9 @@
 //! is executed or extracted by this server. Installation is a local CLI action.
 pub(crate) mod assigned;
 pub(crate) mod generated;
+mod history;
 mod review;
+pub(crate) use history::{checked_rollback, history};
 pub(crate) mod starters;
 use crate::{
     auth,
@@ -311,6 +313,10 @@ impl Package {
                         "Theme already installed. Use --replace explicitly.",
                     ));
                 }
+                // Reinstalling an identical build must not evict the only recovery slot.
+                if raw == previous {
+                    return Ok(revision);
+                }
                 db::set(db, &format!("wpr_theme_backup:{}", self.slug), &previous)?;
             }
             db::set(db, &key, &raw)?;
@@ -319,20 +325,7 @@ impl Package {
     }
 }
 pub fn rollback(db: &Connection, slug: &str) -> Result<()> {
-    if !valid_slug(slug) || builtin(slug) {
-        return Err(Fault::bad("Invalid custom theme slug."));
-    }
-    db::atomic(db, || {
-        let backup = format!("wpr_theme_backup:{slug}");
-        let old = db::opt(db, &backup, "")?;
-        if old.is_empty() || Package::parse(&old)?.slug != slug {
-            return Err(Fault::not_found());
-        }
-        let key = format!("{KEY}{slug}");
-        let now = db::opt(db, &key, "")?;
-        db::set(db, &key, &old)?;
-        db::set(db, &backup, &now)
-    })
+    history::swap(db, slug, None)
 }
 fn load(db: &Connection, slug: &str) -> Result<Active> {
     if !valid_slug(slug) {
@@ -367,13 +360,17 @@ pub fn active(db: &Connection) -> Result<Active> {
 pub fn activate(db: &Connection, slug: &str) -> Result<()> {
     activate_checked(db, slug, None)
 }
-fn activate_checked(db: &Connection, slug: &str, expected: Option<&str>) -> Result<()> {
+pub(crate) fn activate_checked(db: &Connection, slug: &str, expected: Option<&str>) -> Result<()> {
     let theme = load(db, slug)?;
     review::check(expected, &theme.revision)?;
     db::set(db, "stylesheet", &theme.slug)
 }
 pub fn catalog(db: &Connection) -> Result<Vec<Value>> {
-    let active = active(db)?.slug;
+    catalog_for(db, false)
+}
+pub(crate) fn catalog_for(db: &Connection, only_active: bool) -> Result<Vec<Value>> {
+    let selected = active(db)?;
+    let active = selected.slug;
     let item = |slug: &str, name: &str, version: &str, author: &str, desc: &str, native: bool| {
         json!({
             "stylesheet":slug,"template":slug,"name":{"raw":name,"rendered":esc(name)},
@@ -395,6 +392,22 @@ pub fn catalog(db: &Connection) -> Result<Vec<Value>> {
             )
         })
         .collect::<Vec<_>>();
+    if only_active {
+        if let Some(p) = selected.source {
+            let mut meta = item(
+                &active,
+                &p.name,
+                &p.version,
+                &p.author,
+                &p.description,
+                false,
+            );
+            meta["wpr_revision"] = json!(selected.revision);
+            return Ok(vec![meta]);
+        }
+        all.retain(|it| it["status"] == "active");
+        return Ok(all);
+    }
     let mut q=db.prepare("SELECT option_name FROM wp_options WHERE option_name GLOB 'wpr_theme:*' ORDER BY option_name")?;
     let mut rows = q.query([])?;
     while let Some(row) = rows.next()? {
@@ -403,14 +416,9 @@ pub fn catalog(db: &Connection) -> Result<Vec<Value>> {
             && let Ok(t) = load(db, slug)
             && let Some(p) = t.source
         {
-            all.push(item(
-                slug,
-                &p.name,
-                &p.version,
-                &p.author,
-                &p.description,
-                false,
-            ))
+            let mut meta = item(slug, &p.name, &p.version, &p.author, &p.description, false);
+            meta["wpr_revision"] = json!(t.revision);
+            all.push(meta);
         }
     }
     Ok(all)
@@ -596,13 +604,35 @@ pub fn command(db: &Connection, args: &[String]) -> Result<()> {
             db::atomic(db, || activate_checked(db, slug, expected))?;
             println!("Active theme: {slug}");
         }
+        [op, slug] if op == "history" => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&history(db, slug)?).map_err(Fault::internal)?
+            );
+        }
+        [op, slug, expect, current, restore, previous]
+            if op == "rollback"
+                && expect == "--expect-revision"
+                && restore == "--restore-revision" =>
+        {
+            history::swap(
+                db,
+                slug,
+                Some(history::Check {
+                    current,
+                    restore: previous,
+                    active: None,
+                }),
+            )?;
+            println!("Restored verified {slug} package.");
+        }
         [op, slug] if op == "rollback" => {
             rollback(db, slug)?;
             println!("Restored previous {slug} package.")
         }
         _ => {
             return Err(Fault::bad(
-                "theme list | check FILE | review FILE | install FILE [--replace] [--expect-revision SHA256] | activate SLUG [--expect-revision SHA256] | rollback SLUG",
+                "theme list | check FILE | review FILE | install FILE [--replace] [--expect-revision SHA256] | activate SLUG [--expect-revision SHA256] | history SLUG | rollback SLUG [--expect-revision SHA256 --restore-revision SHA256]",
             ));
         }
     }

@@ -246,6 +246,13 @@ td button,.photos button {padding:.35rem .55rem;font-size:.85rem}
 .theme-grid .card {justify-items:start}
 .theme-grid .theme-preview {width:100%}
 .theme-grid h2 {margin:0}
+.theme-grid .card {min-width:0;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.theme-history {width:100%;padding-top:1rem;border-top:1px solid var(--rule)}
+.theme-history h3 {font-size:1rem;margin:0 0 .5rem}
+.theme-history dl {margin:0 0 1.3rem}
+.theme-history dt {font-size:.8rem;color:var(--muted);margin-top:.5rem}
+.theme-history dd {margin:0}
+.theme-history code {font: .78rem/1.45 ui-monospace,monospace;overflow-wrap:anywhere}
 @media(max-width:940px){
   .admin {display:block}
   .admin aside {min-height:auto;max-height:none;position:static;display:grid;grid-template-columns:1fr auto;gap:.7rem;padding:1rem}

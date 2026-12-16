@@ -15,6 +15,7 @@ mod post_routes;
 mod post_schema;
 mod search;
 mod selection;
+mod theme_routes;
 pub(crate) mod transport;
 mod user_routes;
 pub(crate) use selection::{Selection, contextual, embedded};
@@ -84,6 +85,10 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
     ) {
         if ep == "block-patterns" {
             crate::blocks::patterns::register(help, &mut routes);
+            continue;
+        }
+        if ep == "themes" {
+            theme_routes::register(c, help, &mut routes);
             continue;
         }
         if ep == "users" {
@@ -241,6 +246,25 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
     c.require(Role::Administrator)?;
     db::atomic(c.db, || {
         let d = &r.body;
+        if d.has("theme_expected_active") {
+            let expected = d.required("theme_expected_active", 48)?;
+            if !d.has("theme") || !crate::themes::valid_slug(expected) {
+                return Err(Fault::bad("Provide a theme and the current stylesheet."));
+            }
+            if expected != crate::themes::active(c.db)?.slug {
+                return Err(Fault::conflict(
+                    "The active theme changed. Review it again.",
+                ));
+            }
+        }
+        let revision = if d.has("theme_revision") {
+            if !d.has("theme") {
+                return Err(Fault::bad("Expected a theme with this revision."));
+            }
+            Some(d.required("theme_revision", 64)?)
+        } else {
+            None
+        };
         for (key, raw) in &d.0 {
             let text = raw.as_str().unwrap_or("");
             match key.as_str() {
@@ -326,7 +350,8 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                 {
                     db::set(c.db, key, text)?
                 }
-                "theme" => crate::themes::activate(c.db, text)?,
+                "theme" => crate::themes::activate_checked(c.db, text, revision)?,
+                "theme_revision" | "theme_expected_active" => {}
                 "category_base" | "tag_base" if raw.is_string() => {
                     db::set(c.db, key, &crate::terms::bases::normalize(key, text)?)?;
                 }
@@ -435,17 +460,6 @@ fn dictionary(c: &Ctx, ep: &str) -> Result<Value> {
     }
     Ok(dict)
 }
-fn themes(c: &Ctx, key: Option<&str>) -> Result<Response> {
-    c.require(Role::Editor)?;
-    let all = crate::themes::catalog(c.db)?;
-    if let Some(key) = key {
-        return Ok(ok(all
-            .into_iter()
-            .find(|item| item["stylesheet"] == key)
-            .ok_or_else(Fault::not_found)?));
-    }
-    Ok(ok(json!(all)))
-}
 pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     let mut response = endpoint(c, r)?;
     transport::pagination(c, r, &mut response)?;
@@ -474,6 +488,9 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     let rest = &parts[1..];
     if ep == "block-patterns" {
         return crate::blocks::patterns::route(c, r, rest);
+    }
+    if ep == "themes" {
+        return theme_routes::route(c, r, rest);
     }
     if ep == "users" {
         return user_routes::route(c, r, rest);
@@ -557,7 +574,6 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
             }
         }
         "search" if rest.is_empty() => search::route(c, r),
-        "themes" if rest.len() <= 1 => themes(c, rest.first().copied()),
         "types" | "statuses" | "taxonomies" if rest.len() <= 1 => {
             let dict = dictionary(c, ep)?;
             let value = if let Some(name) = rest.first() {

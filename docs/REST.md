@@ -34,6 +34,16 @@ Encode brackets in clients that interpret them. Arrays can be supplied as comma-
 
 See [Term collections](REST-TERMS.md) for taxonomy-specific visibility, direct assignments, `hide_empty`, ordered inclusion, parent links and embedding. [Bulk actions](BULK-ADMIN.md) make individual version-checked requests; `DELETE` accepts a `version` precondition for posts and pages.
 
+## Installed themes and the local recovery extension
+
+[Themes](https://developer.wordpress.org/rest-api/reference/themes/) and the pinned [7.2 controller](../wp-includes/rest-api/endpoints/class-wp-rest-themes-controller.php) expose read operations. Under `/wp-json/wp/v2`, administrators can list `GET themes` and select `themes/{stylesheet}`. The collection accepts `status=active`, `status=inactive`, comma-separated and bracket arrays, returns counts in `X-WP-Total` and `X-WP-TotalPages`, and supports `_fields`. Users with the native equivalent of `edit_posts` (contributor or above) can request exactly `?status=active` or the active item. This does not grant access to inactive packages. The native schema remains a subset; arbitrary upstream theme directories and PHP are not supported.
+
+These additions are **local**, not upstream WordPress endpoints:
+
+- In an administrator response, `wpr_revision` identifies the stored custom package (none on built-ins). For a guarded switch, send `{"theme":"fieldnotes","theme_revision":"…","theme_expected_active":"paper"}` to `POST settings`. The two optional checks run in the same transaction as the switch. Omit `theme_revision` for a built-in target.
+- `GET themes/{stylesheet}/wpr-revisions` returns current and previous package metadata and the active flag, not package source or executable assets. A null `previous` means no distinct usable prior package. `invalid_previous` identifies an unreadable or mismatched backup.
+- `POST themes/{stylesheet}/wpr-rollback` accepts only `{"revision":"…","restore_revision":"…","active":true}` with the two stored SHA-256 values and the Boolean from the preceding review. Any mismatch with a still-valid pair is a 409. Read again after a change. There is no GET mutation, install or arbitrary file path. Both recovery endpoints require an interactive administrator session and a valid REST nonce; application passwords cannot access them. See [theme operations](THEMES.md#review-and-restore-a-previous-build).
+
 ## Local oEmbed provider and cards
 
 Public, unprotected posts and pages advertise JSON and XML discovery links. A local consumer can request:

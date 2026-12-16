@@ -277,6 +277,30 @@ INSERT INTO wp_posts(ID,post_author,post_type,post_status,post_password,post_par
     assert.match(await get(root+'&format=xml'),/<title>Guide page<\/title>/);
     await get('/wp-json/wp/v2/block-patterns/patterns',401);
   });
+  const update='ipsum-review-test.wpr.json';
+  writeFileSync(join(cwd,update),JSON.stringify({...input,version:'v2-test',style:input.style+'\n/* review fixture */'}),{flag:'wx'});
+  const newer=report('','theme','review',update);
+  assert.notEqual(newer.revision,review.revision);
+  const replace=['theme','install',update,'--expect-revision',newer.revision,'--replace'];
+  run('',replace);
+  run('',replace); // reinstall must preserve the first version
+  const history=report('','theme','history','ipsum');
+  assert.equal(history.active,true);
+  assert.equal(history.current.revision,newer.revision);
+  assert.equal(history.previous.revision,review.revision);
+  assert.equal(history.previous.placeholders,1);
+  const swap=['theme','rollback','ipsum','--expect-revision',newer.revision,'--restore-revision',review.revision];
+  const both=fingerprint('');
+  run('',[...swap.slice(0,-1),wrong],{reject:true});
+  assert.equal(fingerprint(''),both);
+  run('',swap);
+  const restored=fingerprint('');
+  run('',swap,{reject:true});
+  assert.equal(fingerprint(''),restored);
+  await serve('data',async get=>{
+    assert.ok((await get('/reference/')).includes('/assets/themes/ipsum/'+review.revision+'/theme.js'));
+    await get('/assets/themes/ipsum/'+newer.revision+'/theme.js',404);
+  });
   run('', ['theme','activate','paper']);
   await serve('data',async get=>{
     const page=await get('/reference/');

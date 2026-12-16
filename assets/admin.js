@@ -1165,9 +1165,95 @@
   }
   async function themes(){
     const items=await get('themes');
-    panel.innerHTML=intro('Appearance',link(root+'/','Visit site ↗'))+`<div class="theme-grid">${items.map(t=>`<article class="card"><div class="theme-preview ${e(t.stylesheet)}">Aa</div><h2>${e(t.name.raw)}</h2><p>${e(t.description.raw)}</p><small>${e(t.author.raw)} · ${e(t.version)}</small>
-       ${t.status==='active'?pill('Active'):button('activate:'+t.stylesheet,'Activate')}</article>`).join('')}</div>`;
-    handle(async (_,id)=>{await call('settings',{theme:id});await themes();show('Appearance updated.');});
+    const active=items.find(item=>item.status==='active')?.stylesheet;
+    const reviewed=new Map();
+    const say=(message,fail=false)=>show(t(message),fail,panel.lang);
+    const digest=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
+    const text=key=>e(t(key));
+    const action=(key,id,label)=>button(key+':'+id,t(label));
+    const compare=entry=>`<dl>
+      <dt>${text('Package SHA-256')}</dt><dd><code>${e(entry.revision)}</code></dd>
+      <dt>${text('Browser JS · SHA-256')}</dt><dd><code>${e(entry.browser_script.sha256)}</code></dd>
+      <dt>${text('CSS · SHA-256')}</dt><dd><code>${e(entry.stylesheet.sha256)}</code></dd>
+      <dt>${text('Templates / parts / assets')}</dt><dd>${e(entry.templates)} / ${e(entry.parts)} / ${e(entry.assets)}</dd>
+      <dt>${text('Patterns / placeholder links')}</dt><dd>${e(entry.patterns)} / ${e(entry.placeholders)}</dd>
+      </dl>`;
+    const card=item=>{
+      const id=item.stylesheet;
+      return `<article class="card" aria-labelledby="theme-${e(id)}">
+        <div class="theme-preview ${e(id)}" aria-hidden="true">Aa</div>
+        <h2 id="theme-${e(id)}">${e(item.name.raw)}</h2>
+        <p>${e(item.description.raw)}</p><small>${e(item.author.raw)} · ${e(item.version)}</small>
+        <div class="actions">${item.status==='active'?pill(t('Active')):action('activate',id,'Activate')}
+        ${item.wpr_builtin?'':action('inspect',id,'Review versions')}</div>
+        ${item.wpr_builtin?'':`<section class="theme-history" id="revisions-${e(id)}" tabindex="-1" aria-label="${text('Package history')}" hidden></section>`}
+      </article>`;
+    };
+    panel.innerHTML=intro(t('Appearance'),link(root+'/',t('Visit site ↗')))+`<div class="theme-grid">${items.map(card).join('')}</div>`;
+    let busy=false;
+    handle(async (op,id)=>{
+      const item=items.find(it=>it.stylesheet===id);
+      if(!item||busy)return;
+      busy=true;
+      panel.setAttribute('aria-busy','true');
+      let changed=false;
+      try{
+        const route='themes/'+encodeURIComponent(id)+'/wpr-';
+        if(op==='inspect'&&!item.wpr_builtin){
+          const slot=panel.querySelector('#revisions-'+id);
+          reviewed.delete(id);
+          slot.hidden=true;
+          slot.textContent='';
+          const info=await get(route+'revisions');
+          if(info.stylesheet!==id||info.active!==(id===active)||!digest(info.current?.revision)
+             ||item.wpr_revision!==info.current.revision){
+            say('Theme changed. Reload and review again.',true);return;
+          }
+          const previous=info.previous;
+          const ready=previous&&digest(previous.revision)&&previous.revision!==info.current.revision&&!info.invalid_previous;
+          const revision=(label,entry)=>`<h3>${text(label)} · ${e(entry.name)} ${e(entry.version)}</h3>${compare(entry)}`;
+          slot.innerHTML=revision('Installed',info.current)+(ready?
+             revision('Previous build',previous)+`<p>${text(info.active?'Restoring updates the live site immediately.':'Restoring will not activate this theme.')}</p>`+
+               action('restore',id,'Restore previous build'):
+             `<p>${text(info.invalid_previous?'The saved copy could not be verified.':'No earlier build available.')}</p>`);
+          if(ready)reviewed.set(id,{revision:info.current.revision,restore_revision:previous.revision,active:info.active});
+          slot.hidden=false;
+          slot.focus();
+          return;
+        }
+        if(op==='restore'){
+          const body=reviewed.get(id);
+          if(!body)return;
+          const message=body.active?'Restore this build on the live site now?':'Restore the inactive theme without activating it?';
+          if(!confirm(t(message)+'\n'+id+' · '+body.restore_revision.slice(0,12)))return;
+          reviewed.delete(id);
+          await call(route+'rollback',body);
+        }else if(op==='activate'&&id!==active){
+          if(!active||(!item.wpr_builtin&&!digest(item.wpr_revision))){
+            say('Theme changed. Reload and review again.',true);return;
+          }
+          const body={theme:id,theme_expected_active:active};
+          if(!item.wpr_builtin)body.theme_revision=item.wpr_revision;
+          await call('settings',body);
+        }else{return;}
+        changed=true;
+        await themes();
+        say(op==='restore'?'Previous build restored.':'Appearance updated.');
+      }catch(err){
+        if(changed){
+          panel.onclick=null;
+          say('Change saved. Reload to see the latest version.',true);
+        }else if(err.status===409){
+          reviewed.clear();
+          say('Theme changed. Reload and review again.',true);
+        }else{
+          say('Could not verify the operation. Reload and check the installed build.',true);
+        }
+      }finally{
+        busy=false;
+        panel.setAttribute('aria-busy','false');
+      }
+    });
   }
   async function designImports(){
     const {data,count,pages}=await call(url('site-design-imports',{per_page:20,page:params.get('paged')||1}));

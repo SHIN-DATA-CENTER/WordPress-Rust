@@ -41,6 +41,19 @@ The revision identifies this build's **normalized package** (including CSS, JS a
 
 Both optional guards reject a different revision before changing installed data or the active selection. Installation does not activate a new theme. **Replacing the active theme immediately updates its live package**, so test separately first. Replacing still requires `--replace` even when passing a digest. Built-in Paper and Midnight have no package revision; switch back with `theme activate paper`.
 
+## Review and restore a previous build
+
+Under **Appearance → Review versions**, a site administrator with an interactive session can compare the two installed builds without running a theme module. The cards show version labels, full package and JS/CSS hashes, template/part/asset counts and placeholder links. Compare those hashes with the trusted source review. The browser cannot install or upload a package. Selecting a custom theme pins its reviewed revision; changing the selected theme in another window forces a refresh.
+
+**Restore previous build** asks for confirmation. It swaps the two packages in this site only. Restoring an active package updates the live site immediately; restoring an inactive one does not activate it. The swap requires both exact revisions and the active/inactive state shown at review time. Repeating an old request cannot toggle the builds back. The previous package is not an audit log or a backup: the next distinct replacement overwrites it, while reinstalling identical bytes preserves it. Use a separate backup before a cutover. This does not restore edited templates, settings or articles.
+
+```text
+wordpress-rust theme history fieldnotes
+wordpress-rust theme rollback fieldnotes --expect-revision CURRENT_SHA256 --restore-revision PREVIOUS_SHA256
+```
+
+Read `current.revision` and `previous.revision` from the history JSON. These digests cover the bytes stored by the installing build, the same identity used in active asset URLs. The additional `normalized_revision` identifies the package as normalized by the currently running build and can differ after a format upgrade. The CLI guard compares both stored revisions, regardless of activation state. Legacy `theme rollback SLUG` remains a local recovery path if the installed package is malformed and the saved one is valid; verify the backup first. Invalid backups cannot be restored. Built-in themes have neither package nor history.
+
 ## Build a new theme
 
 Use a recent supported Node.js version (tested with 26) on the development machine, not a web upload. The pinned package lock installs TypeScript 6.0.3; avoid unreviewed hooks. See [TypeScript compiler options](https://www.typescriptlang.org/docs/handbook/compiler-options.html).

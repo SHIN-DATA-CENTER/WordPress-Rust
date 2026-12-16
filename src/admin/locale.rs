@@ -44,6 +44,83 @@ impl Locale {
 // Settings navigation destination and the Administration landmark must not
 // be confused with a page title or status notification.
 const JAPANESE: &[(&str, &str, &str)] = &[
+    ("themes", "Appearance", "外観"),
+    ("themes", "Visit site ↗", "サイトを表示 ↗"),
+    ("themes", "Active", "有効"),
+    ("themes", "Activate", "有効化"),
+    ("themes", "Review versions", "バージョンを確認"),
+    ("themes", "Package history", "パッケージ履歴"),
+    ("themes", "Package SHA-256", "パッケージの SHA-256"),
+    (
+        "themes",
+        "Browser JS · SHA-256",
+        "ブラウザー用 JS の SHA-256",
+    ),
+    ("themes", "CSS · SHA-256", "CSS の SHA-256"),
+    (
+        "themes",
+        "Templates / parts / assets",
+        "テンプレート / パーツ / 素材",
+    ),
+    (
+        "themes",
+        "Patterns / placeholder links",
+        "パターン / 仮のリンク",
+    ),
+    (
+        "themes",
+        "Theme changed. Reload and review again.",
+        "テーマが変更されました。再読み込みして改めて確認してください。",
+    ),
+    ("themes", "Installed", "インストール済み"),
+    ("themes", "Previous build", "前のバージョン"),
+    (
+        "themes",
+        "Restoring updates the live site immediately.",
+        "復元すると公開サイトにすぐ反映されます。",
+    ),
+    (
+        "themes",
+        "Restoring will not activate this theme.",
+        "復元してもこのテーマは有効になりません。",
+    ),
+    ("themes", "Restore previous build", "前のバージョンに戻す"),
+    (
+        "themes",
+        "The saved copy could not be verified.",
+        "保存したバージョンを検証できませんでした。",
+    ),
+    (
+        "themes",
+        "No earlier build available.",
+        "以前のバージョンはありません。",
+    ),
+    (
+        "themes",
+        "Restore this build on the live site now?",
+        "今すぐこのバージョンに戻し、公開サイトに反映しますか？",
+    ),
+    (
+        "themes",
+        "Restore the inactive theme without activating it?",
+        "このテーマを無効のまま、前のバージョンに戻しますか？",
+    ),
+    (
+        "themes",
+        "Previous build restored.",
+        "前のバージョンに戻しました。",
+    ),
+    ("themes", "Appearance updated.", "外観を更新しました。"),
+    (
+        "themes",
+        "Change saved. Reload to see the latest version.",
+        "保存しました。再読み込みして最新の状態を確認してください。",
+    ),
+    (
+        "themes",
+        "Could not verify the operation. Reload and check the installed build.",
+        "結果を確認できませんでした。再読み込みしてバージョンをご確認ください。",
+    ),
     ("access", "Set up your site", "サイトのセットアップ"),
     ("access", "Setup key", "セットアップキー"),
     ("access", "Site title", "サイトのタイトル"),
