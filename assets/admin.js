@@ -969,7 +969,8 @@
       ${menu ? menuTools() : canPublish ? imageTools() : ''}
       ${menu?'':`<div class="card" data-block-outline hidden>
         <label>Document blocks<select data-outline-index></select></label>
-        <div class="actions">${button('outline-select','Select in source')}${button('outline-visual','Edit this block visually')}</div>
+        <div class="actions">${button('outline-select','Select in source')}${button('outline-visual','Edit this block visually')}${button('outline-up','Move up')}${button('outline-down','Move down')}</div>
+        <small data-outline-status role="status"></small>
         <small>Only supported blocks can open visually. The rest of your source stays intact. Save still saves the whole document.</small>
       </div>`}
       <div class="wpr-editor" hidden></div>
@@ -1038,6 +1039,24 @@
     let loadingPattern=false, outline;
     const chooser=form.querySelector('[data-block-outline]');
     const area=form.querySelector('textarea[name="content"]');
+    function showOutline(selected=0){
+      chooser.hidden=true;
+      outline=window.wprOutline(area);
+      const index=chooser.querySelector('[data-outline-index]');
+      index.innerHTML=outline.labels.map((label,i)=>option(i,label,selected)).join('');
+      const update=()=>{
+        if(chooser.hidden||!outline)return;
+        const up=chooser.querySelector('[data-action="outline-up"]'),down=chooser.querySelector('[data-action="outline-down"]');
+        up.disabled=!outline.canMove(index.selectedIndex,-1);
+        down.disabled=!outline.canMove(index.selectedIndex,1);
+        chooser.querySelector('[data-outline-status]').textContent=up.disabled&&down.disabled
+          ? 'No unlocked adjacent content block at this level.' : 'Move swaps adjacent blocks without saving.';
+      };
+      index.onchange=()=>act(update);
+      chooser.hidden=false;
+      update();
+      index.focus();
+    }
     if(chooser) form.addEventListener('input',event=>{
       if(event.target===area){chooser.hidden=true;outline=undefined;}
     });
@@ -1051,12 +1070,13 @@
         sourceMode();
         await loadEditor();
         if(panel.querySelector('#editor')!==form||form.dataset.busy||unmount)return;
-        chooser.hidden=true;
-        outline=window.wprOutline(area);
-        const index=chooser.querySelector('[data-outline-index]');
-        index.innerHTML=outline.labels.map((label,i)=>option(i,label,0)).join('');
-        chooser.hidden=false;
-        index.focus();
+        return showOutline();
+      }
+      if((op==='outline-up'||op==='outline-down')&&outline&&chooser&&!chooser.hidden){
+        const at=chooser.querySelector('[data-outline-index]').selectedIndex;
+        const moved=outline.move(at,op==='outline-up'?-1:1);
+        showOutline(moved);
+        show('Moved '+outline.labels[moved]+'. Save to keep this order.');
         return;
       }
       if((op==='outline-select'||op==='outline-visual')&&outline&&chooser&&!chooser.hidden){

@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import { Script } from 'node:vm';
+import { parseDocument } from './pinned-parser.mjs';
+
+const outline = new Script(readFileSync(new URL('../assets/block-focus.js', import.meta.url), 'utf8'));
 
 const admin = new Script(readFileSync(new URL('../assets/admin.js', import.meta.url), 'utf8'));
 async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', starters = [], savedPatterns=[], selectedPattern, extensionBlocks=[], registeredBlock, patternMode, defaultFormat, postFormat, notes, recoveredNotes, blockedNotes=false, secure=true } = {}) {
@@ -24,6 +27,15 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
   if(templates.length || template) values.template=template;
   const fields = Object.fromEntries(Object.entries(values).map(([name,value])=>[name,{value}]));
   const save = { focus(){ this.focused=true; } };
+  const list={
+    set innerHTML(value) {this.selectedIndex=Number(/<option value="(\d+)" selected>/.exec(value)[1]);},
+    focus(){this.focused=true;}
+  };
+  const up={},down={},info={};
+  const chooser={hidden:true,querySelector:sel=>({
+    '[data-outline-index]':list,'[data-action="outline-up"]':up,
+    '[data-action="outline-down"]':down,'[data-outline-status]':info
+  })[sel]};
   Object.assign(fields.content,{selectionStart:4,selectionEnd:4,focus(){this.focused=true;},
     setSelectionRange(start,end){this.selectionStart=start;this.selectionEnd=end;},
     dispatchEvent(event){panel.form.dispatchEvent(event);}});
@@ -32,7 +44,8 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
       this.html=html;
       this.form=Object.assign(new EventTarget(), {
         dataset:{}, elements:{namedItem:name=>fields[name]}, submits:0,
-        querySelector:sel=>sel==='[data-image-picker]'?{querySelector:()=>new EventTarget()}:
+        querySelector:sel=>sel==='[data-block-outline]'?chooser:sel==='textarea[name="content"]'?fields.content:
+          sel==='[data-image-picker]'?{querySelector:()=>new EventTarget()}:
           sel==='#extension-block'?{value:extensionBlocks[0]?.name}:
           sel==='#copy-pattern'?{value:String(savedPatterns.find(p=>p.wp_pattern_sync_status==='unsynced')?.id)}:
           sel==='#insert-source'?{value:String(savedPatterns.find(p=>p.wp_pattern_sync_status!=='unsynced')?.id)}:
@@ -81,7 +94,15 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
   }
   let sequence=0;
   const crypto=secure?{randomUUID:()=> '0401556f-71aa-42dd-bd8b-'+String(++sequence).padStart(12,'0')}:undefined;
-  admin.runInNewContext({document,window:new EventTarget(),fetch,FormData,File:class {},URLSearchParams,Event,crypto,confirm:()=>true,
+  const window=Object.assign(new EventTarget(),{wp:{blockSerializationDefaultParser:{parse:parseDocument}}});
+  document.head={append(css,script){
+    assert.ok(css.href.endsWith('editor.css'));
+    assert.ok(script.src.endsWith('editor.js'));
+    outline.runInNewContext({window,Event},{timeout:1500,contextCodeGeneration:{strings:false,wasm:false}});
+    window.wprMount=()=>{};
+    script.onload();
+  }};
+  admin.runInNewContext({document,window,fetch,FormData,File:class {},URLSearchParams,Event,crypto,confirm:()=>true,
     location:{search:isPattern?'?post=42&post_type=wp_block':existing ? '?post=42' : ''},history:{replaceState(){}},setInterval:()=>1,clearInterval(){}});
   await flush();
   assert.match(panel.html,/data-save aria-keyshortcuts="Control\+S Meta\+S"/);
@@ -94,8 +115,47 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     return event.defaultPrevented;
   };
   const act=async action=>{panel.onclick({target:{closest:()=>({dataset:{action}})}});await flush();};
-  return {form,edit,key,fields,writes,notice,save,panel,previews,act,noteFields};
+  return {form,edit,key,fields,writes,notice,save,panel,previews,act,noteFields,chooser,list,up,down,info};
 }
+
+test('browse blocks selects the post-move row, announces state and waits for an explicit save',async()=>{
+  const ui=await editor();
+  const a='<!-- wp:paragraph --><p>One</p><!-- /wp:paragraph -->';
+  const b='<!-- wp:heading --><h2>Two</h2><!-- /wp:heading -->';
+  const tail='\n<!-- wp:example/opaque /-->';
+  ui.fields.content.value=a+'\n\n'+b+tail;
+  ui.edit();
+  await ui.act('outline');
+  assert.match(ui.panel.html,/data-outline-status role="status"/);
+  assert.equal(ui.chooser.hidden,false,ui.notice.textContent);
+  assert.equal(ui.list.focused,true);
+  assert.equal(ui.list.selectedIndex,0);
+  assert.equal(ui.up.disabled,true);
+  assert.equal(ui.down.disabled,false);
+  ui.list.selectedIndex=2;
+  ui.list.onchange();
+  assert.equal(ui.up.disabled,true);
+  assert.equal(ui.down.disabled,true);
+  assert.match(ui.info.textContent,/No unlocked/);
+  ui.list.selectedIndex=0;
+  ui.list.onchange();
+  await ui.act('outline-down');
+  assert.equal(ui.list.selectedIndex,1);
+  assert.equal(ui.fields.content.value,b+'\n\n'+a+tail);
+  assert.equal(ui.down.disabled,true);
+  assert.equal(ui.up.disabled,false);
+  assert.match(ui.notice.textContent,/Moved 2\. core\/paragraph/);
+  await ui.act('outline-up');
+  assert.equal(ui.list.selectedIndex,0);
+  assert.equal(ui.fields.content.value,a+'\n\n'+b+tail);
+  await ui.act('outline-down');
+  assert.equal(ui.writes.length,0);
+  assert.equal(ui.key(),true);
+  await flush();
+  assert.equal(ui.writes.length,1);
+  assert.equal(ui.writes[0].body.content,b+'\n\n'+a+tail);
+  assert.equal(ui.writes[0].body.status,'draft');
+});
 
 test('starter patterns insert an editable copy without an implicit save',async()=>{
   const content='<!-- wp:query --><!-- wp:post-template /--><!-- /wp:query -->';

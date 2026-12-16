@@ -121,3 +121,114 @@ test('the optional Gutenberg adapter commits a single valid selection, never a w
   assert.throws(()=>editor.type(editor.props),/unsupported/);
   assert.equal(area.events.length,1);
 });
+
+const article = '<!-- wp:paragraph --><p>Forest 🌳</p><!-- /wp:paragraph -->';
+const title = '<!-- wp:heading --><h2>Trail</h2><!-- /wp:heading -->';
+const group = (body,attrs={})=>'<!-- wp:group '+JSON.stringify(attrs)+' -->\n<div>'+body+'</div>\n<!-- /wp:group -->';
+test('moving a complete subtree uses adjacent sibling offsets, not flat row numbers',()=>{
+  const subtree=group(title+'\n'+article);
+  const outside='<!-- keep -->\n';
+  const gap='\n\t  \n';
+  const source=outside+article+gap+subtree+outside;
+  const area=input(source);
+  const first=window.wprOutline(area);
+  assert.equal(first.canMove(0,-1),false);
+  assert.equal(first.canMove(0,1),true);
+  assert.equal(first.canMove(1,1),false);
+  assert.equal(first.canMove(2,-1),false);
+  assert.equal(first.canMove(2,1),true);
+  const moved=first.move(0,1);
+  assert.equal(moved,3);
+  assert.equal(area.value,outside+subtree+gap+article+outside);
+  assert.throws(()=>first.move(0,1),/source changed/);
+  assert.throws(()=>first.canMove(0,1),/source changed/);
+  const second=window.wprOutline(area);
+  second.select(moved);
+  assert.equal(area.selection,article);
+  assert.equal(second.move(moved,-1),0);
+  assert.equal(area.value,source);
+  assert.equal(window.wprOutline(area).move(2,1),3);
+  assert.equal(area.value,source.replace(subtree,group(article+'\n'+title)));
+  assert.deepEqual(area.events,Array(3).fill({kind:'input',bubbles:true}));
+});
+
+test('locked, contextual, opaque and noncontiguous boundaries refuse moves without events',()=>{
+  for(const locked of [true,1,'false',null]){
+    const blocked=article.replace('paragraph -->','paragraph '+JSON.stringify({lock:{move:locked}})+' -->');
+    for(const doc of [blocked+title,title+blocked]){
+      const area=input(doc), list=window.wprOutline(area);
+      assert.equal(list.canMove(0,1),false);
+      assert.equal(list.canMove(1,-1),false);
+      assert.throws(()=>list.move(0,1),/cannot be moved/);
+      assert.equal(area.value,doc);
+      assert.equal(area.events.length,0);
+    }
+  }
+  for(const [doc,index] of [
+    [group(title+article,{templateLock:'all'}),1],
+    [group(group(title+article),{templateLock:'contentOnly'}),2],
+    [group(title+article,{templateLock:true}),1],
+    ['<!-- wp:post-template -->'+title+article+'<!-- /wp:post-template -->',1],
+    ['<!-- wp:columns -->'+title+article+'<!-- /wp:columns -->',1],
+    [article+'<!-- wp:example/unknown /-->'+title,0],
+    [article+'<!-- wp:nextpage /-->'+title,0],
+    [article+'<!-- keep between -->'+title,0],[article+'<hr/>'+title,0],
+    [article+'more'+title,0],[article+title,1]
+  ]){
+    const area=input(doc), list=window.wprOutline(area);
+    assert.equal(list.canMove(index,1),false);
+    assert.equal(list.canMove(index,0),false);
+    assert.equal(list.canMove(index,-2),false);
+    assert.throws(()=>list.move(index,1),/cannot be moved/);
+    assert.equal(area.value,doc);
+    assert.equal(area.events.length,0);
+  }
+  const lock=article.replace('paragraph -->','paragraph {"lock":{"move":false,"remove":true}} -->');
+  const area=input(group(title+lock,{templateLock:'insert'}));
+  assert.equal(window.wprOutline(area).move(1,1),2);
+  assert.equal(area.value,group(lock+title,{templateLock:'insert'}));
+});
+
+test('fixed-layout siblings swap within the same parent only',()=>{
+  for(const [outer,inner] of [['list','list-item'],['buttons','button'],['columns','column'],['gallery','image']]){
+    const a=`<!-- wp:${inner} {"metadata":{"name":"A"}} /-->`;
+    const b=`<!-- wp:${inner} {"metadata":{"name":"B"}} /-->`;
+    const boxed=(x,y)=>`<!-- wp:${outer} -->\n${x}\n${y}\n<!-- /wp:${outer} -->`;
+    const area=input(boxed(a,b)+boxed(a,b));
+    const list=window.wprOutline(area);
+    assert.equal(list.canMove(2,1),false);
+    assert.equal(list.canMove(4,-1),false);
+    assert.equal(list.move(5,-1),4);
+    assert.equal(area.value,boxed(a,b)+boxed(b,a));
+  }
+});
+
+test('saved-shape cases cover the entire distribution and preserve every unedited parser subtree',()=>{
+  const samples=JSON.parse(read('./fixtures/editor-cases-72.json'));
+  const names=new Set();
+  const walk=nodes=>nodes.flatMap(node=>{
+    if(!node.blockName)return [];
+    names.add(node.blockName);
+    return [node.blockName,...walk(node.innerBlocks)];
+  });
+  for(const [key,doc] of Object.entries(samples)){
+    const parsed=parseDocument(doc);
+    const blocks=walk(parsed);
+    const area=input(doc), list=window.wprOutline(area);
+    assert.equal(list.labels.length,blocks.length,key);
+    for(const [i,name] of blocks.entries()){
+      list.select(i);
+      const slice=parseDocument(area.selection);
+      assert.equal(slice.length,1,key);
+      assert.equal(slice[0].blockName,name,key);
+    }
+    const focus=list.focus(0);
+    focus.commit(focus.read().replace('Edit this paragraph.','編集中 🏔'));
+    assert.equal(area.value,doc.replace('Edit this paragraph.','編集中 🏔'),key);
+    assert.deepEqual(parseDocument(area.value).slice(1),parsed.slice(1),key);
+  }
+  const expected=new Set([...source.matchAll(/<!-- wp:([a-z-]+) \{"metadata":\{"name":"Probe /g)].map(m=>'core/'+m[1]));
+  assert.equal(expected.size,115);
+  assert.equal(names.delete('example/trail-badge'),true);
+  assert.deepEqual(names,expected);
+});

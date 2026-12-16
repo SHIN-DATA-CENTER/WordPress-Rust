@@ -120,3 +120,88 @@ async fn raw_syntax_survives_working_copy_revision_and_reopen_for_the_entire_pin
     assert_eq!(restored["content"]["raw"], SOURCE);
     assert_eq!(restored["status"], "draft");
 }
+
+#[tokio::test]
+async fn structured_cases_preserve_inner_markup_and_revisions_after_server_restart() {
+    let cases: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(include_str!("fixtures/editor-cases-72.json")).unwrap();
+    assert_eq!(cases.len(), 18);
+    let mut site = Site::new(true);
+    let admin = site.admin().await;
+    let mut batch = Vec::new();
+    let mut present = BTreeSet::new();
+    for (title, source) in &cases {
+        for rest in source.split("<!-- wp:").skip(1) {
+            let name = rest.split_ascii_whitespace().next().unwrap();
+            if !name.contains('/') {
+                present.insert(format!("core/{name}"));
+            }
+        }
+        let draft = site
+            .api(
+                &admin,
+                "POST",
+                "posts",
+                json!({"title":title,"content":source,"status":"draft"}),
+            )
+            .await
+            .expect(201)
+            .json();
+        assert_eq!(draft["content"]["raw"], *source, "{title}");
+        let item = format!("posts/{}", draft["id"]);
+        let edited = source.replacen("Edit this paragraph.", "編集中 🏔", 1);
+        assert_ne!(*source, edited);
+        let saved = site
+            .api(
+                &admin,
+                "POST",
+                &item,
+                json!({"version":draft["version"],"content":edited}),
+            )
+            .await
+            .expect(200)
+            .json();
+        assert_eq!(saved["content"]["raw"], edited, "{title}");
+        batch.push((title, source, item, edited, saved["version"].clone()));
+    }
+    let kinds = site
+        .api(&admin, "GET", "block-types/core?_fields=name", Value::Null)
+        .await
+        .expect(200)
+        .json();
+    let expected = kinds
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap().to_owned())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(present.len(), 115);
+    assert_eq!(present, expected);
+    site.reset_server();
+    for (title, source, item, edited, version) in batch {
+        site.api(&Client::default(), "GET", &item, Value::Null)
+            .await
+            .expect(404);
+        let reopened = site
+            .api(&admin, "GET", &format!("{item}?context=edit"), Value::Null)
+            .await
+            .expect(200)
+            .json();
+        assert_eq!(reopened["content"]["raw"], edited, "{title}");
+        assert_eq!(reopened["version"], version);
+        let revisions = site
+            .api(&admin, "GET", &format!("{item}/revisions"), Value::Null)
+            .await
+            .expect(200)
+            .json();
+        assert_eq!(revisions[0]["content"]["raw"], *source, "{title}");
+        let restore = format!("{item}/revisions/{}/restore", revisions[0]["id"]);
+        let restored = site
+            .api(&admin, "POST", &restore, json!({"version":version}))
+            .await
+            .expect(200)
+            .json();
+        assert_eq!(restored["content"]["raw"], *source, "{title}");
+        assert_eq!(restored["status"], "draft");
+    }
+}

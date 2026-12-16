@@ -3,6 +3,28 @@
   'use strict';
   const fail = () => { throw new Error('Ambiguous block boundaries. Use the source editor instead.'); };
   const stale = () => { throw new Error('The source changed. Open the block list again.'); };
+  // Reorder complete, recognized content siblings only. Do not transplant a
+  // child out of its parent, cross raw markup, or reserialize either subtree.
+  const content = new Set(('paragraph heading quote pullquote list code preformatted verse separator spacer details table '+
+    'group columns buttons image gallery cover media-text audio video file embed').split(' ').map(name=>'core/'+name));
+  const parentTypes = new Set(['core/group','core/column','core/quote','core/details','core/cover','core/media-text']);
+  const fixed = new Map([['core/columns','core/column'],['core/buttons','core/button'],
+    ['core/list','core/list-item'],['core/gallery','core/image']]);
+  const allowed = entry => {
+    const parent = entry.parent;
+    const type = fixed.get(parent?.name);
+    if (type ? entry.name !== type : !content.has(entry.name) || (parent && !parentTypes.has(parent.name))) return false;
+    const lock = entry.attrs.lock;
+    if (lock !== undefined && (!lock || Array.isArray(lock) || typeof lock !== 'object' ||
+        (Object.hasOwn(lock,'move') && lock.move !== false))) return false;
+    for(let p=parent;p;p=p.parent){
+      const mode=p.attrs.templateLock;
+      if (mode !== undefined && mode !== false && mode !== 'insert') return false;
+      // Contextual containers may attach meaning to a particular child position.
+      if(!parentTypes.has(p.name) && !fixed.has(p.name)) return false;
+    }
+    return true;
+  };
   function outline(source) {
     if (source.length > 4 * 1024 * 1024) fail();
     const entries = [], stack = [];
@@ -31,7 +53,7 @@
           catch { fail(); }
         }
         if (entries.length >= 4096 || stack.length >= 64) fail();
-        const item = {name, start, depth:stack.length, end:position};
+        const item = {name, start, depth:stack.length, end:position, parent:stack.at(-1)};
         entries.push(item);
         if (!single) stack.push(item);
       }
@@ -45,6 +67,7 @@
         if (!node.blockName) continue;
         const entry = entries[count++];
         if (!entry || entry.name !== node.blockName || depth !== entry.depth || !node.attrs) fail();
+        entry.attrs=node.attrs;
         compare(node.innerBlocks,depth+1);
       }
     };
@@ -63,7 +86,36 @@
       if (!Number.isInteger(index) || !item) fail();
       return item;
     }
+    function swap(index,step){
+      const from=region(index);
+      if((step!==-1 && step!==1) || !allowed(from)) return null;
+      const siblings=entries.filter(e=>e.parent===from.parent);
+      const to=siblings[siblings.indexOf(from)+step];
+      if(!to || !allowed(to)) return null;
+      const [a,b]=step===1 ? [from,to] : [to,from];
+      const gap=snapshot.slice(a.end,b.start);
+      if(!/^[ \n\r\f\t]*$/.test(gap)) return null;
+      return {a,b,gap};
+    }
     return {
+      canMove:(index,step)=>!!swap(index,step),
+      move(index,step){
+        const pair=swap(index,step);
+        if(!pair) throw new Error('These blocks cannot be moved together. Check their position and locks.');
+        const {a,b,gap}=pair;
+        const left=snapshot.slice(a.start,a.end),right=snapshot.slice(b.start,b.end);
+        const next=snapshot.slice(0,a.start)+right+gap+left+snapshot.slice(b.end);
+        const offset=step===1 ? a.start+right.length+gap.length : a.start;
+        const after=outline(next);
+        const moved=after.findIndex(entry=>entry.start===offset);
+        if(after.length!==entries.length || moved===-1 || after[moved].name!==entries[index].name ||
+            after[moved].depth!==entries[index].depth) fail();
+        if(next!==snapshot){
+          area.value=next;
+          area.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+        return moved;
+      },
       labels:entries.map(({name,depth},i) => (i+1)+'. '+('› '.repeat(depth))+name),
       select(index) {
         const {start,end} = region(index);
