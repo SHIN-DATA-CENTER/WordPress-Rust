@@ -2,6 +2,8 @@
 
 This Rust implementation targets the [WordPress REST API](https://developer.wordpress.org/rest-api/) and the controllers in the pinned 7.2 snapshot. It does not proxy requests to a PHP server. Start with a disposable installation and the [authentication guide](OPERATIONS.md#http-and-rest). Credentials, passwords and nonces belong in private headers or forms, not URLs.
 
+[Controller probes](REST-CONTROLLERS.md) track one selected read per pinned endpoint controller file, including explicit gaps. They do not establish full method, schema, permission or PHP parity.
+
 ## Root and namespace indexes
 
 The [pinned 7.2 REST server](../wp-includes/rest-api/class-wp-rest-server.php) defines entry points at `/wp-json/`, `/wp-json/wp/v2` and `/wp-json/oembed/1.0`. Use GET for metadata, HEAD for status and OPTIONS to describe the index itself. Namespace responses include their own route and an `up` link to the root of the same site. For example:
