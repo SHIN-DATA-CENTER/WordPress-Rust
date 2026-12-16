@@ -432,6 +432,23 @@ fn selected_term(c: &Ctx, input: &Data) -> Result<Option<terms::Term>> {
         .ok_or_else(Fault::not_found)
 }
 
+fn search_order(q: &mut Data, input: &Data) {
+    if q.text("search", "").trim().is_empty() {
+        return;
+    }
+    let by = match input.text("orderby", "") {
+        "ID" | "id" => "id",
+        "date" => "date",
+        "modified" => "modified",
+        "title" => "title",
+        _ => "relevance",
+    };
+    q.set("orderby", by);
+    if input.text("order", "").eq_ignore_ascii_case("asc") {
+        q.set("order", "asc");
+    }
+}
+
 fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
     let mut q = Data::default();
     q.set("per_page", c.opt("posts_per_page", "10")?);
@@ -449,6 +466,7 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
     }
     if path.is_empty() {
         if let Some(label) = dates::from_query(c, &r.q, &mut q)? {
+            search_order(&mut q, &r.q);
             return archive(c, &q, &label, "post", "/", "date", None);
         }
         if r.q.has("post_format") {
@@ -467,6 +485,7 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
             if !r.q.has("p") && !r.q.has("page_id") {
                 if r.q.has("s") {
                     q.set("search", r.q.text("s", ""));
+                    search_order(&mut q, &r.q);
                 }
                 q.set("post_type", kind);
                 let title = c.registry.types.get(kind).map_or(kind, String::as_str);
@@ -484,6 +503,7 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
         if r.q.has("s") {
             let s = r.q.text("s", "");
             q.set("search", s);
+            search_order(&mut q, &r.q);
             return archive(c, &q, &format!("Search: {s}"), "any", "/", "search", None);
         }
         if r.q.has("pagename") {

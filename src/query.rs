@@ -70,12 +70,24 @@ impl Filter {
         }
         Ok(format!("{sort} END ASC,{col} ASC"))
     }
+    pub(crate) fn search_posts(&mut self, needle: &str, columns: &[&str]) -> Result<()> {
+        if needle.len() > 500 || needle.contains('\0') {
+            return Err(Fault::bad("Invalid search query."));
+        }
+        if !needle.is_empty() {
+            // Static allowlist in posts::filters, including only the built-in
+            // filename subquery for attachment requests without search_columns.
+            self.one(
+                &format!("wpr_post_matches(?,{})", columns.join(",")),
+                needle.to_owned(),
+            );
+        }
+        Ok(())
+    }
     pub(crate) fn relevance(&mut self, text: &str, dir: &str) -> String {
-        let key = search::key(text);
-        self.order_args
-            .extend([Value::Text(key.clone()), Value::Text(key)]);
+        self.order_args.push(Value::Text(text.to_owned()));
         format!(
-            "CASE WHEN instr(wpr_search_key(post_title),?)>0 THEN 2 WHEN instr(wpr_search_key(post_excerpt),?)>0 THEN 1 ELSE 0 END {dir},post_date DESC,ID DESC"
+            "wpr_post_rank(?,post_title,post_excerpt,post_content) DESC,post_date {dir},ID {dir}"
         )
     }
     pub fn ids(&mut self, q: &Data, col: &str) -> Result<()> {

@@ -48,6 +48,9 @@ pub(super) fn route(c: &Ctx, r: &Http) -> Result<Response> {
         "post" => {
             let kinds = subtypes(query, c.registry.public_types())?;
             q.set("subtype", json!(kinds));
+            if !q.text("search", "").trim().is_empty() {
+                q.set("orderby", "relevance");
+            }
             let (total, items) = posts::listing_preview(c, "any", &q)?;
             let mut hits = Vec::with_capacity(items.len());
             for p in items {

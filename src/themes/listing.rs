@@ -137,6 +137,13 @@ impl Listing {
         }
         if q.has("search") {
             params.append_pair("s", q.text("search", ""));
+            let by = q.text("orderby", "relevance");
+            if by != "relevance" {
+                params.append_pair("orderby", by);
+            }
+            if q.text("order", "") == "asc" {
+                params.append_pair("order", "asc");
+            }
         }
         let mut suffix = params.finish();
         if !suffix.is_empty() {
