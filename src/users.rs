@@ -1,4 +1,5 @@
 pub(crate) mod collection;
+pub mod privacy;
 mod profile;
 use crate::{
     auth::{self, Role},

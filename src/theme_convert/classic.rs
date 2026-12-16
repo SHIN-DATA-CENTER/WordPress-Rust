@@ -155,6 +155,9 @@ fn skeleton(html: &str) -> Result<String> {
     if before.contains("{{sidebar}}") {
         out.push_str("{{sidebar}}");
     }
+    if before.contains("{{privacyPolicyLink}}") {
+        out.push_str("{{privacyPolicyLink}}");
+    }
     if before.contains("{{searchForm}}") {
         out.push_str("{{searchForm}}");
     }
@@ -174,6 +177,9 @@ fn skeleton(html: &str) -> Result<String> {
     }
     if after.contains("{{sidebar}}") {
         out.push_str("{{sidebar}}");
+    }
+    if after.contains("{{privacyPolicyLink}}") {
+        out.push_str("{{privacyPolicyLink}}");
     }
     if after.contains("{{searchForm}}") {
         out.push_str("{{searchForm}}");
@@ -303,6 +309,9 @@ impl Analyzer {
                 "get_search_form" if args.is_empty() => {
                     output.html.push_str("{{searchForm}}");
                     self.limit("get_search_form() uses the site-scoped native search form; custom searchform.php and filters are not executed.");
+                }
+                "the_privacy_policy_link" if args.is_empty() => {
+                    output.html.push_str("{{privacyPolicyLink}}")
                 }
                 "the_custom_logo" if args.is_empty() => output.html.push_str("{{siteLogo}}"),
                 "twentyfourteen_list_authors"

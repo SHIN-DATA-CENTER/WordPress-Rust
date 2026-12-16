@@ -36,6 +36,7 @@ const SLOTS: &[&str] = &[
     "searchForm",
     "sidebar",
     "loginOut",
+    "privacyPolicyLink",
     "siteLink",
     "siteLogo",
     "siteLogoImage",
@@ -91,6 +92,7 @@ pub struct Fragments<'a> {
     pub navigation: &'a str,
     pub search_form: &'a str,
     pub account_link: &'a str,
+    pub policy_link: &'a str,
     pub site_link: &'a str,
     pub site_logo: &'a str,
     pub site_logo_image: &'a str,
@@ -490,12 +492,19 @@ impl Active {
         } else {
             String::new()
         };
+        let native_footer =
+            if !f.policy_link.is_empty() && template.contains("{{privacyPolicyLink}}") {
+                f.footer.replacen(f.policy_link, "", 1)
+            } else {
+                f.footer.to_owned()
+            };
         let fill = |key: &str| match key {
             "header" => f.header.into(),
             "navigation" => f.navigation.into(),
             "searchForm" => f.search_form.into(),
             "sidebar" => sidebar.clone(),
             "loginOut" => f.account_link.into(),
+            "privacyPolicyLink" => f.policy_link.into(),
             "content" => generated.as_deref().unwrap_or(f.content).into(),
             // A converted 404 can already have a search inside its main
             // region. Do not add the same form in the native fallback footer.
@@ -504,9 +513,9 @@ impl Active {
                     || matches!(body, Some(generated::Body::MissingPage {})))
                     && template.contains("{{searchForm}}") =>
             {
-                f.footer.replacen(f.search_form, "", 1)
+                native_footer.replacen(f.search_form, "", 1)
             }
-            "footer" => f.footer.into(),
+            "footer" => native_footer.clone(),
             "siteLink" => f.site_link.into(),
             "siteLogo" => f.site_logo.into(),
             "siteLogoImage" => f.site_logo_image.into(),

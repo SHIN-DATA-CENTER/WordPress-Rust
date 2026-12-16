@@ -666,6 +666,11 @@ const JAPANESE: &[(&str, &str, &str)] = &[
         "Posts page ID (0 = none)",
         "投稿ページの固定ページ ID（未指定は 0）",
     ),
+    (
+        "settings",
+        "Privacy policy page ID (0 = none)",
+        "プライバシーポリシーの固定ページ ID（未指定は 0）",
+    ),
     ("settings", "Comments on new posts", "新規投稿へのコメント"),
     ("settings", "Who may comment", "コメントできるユーザー"),
     ("settings", "Visitors and members", "訪問者と登録ユーザー"),

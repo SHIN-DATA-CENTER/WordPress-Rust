@@ -135,6 +135,7 @@ Templates are restricted structural HTML; no executable tags, inline event handl
 | `{{header}}`, `{{footer}}` | Site override → package part → built-in chrome |
 | `{{sidebar}}` | Optional, once in a full layout only. Emits the [site-selected published pattern](WIDGETS.md#assign-a-primary-sidebar) in a localized `aside` or nothing. Use a shared `div.wpr-site-frame` around `main` and this slot for native responsive columns. |
 | `{{searchForm}}` | A native GET form (`s`) with a localized label, submitted to the current site's root |
+| `{{privacyPolicyLink}}` | Named public [privacy-policy page](OPERATIONS.md#privacy-policy-page), or empty. Also in the native footer. |
 | `{{loginOut}}` | Link to this site's [dedicated login or logout confirmation screen](BLOCK-EDITOR.md#search-and-loginout); never an inline password form |
 | `{{siteLink}}`, `{{navigation}}` | Site home anchor and [selected menu list](CLASSIC-MENUS.md) (fallback: published page anchors). Place the navigation slot inside a `nav` landmark, not inside another `ul`. |
 | `{{siteLogo}}`, `{{siteLogoImage}}` | [Site identity](OPERATIONS.md#site-logo-and-icon): home-linked logo or just its image; both empty if none |

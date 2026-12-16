@@ -1465,6 +1465,7 @@
       ${select('show_on_front',t('Homepage'),[['posts',t('Latest posts')],['page',t('A static page')]],s.show_on_front)}
       ${input('page_on_front',t('Homepage ID (0 = none)'),s.page_on_front,'number','min="0"')}
       ${input('page_for_posts',t('Posts page ID (0 = none)'),s.page_for_posts,'number','min="0"')}
+      ${input('page_for_privacy_policy',t('Privacy policy page ID (0 = none)'),s.page_for_privacy_policy||0,'number','min="0"')}
       ${select('default_comment_status',t('Comments on new posts'),[['open',t('Open')],['closed',t('Closed')]],s.default_comment_status)}
       ${select('comment_registration',t('Who may comment'),[[false,t('Visitors and members')],[true,t('Logged-in users only')]],s.comment_registration??false)}
       ${select('close_comments_for_old_posts',t('Comments on older posts'),[[false,t('No age limit')],[true,t('Close automatically')]],s.close_comments_for_old_posts??false)}

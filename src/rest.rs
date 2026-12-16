@@ -195,6 +195,12 @@ pub fn settings(c: &Ctx) -> Result<Value> {
     ] {
         result[name] = json!(c.opt(option, "")?)
     }
+    result["page_for_privacy_policy"] = json!(
+        c.opt("wp_page_for_privacy_policy", "0")?
+            .parse::<i64>()
+            .unwrap_or(0)
+            .max(0)
+    );
     for name in [
         "posts_per_page",
         "posts_per_rss",
@@ -326,6 +332,13 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                     db::set(c.db, key, &id.to_string())?;
                 }
                 "show_on_front" if matches!(text, "posts" | "page") => db::set(c.db, key, text)?,
+                "page_for_privacy_policy" => {
+                    let id = d.number(key, -1)?;
+                    if id<0||id>0&&!c.db.query_row("SELECT EXISTS(SELECT 1 FROM wp_posts WHERE ID=? AND post_type='page' AND post_status<>'trash')",[id],|r|r.get::<_,bool>(0))?{
+                        return Err(Fault::bad("Choose an existing privacy policy page, or 0 to clear."));
+                    }
+                    db::set(c.db, "wp_page_for_privacy_policy", &id.to_string())?;
+                }
                 "page_on_front" | "page_for_posts" => {
                     let id = d.number(key, 0)?;
                     if id != 0 && posts::get(c.db, "page", id)?.status != "publish" {

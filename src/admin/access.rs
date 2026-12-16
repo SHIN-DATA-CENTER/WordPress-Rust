@@ -161,6 +161,7 @@ impl Screen {
             let role = if failure { "alert" } else { "status" };
             format!(r#"<p role="{role}">{}</p>"#, t(message))
         });
+        let policy = crate::public::privacy_link(c)?;
         let login = t("Log in");
         Ok(self.document(root,&format!("{login} · {title}"),&format!(r#"<span class="mark" aria-hidden="true">W</span><p class="eyebrow">{title}</p><h1>{}</h1>{notice}
 <form method="post" action="{url}">{target}
@@ -168,7 +169,7 @@ impl Screen {
 <label>{}<input name="pwd" type="password" autocomplete="current-password" required></label>
 <label class="check"><input type="checkbox" name="rememberme" value="forever">{}</label>
 <button type="submit">{login}</button></form>
-<p>{signup}<a href="{url}?action=lostpassword">{}</a></p><p><a href="{root}/">← {} {title}</a></p>{switch}"#,
+<p>{signup}<a href="{url}?action=lostpassword">{}</a></p><p><a href="{root}/">← {} {title}</a></p>{policy}{switch}"#,
             t("Welcome back"),t("Username or email"),t("Password"),t("Remember me"),t("Lost your password?"),t("Back to"))))
     }
 
@@ -176,10 +177,11 @@ impl Screen {
         let root = &c.prefix;
         let title = self.t(title);
         let back = self.t("Return to log in");
+        let policy = crate::public::privacy_link(c).unwrap_or_default();
         self.document(
             root,
             title,
-            &format!(r#"<h1>{title}</h1>{body}<a href="{root}/wp-login.php">{back}</a>"#),
+            &format!(r#"<h1>{title}</h1>{body}<a href="{root}/wp-login.php">{back}</a> {policy}"#),
         )
     }
 

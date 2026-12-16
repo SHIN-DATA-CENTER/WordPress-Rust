@@ -155,6 +155,21 @@ async fn pinned_default_block_theme_converts_without_php_and_serves_its_font() {
         .text();
     assert!(script.contains("export function mount") && !script.contains("<?php"));
 }
+#[test]
+fn classic_privacy_link_maps_to_a_site_local_slot_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("classic");
+    classic(&src);
+    fs::write(
+        src.join("index.php"),
+        "<?php get_header(); the_content(); the_privacy_policy_link(); get_footer(); ?>",
+    )
+    .unwrap();
+    let output = analyze(&src, &Options::default()).unwrap();
+    assert!(output.package.contains("{{privacyPolicyLink}}"));
+    assert!(!output.package.contains("the_privacy_policy_link()"));
+}
+
 #[tokio::test]
 async fn classic_static_structure_and_image_transfer_with_reported_hooks() {
     let dir = tempfile::tempdir().unwrap();

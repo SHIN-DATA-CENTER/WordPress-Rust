@@ -496,6 +496,16 @@ fn settings(
                     None
                 }
             }
+            "wp_page_for_privacy_policy" if val == "0" => Some(val.into()),
+            "wp_page_for_privacy_policy" => {
+                if let Some(id) = mapped(db, source, "post", val)?
+                    && crate::posts::get(db, "page", id).is_ok_and(|p| p.status != "trash")
+                {
+                    Some(id.to_string())
+                } else {
+                    None
+                }
+            }
             "page_on_front" | "page_for_posts" if val == "0" => Some(val.into()),
             "page_on_front" | "page_for_posts" => {
                 if let Some(id) = mapped(db, source, "post", val)?

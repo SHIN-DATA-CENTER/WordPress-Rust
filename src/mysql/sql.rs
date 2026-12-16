@@ -104,6 +104,7 @@ const OPTIONS: &[&str] = &[
     "show_on_front",
     "page_on_front",
     "page_for_posts",
+    "wp_page_for_privacy_policy",
     "permalink_structure",
     "category_base",
     "tag_base",

@@ -16,6 +16,36 @@ use axum::{http::HeaderValue, response::Response};
 use rusqlite::OptionalExtension;
 use std::fmt::Write as _;
 
+/// Resolve the assigned page for an anonymous visitor, not the signed-in editor.
+/// Assignments survive a draft interval, but never advertise unpublished,
+/// password-protected or replaced-by-an-archive content.
+pub(crate) fn privacy_link(c: &Ctx) -> Result<String> {
+    let assignment = c.opt("wp_page_for_privacy_policy", "0")?;
+    let Ok(id) = positive(&assignment) else {
+        return Ok(String::new());
+    };
+    if c.opt("show_on_front", "posts")? == "page" && c.opt("page_for_posts", "0")? == assignment {
+        return Ok(String::new());
+    }
+    let page = match posts::link_preview(c.db, id) {
+        Ok(p) => p,
+        Err(e) if e.0 == axum::http::StatusCode::NOT_FOUND => return Ok(String::new()),
+        Err(e) => return Err(e),
+    };
+    if page.kind != "page"
+        || page.status != "publish"
+        || page.protected
+        || page.title.trim().is_empty()
+    {
+        return Ok(String::new());
+    }
+    Ok(format!(
+        r#"<a class="privacy-policy-link" href="{}" rel="privacy-policy">{}</a>"#,
+        esc(&page.link(c)?),
+        esc(&page.title)
+    ))
+}
+
 fn public_page(c: &Ctx, view: &str, title: &str, main: &str) -> Result<Response> {
     resource_page(c, view, title, main, None, false)
 }
@@ -107,8 +137,9 @@ fn resource_page(
     );
     let search_form = crate::blocks::controls::search(c, lang, &serde_json::Value::Null);
     let account_link = crate::blocks::controls::account(c, lang, None);
+    let policy = privacy_link(c)?;
     let footer = format!(
-        r#"<footer class="foot"><div><strong>{site}</strong><p>{desc}</p><a href="{root}/wp-admin/">Site admin</a></div>
+        r#"<footer class="foot"><div><strong>{site}</strong><p>{desc}</p><a href="{root}/wp-admin/">Site admin</a> {policy}</div>
 {search_form}</footer>"#
     );
     let page_layout = theme.render(
@@ -123,6 +154,7 @@ fn resource_page(
             navigation: &nav,
             search_form: &search_form,
             account_link: &account_link,
+            policy_link: &policy,
             site_link: &site_link,
             site_logo: &site_logo,
             site_logo_image: &logo_image,

@@ -873,6 +873,9 @@ fn remove_checked(c: &Ctx, kind: &str, id: i64, force: bool, query: &Data) -> Re
     }
     let previous = p.json(c, true, false)?;
     clear_site_selection(c.db, &p)?;
+    if kind == "page" && c.opt("wp_page_for_privacy_policy", "0")? == id.to_string() {
+        db::set(c.db, "wp_page_for_privacy_policy", "0")?;
+    }
     if force {
         if p.kind == "page" && p.status == "publish" {
             crate::permalink::remember_descendants(c, &p)?;
