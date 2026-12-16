@@ -7,6 +7,7 @@ use axum::http::Method;
 
 const WP: &str = "wp/v2";
 const EMBED: &str = "oembed/1.0";
+const BLOCK_EDITOR: &str = "wp-block-editor/v1";
 
 fn descriptor(c: &Ctx, ns: &str) -> Value {
     let mut args = json!({"context":{"default":"view","required":false}});
@@ -20,6 +21,9 @@ fn namespace(c: &Ctx, ns: &str, help: bool) -> Result<Value> {
     let mut routes = match ns {
         WP => super::wp_routes(c, help)?,
         EMBED => json!({(oembed::PATH):oembed::describe()}),
+        BLOCK_EDITOR => {
+            json!({(super::navigation_fallback::PATH):super::navigation_fallback::describe(help)})
+        }
         _ => return Err(Fault::not_found()),
     };
     routes[format!("/{ns}")] = descriptor(c, ns);
@@ -44,15 +48,16 @@ fn root(c: &Ctx, r: &Http, help: bool) -> Result<Value> {
         "url":c.base,"home":c.base,"gmt_offset":c.clock.zone.hours(),
         "timezone_string":c.clock.zone.name(),"show_on_front":c.opt("show_on_front","posts")?,
         "page_for_posts":public_page(c,"page_for_posts")?,"page_on_front":public_page(c,"page_on_front")?,
-        "namespaces":[WP,EMBED],"authentication":{}
+        "namespaces":[WP,EMBED,BLOCK_EDITOR],"authentication":{}
     });
     if wants("routes") {
         let mut routes = super::wp_routes(c, help)?;
-        for ns in ["", WP, EMBED] {
+        for ns in ["", WP, EMBED, BLOCK_EDITOR] {
             routes[format!("/{ns}")] = descriptor(c, ns);
         }
         routes["/batch/v1"] = super::batch::describe();
         routes[oembed::PATH] = oembed::describe();
+        routes[super::navigation_fallback::PATH] = super::navigation_fallback::describe(help);
         info["routes"] = routes;
     }
     if wants("_links") {

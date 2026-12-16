@@ -56,6 +56,14 @@ async fn measured_reads_have_an_explicit_source_denominator_and_no_silent_omissi
         .await
         .expect(201)
         .json();
+    site.api(
+        &admin,
+        "POST",
+        "navigation",
+        json!({"title":"Fixture menu","status":"publish","content":"<!-- wp:page-list /-->"}),
+    )
+    .await
+    .expect(201);
     let style = site
         .api(&admin, "GET", "global-styles/themes/paper", Value::Null)
         .await

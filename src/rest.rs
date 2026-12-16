@@ -17,6 +17,7 @@ mod control_routes;
 mod design_routes;
 mod discovery;
 mod icon_routes;
+mod navigation_fallback;
 mod post_routes;
 mod post_schema;
 mod search;
@@ -401,6 +402,10 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
         "/wp-json/wp/v2" => return discovery::route(c, r, "wp/v2"),
         "/wp-json/oembed/1.0" => return discovery::route(c, r, "oembed/1.0"),
         "/wp-json/oembed/1.0/embed" => return crate::oembed::route(c, r),
+        "/wp-json/wp-block-editor/v1" => return discovery::route(c, r, "wp-block-editor/v1"),
+        "/wp-json/wp-block-editor/v1/navigation-fallback" => {
+            return navigation_fallback::route(c, r);
+        }
         "/wp-json/batch/v1" => return batch::route(c, r),
         _ => {}
     }

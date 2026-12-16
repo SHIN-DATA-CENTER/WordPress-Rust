@@ -1,10 +1,10 @@
 # WordPress 7.2 REST controller probes
 
-**36 of 48 selected controller probes** have a local read path. This is **not** a percentage of WordPress, the REST API, or a compatibility score. It counts exactly one deliberately limited probe per matching controller source file. A collection read can pass with no rows; it says nothing about writes, secondary routes, schema equality or the behavior of third-party software.
+**37 of 48 selected controller probes** have a local read path. This is **not** a percentage of WordPress, the REST API, or a compatibility score. It counts exactly one deliberately limited probe per matching controller source file. A collection read can pass with no rows; it says nothing about writes, secondary routes, schema equality or the behavior of third-party software.
 
 The denominator is the set of `class-wp-rest-*-controller.php` files directly in the [pinned endpoint directory](../wp-includes/rest-api/endpoints/). This includes inherited and conditional controllers, and excludes the base class, unrepresented providers, other directories, theme or plugin registrations, native extensions, and additional routes for the same controller. The [registration code](../wp-includes/rest-api.php) and the pinned controllers are references, **not executed**. Some controllers share route shapes. A route in the PHP source is not evidence it is enabled on every installation.
 
-Run `cargo test --locked --test rest_controller_matrix -- --nocapture`. The test parses the table below, compares the file set exactly, provisions an isolated site and a published post, and calls the Rust HTTP router with an interactive administrator session and anonymously. Positive rows require a local OPTIONS descriptor advertising GET, administrator GET 200, HEAD with matching status and no body, the listed top-level shape and the indicated anonymous GET/HEAD status. `list` means a JSON array. Other checks name a required object field. `{post}` and `{style}` are fixture IDs; the double slash in template IDs is significant. Paths are relative to `/wp-json/`.
+Run `cargo test --locked --test rest_controller_matrix -- --nocapture`. The test parses the table below, compares the file set exactly, provisions an isolated site, a published post and a published navigation menu, and calls the Rust HTTP router with an interactive administrator session and anonymously. Positive rows require a local OPTIONS descriptor advertising GET, administrator GET 200, HEAD with matching status and no body, the listed top-level shape and the indicated anonymous GET/HEAD status. `list` means a JSON array. Other checks name a required object field. `{post}` and `{style}` are fixture IDs; the double slash in template IDs is significant. Paths are relative to `/wp-json/`.
 
 For **gap** rows the test checks the selected path family is not advertised by the local administrator index. It does not send a network request, attempt a remote fetch, install anything or call an action. The example path is a pointer to the missing resource, not always a complete request. Native plugins are not PHP plugins. The design API, menus, widget areas and block renderer have narrower behavior than their namesakes; see [the client notes](REST.md) and [core acceptance gates](CORE-ACCEPTANCE.md).
 
@@ -36,7 +36,7 @@ For **gap** rows the test checks the selected path family is not advertised by t
 | `menu-items` | `wp/v2/menu-items` | 401 | `list` |
 | `menu-locations` | `wp/v2/menu-locations` | 401 | `primary` |
 | `menus` | `wp/v2/menus` | 401 | `list` |
-| `navigation-fallback` | `wp-block-editor/v1/navigation-fallback` | gap | Native header fallback is not this REST lookup |
+| `navigation-fallback` | `wp-block-editor/v1/navigation-fallback` | 401 | `id` |
 | `pattern-directory` | `wp/v2/pattern-directory/patterns` | gap | No remote pattern directory |
 | `plugins` | `wp/v2/plugins` | 401 | `list` |
 | `post-statuses` | `wp/v2/statuses` | 200 | `publish` |

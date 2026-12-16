@@ -6,7 +6,7 @@ This Rust implementation targets the [WordPress REST API](https://developer.word
 
 ## Root and namespace indexes
 
-The [pinned 7.2 REST server](../wp-includes/rest-api/class-wp-rest-server.php) defines entry points at `/wp-json/`, `/wp-json/wp/v2` and `/wp-json/oembed/1.0`. Use GET for metadata, HEAD for status and OPTIONS to describe the index itself. Namespace responses include their own route and an `up` link to the root of the same site. For example:
+The [pinned 7.2 REST server](../wp-includes/rest-api/class-wp-rest-server.php) defines entry points at `/wp-json/`, `/wp-json/wp/v2`, `/wp-json/wp-block-editor/v1` and `/wp-json/oembed/1.0`. Use GET for metadata, HEAD for status and OPTIONS to describe the index itself. Namespace responses include their own route and an `up` link to the root of the same site. For example:
 
 ```text
 /wp-json/?_fields=show_on_front,page_on_front,page_for_posts
@@ -65,6 +65,12 @@ Search matches the qualified name, English label or keywords, e.g. `/wp-json/wp/
 - Pattern reads expose `wp_pattern_sync_status` at the top level. Write `meta.wp_pattern_sync_status` on an individual request (`partial`, `unsynced`, or null to reset). Duplicate or unknown saved values are not replaced by discovery.
 - When a native extension is active, appropriate collections show that type's assigned taxonomy ID filters and arrays, and public scalar metadata. Private field names stay outside discovery, including authenticated OPTIONS. Use authorized edit-context requests for editor-only values. Deactivation drops the registered routes and descriptors, not the data.
 - See `cargo test --test rest_discovery --test rest_batch --test extensions --test pattern_sync`. This is a shared native controller, not every capability or raw field from the WordPress controllers.
+
+## Navigation fallback
+
+`GET /wp-json/wp-block-editor/v1/navigation-fallback` follows the [pinned controller](../wp-includes/rest-api/endpoints/class-wp-rest-navigation-fallback-controller.php): Editor or Administrator only, returns the `id` of an existing published `wp_navigation` menu plus an embeddable `self` link to the same site. It uses [publication date descending](https://developer.wordpress.org/reference/classes/wp_navigation_fallback/get_fallback/), breaking ties by descending ID. It is not the header selector. Draft, trashed, private and password-protected records cannot win. `_embed=self` expands only a brief representation. `_fields=id` omits the link.
+
+The native endpoint is intentionally **read-only**. Unlike the optional creation step in [WordPress](../wp-includes/class-wp-navigation-fallback.php), it returns `404 no_fallback_menu` if no eligible menu exists. GET/HEAD never publish a default, convert a classic menu, assign a header, or change any record. To supply a fallback, explicitly create and publish a reviewed menu at `/wp-json/wp/v2/navigation`. The header assignment remains independent.
 
 ## Classic menu routes
 
