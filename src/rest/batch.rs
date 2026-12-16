@@ -38,41 +38,6 @@ pub(super) fn describe() -> Value {
     })
 }
 
-pub(super) fn term_endpoints(item: bool) -> Value {
-    let mut entries = vec![json!({"methods":["GET"]})];
-    if item {
-        entries.push(json!({"methods":["POST","PUT","PATCH"],"allow_batch":{"v1":true}}));
-        entries.push(json!({"methods":["DELETE"],"allow_batch":{"v1":true},"args":{"force":{"type":"boolean","required":true}}}));
-    } else {
-        entries.push(json!({"methods":["POST"],"allow_batch":{"v1":true},"args":{"name":{"type":"string","required":true}}}));
-    }
-    Value::Array(entries)
-}
-pub(super) fn term_options(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
-    if parts.len() > 1 || parts.first().is_some_and(|id| positive(id).is_err()) {
-        return Ok(ok(json!([])));
-    }
-    let item = !parts.is_empty();
-    let methods = if item {
-        super::methods("categories")
-    } else {
-        vec!["GET", "POST"]
-    };
-    let mut response = ok(r.q.project(
-        json!({"namespace":"wp/v2","methods":methods,"endpoints":term_endpoints(item)}),
-    )?);
-    let allow = if c.at_least(crate::auth::Role::Editor) {
-        methods.join(", ")
-    } else {
-        "GET".to_owned()
-    };
-    response.headers_mut().insert(
-        header::ALLOW,
-        HeaderValue::from_str(&allow).map_err(Fault::internal)?,
-    );
-    Ok(response)
-}
-
 fn unsupported() -> Fault {
     Fault(
         StatusCode::BAD_REQUEST,

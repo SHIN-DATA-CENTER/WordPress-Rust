@@ -110,6 +110,9 @@ fn scan(raw: &str, wrappers: bool) -> Option<String> {
     }
     Some(data.title.split_whitespace().collect::<Vec<_>>().join(" "))
 }
+pub(super) fn wrapper(raw: &str) -> bool {
+    scan(raw, true).is_some()
+}
 fn title(raw: &[Block], attrs: &Value) -> Option<String> {
     let value = match raw {
         [Block::Text(html)] => scan(html, false)?,

@@ -164,10 +164,15 @@ fn resource_page(
         },
     )?;
     let style_link = crate::styles::link(c, &theme.slug)?;
+    let tabs = if page_layout.layout.contains("wp-block-tabs wpr-tabs") {
+        format!(r#"<script type="module" src="{root}/assets/public-tabs.js"></script>"#)
+    } else {
+        String::new()
+    };
     let page = format!(
         r##"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title><meta name="description" content="{desc}">{robots}{icons}
-<link href="{root}/assets/style.css" rel="stylesheet"><link rel="alternate" type="application/rss+xml" href="{root}/feed/"><link rel="alternate" type="application/atom+xml" href="{root}/feed/atom/">{comments_feed}<link rel="https://api.w.org/" href="{root}/wp-json/">{alternate_head}{embed_head}{}{style_link}
+<link href="{root}/assets/style.css" rel="stylesheet"><link rel="alternate" type="application/rss+xml" href="{root}/feed/"><link rel="alternate" type="application/atom+xml" href="{root}/feed/atom/">{comments_feed}<link rel="https://api.w.org/" href="{root}/wp-json/">{alternate_head}{embed_head}{}{style_link}{tabs}
 </head><body class="site {}"{}><a class="skip" href="#content">Skip to content</a>
 {}
 </body></html>"##,

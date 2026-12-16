@@ -11,6 +11,7 @@ mod menus;
 pub(crate) mod patterns;
 mod query_loop;
 mod reading;
+mod tabs;
 mod term_lists;
 mod term_query;
 use crate::{
@@ -105,6 +106,7 @@ const DYNAMIC: &[&str] = &[
     "pattern",
     "embed",
     "accordion",
+    "tabs",
     "navigation",
     "navigation-link",
     "navigation-submenu",
@@ -387,6 +389,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
         let mut s = String::new();
         match k {
             "accordion" => return self.accordion(a, inner, p, rows, depth),
+            "tabs" => return self.tabs(a, inner, p, rows, depth),
             "embed" => {
                 if let Some(card) = crate::oembed::block(c, a, inner)? {
                     s = card;

@@ -132,7 +132,16 @@ async fn key_routes_discoverable_options_and_read_permissions_are_distinct() {
             "{key}"
         );
     }
-    for key in ["posts", "pages", "media", "comments", "users", "settings"] {
+    for key in [
+        "posts",
+        "pages",
+        "media",
+        "comments",
+        "users",
+        "settings",
+        "categories",
+        "tags",
+    ] {
         let path = format!("/wp/v2/{key}");
         let options = s
             .api(&a, "OPTIONS", key, Value::Null)
@@ -157,6 +166,6 @@ async fn key_routes_discoverable_options_and_read_permissions_are_distinct() {
     println!(
         "{}",
         json!({"surface":"wp72/native-discovery","anonymous_patterns":public.len(),
-        "admin_patterns":authorized.len(),"controller_pairs_checked":6,"full_reference_route_equivalence_tested":false})
+        "admin_patterns":authorized.len(),"controller_pairs_checked":8,"full_reference_route_equivalence_tested":false})
     );
 }

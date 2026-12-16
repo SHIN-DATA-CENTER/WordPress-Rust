@@ -397,3 +397,10 @@ td button,.photos button {padding:.35rem .55rem;font-size:.85rem}
 .wp-block-accordion-heading {display:inline;font:inherit;font-weight:600}
 .wp-block-accordion-item > summary:focus-visible,.wp-block-details > summary:focus-visible {outline:2px solid currentColor;outline-offset:4px}
 img.wp-smiley{display:inline;height:1em;max-height:1em;width:auto;vertical-align:-.12em;margin:0}
+.wpr-tabs{margin-block:1.5rem}
+.wpr-tabs>.wp-block-tab-list{display:flex;flex-wrap:wrap;gap:.35rem;border-block-end:1px solid currentColor}
+.wpr-tabs>.wp-block-tab-list>button,.wpr-tab-panel>summary{font:inherit;font-weight:600;padding:.6rem .9rem;cursor:pointer;background:transparent;color:inherit;border:0;border-radius:0}
+.wpr-tabs>.wp-block-tab-list>button[aria-selected="true"]{box-shadow:inset 0 -.25rem currentColor}
+.wpr-tabs>.wp-block-tab-list>button:focus-visible,.wpr-tab-panel>summary:focus-visible,.wpr-tab-body:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.wpr-tab-body{padding-block:1rem}
+.wpr-tab-body[hidden]{display:none!important}

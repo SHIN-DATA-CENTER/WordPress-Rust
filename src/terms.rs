@@ -151,6 +151,17 @@ pub fn insert(
 }
 fn change(c: &Ctx, d: &Data, tax: &str, id: Option<i64>) -> Result<i64> {
     c.require(Role::Editor)?;
+    for field in ["name", "description", "slug"] {
+        if d.0.get(field).is_some_and(|v| !v.is_string()) {
+            return Err(Fault::bad(format!("Expected string {field}.")));
+        }
+    }
+    if d.0
+        .get("meta")
+        .is_some_and(|value| value.as_object().is_none_or(|m| !m.is_empty()))
+    {
+        return Err(Fault::bad("No writable term metadata is registered."));
+    }
     let current = id.map(|id| get(c.db, tax, id)).transpose()?;
     let name = d
         .text("name", current.as_ref().map_or("", |x| &x.name))
@@ -167,6 +178,9 @@ fn change(c: &Ctx, d: &Data, tax: &str, id: Option<i64>) -> Result<i64> {
         current.as_ref().map_or("", |x| &x.description),
     );
     let parent = d.number("parent", current.as_ref().map_or(0, |x| x.parent))?;
+    if parent < 0 {
+        return Err(Fault::bad("Expected a nonnegative parent."));
+    }
     if parent != 0 && !c.registry.hierarchical(tax) {
         return Err(Fault::bad("A flat taxonomy cannot have parents."));
     }
@@ -217,7 +231,12 @@ pub fn route(c: &Ctx, r: &Http, tax: &str, rest: &[&str]) -> Result<Response> {
     db::atomic(c.db, || {
         if r.is_delete() {
             let id = id.ok_or_else(Fault::not_found)?;
-            if !r.q.flag("force", false)? {
+            let force = if r.q.has("force") {
+                r.q.flag("force", false)?
+            } else {
+                r.body.flag("force", false)?
+            };
+            if !force {
                 return Err(Fault::bad("Deleting terms requires force=true."));
             }
             let term = get(c.db, tax, id)?;
@@ -234,10 +253,12 @@ pub fn route(c: &Ctx, r: &Http, tax: &str, rest: &[&str]) -> Result<Response> {
             if tax == "category" {
                 c.db.execute("INSERT INTO wp_term_relationships(object_id,term_taxonomy_id) SELECT ID,(SELECT term_taxonomy_id FROM wp_term_taxonomy WHERE term_id=?) FROM wp_posts p WHERE post_type='post' AND NOT EXISTS(SELECT 1 FROM wp_term_relationships r JOIN wp_term_taxonomy x USING(term_taxonomy_id) WHERE r.object_id=p.ID AND x.taxonomy='category')",[default])?;
             }
-            return Ok(ok(json!({"deleted":true,"previous":previous})));
+            return Ok(ok(r
+                .q
+                .project(json!({"deleted":true,"previous":previous}))?));
         }
         let saved = change(c, &r.body, tax, id)?;
-        let item = get(c.db, tax, saved)?.json(c);
+        let item = r.q.project(get(c.db, tax, saved)?.json(c))?;
         Ok(if id.is_some() {
             ok(item)
         } else {

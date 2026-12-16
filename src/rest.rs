@@ -16,6 +16,7 @@ mod post_schema;
 mod search;
 mod selection;
 mod settings_schema;
+mod term_routes;
 mod theme_routes;
 pub(crate) mod transport;
 mod user_routes;
@@ -101,6 +102,10 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
             user_routes::register(c, help, &mut routes);
             continue;
         }
+        if let Some(tax) = term_routes::taxonomy(c, ep) {
+            term_routes::register(c, tax, help, &mut routes);
+            continue;
+        }
         if ep == "comments" {
             comment_routes::register(c, help, &mut routes);
             continue;
@@ -113,8 +118,6 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
         }
         let group = if c.registry.types.contains_key(ep) {
             "posts"
-        } else if c.registry.taxonomies.contains_key(ep) {
-            "categories"
         } else {
             ep
         };
@@ -164,12 +167,6 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
             routes[format!("{name}/(?P<id>[\\d]+)")] =
                 json!({"namespace":"wp/v2","methods":methods(group)})
         }
-    }
-    for ep in ["categories", "tags"] {
-        let base = format!("/wp/v2/{ep}");
-        let key = format!(r"{base}/(?P<id>[\d]+)");
-        routes[&base]["endpoints"] = batch::term_endpoints(false);
-        routes[&key]["endpoints"] = batch::term_endpoints(true);
     }
     if namespace {
         return Ok(json!({"namespace":"wp/v2","routes":routes}));
@@ -552,6 +549,9 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     if ep == "users" {
         return user_routes::route(c, r, rest);
     }
+    if let Some(tax) = term_routes::taxonomy(c, ep) {
+        return term_routes::route(c, r, tax, rest);
+    }
     if ep == "comments" {
         return comment_routes::route(c, r, rest);
     }
@@ -562,8 +562,6 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     }
     let group = if c.registry.types.contains_key(ep) {
         "posts"
-    } else if c.registry.taxonomies.contains_key(ep) {
-        "categories"
     } else if ENDPOINTS.contains(&ep) {
         ep
     } else {
@@ -576,9 +574,6 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
         return Err(Fault::denied());
     }
     if r.method == axum::http::Method::OPTIONS {
-        if matches!(ep, "categories" | "tags") {
-            return batch::term_options(c, r, rest);
-        }
         let m = if ep == "plugins" && rest.is_empty() {
             vec!["GET"]
         } else {
@@ -609,20 +604,11 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     if c.registry.types.contains_key(ep) {
         return posts::route(c, r, ep, rest);
     }
-    if c.registry.taxonomies.contains_key(ep) {
-        return terms::route(c, r, ep, rest);
-    }
     if let Some(kind) = posts::type_name(ep) {
         return posts::route(c, r, kind, rest);
     }
     match ep {
         "block-types" | "block-renderer" => crate::blocks::route(c, r, ep, rest),
-        "categories" | "tags" => terms::route(
-            c,
-            r,
-            if ep == "tags" { "post_tag" } else { "category" },
-            rest,
-        ),
         "settings" if rest.is_empty() => {
             if r.read() {
                 Ok(ok(r.q.project(settings(c)?)?))

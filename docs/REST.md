@@ -2,6 +2,13 @@
 
 This Rust implementation targets the [WordPress REST API](https://developer.wordpress.org/rest-api/) and the controllers in the pinned 7.2 snapshot. It does not proxy requests to a PHP server. Start with a disposable installation and the [authentication guide](OPERATIONS.md#http-and-rest). Credentials, passwords and nonces belong in private headers or forms, not URLs.
 
+## Terms discovery
+
+`categories`, `tags` and active native taxonomy routes describe collections and numeric items separately. `GET /wp-json/wp/v2?context=help` and `OPTIONS` share term properties, hierarchy-dependent `parent`, read filters, creation requirements and force-delete semantics. Only the built-in pair advertises supported batch writes. The regular namespace index omits full schemas. An unmatched OPTIONS path returns an empty array.
+
+- Collections support GET and POST, not bulk replacement or deletion. Items add PUT, PATCH and DELETE. The `Allow` header depends on the caller; the default category cannot be deleted. `context=edit` and writes require an editor. The schema describes the route, not the caller's authorization to perform a specific operation.
+- Use `_fields` to project create, update and delete receipts. Omit unregistered term metadata: writes do not implement third-party term meta. Use `force=true` for deletion; there is no trash for terms. See `cargo test --test rest_terms --test term_collections --test rest_batch --test reference_surface`.
+
 ## Discovery and collections
 
 Public HTML advertises the REST root with a `Link` header and `link[rel="https://api.w.org/"]`. Published, unlocked single articles and pages additionally identify their JSON resource (alternate, `application/json`). `/wp-json/`, `/wp-json/wp/v2` and `/?rest_route=/wp/v2/posts` are supported. Prefix paths with `/sites/SLUG` for a subsite. Route discovery and `OPTIONS` describe the supported subset; they do not imply that the current credential may write.
