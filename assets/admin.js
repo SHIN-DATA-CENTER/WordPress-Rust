@@ -710,7 +710,7 @@
     const field = name => form.elements.namedItem(name);
     // datetime-local may normalize the server timestamp (e.g. omit :00).
     const initialDate = field('date').value;
-    let copy=initialCopy, unresolved=!!copy, pending, closed=false, conflict=false, dirty=false;
+    let copy=initialCopy, unresolved=!!copy, pending, closed=false, conflict=false, dirty=false, hold=false;
     let previous=JSON.stringify(snapshot());
     const ask = event => {if(dirty){event.preventDefault();event.returnValue=true;}};
     const changed = event => {
@@ -730,6 +730,11 @@
       if(closed || !dirty || event.repeat || form.dataset.busy) return;
       // This editor combines publishing and saving in one form. A shortcut
       // must not silently change visibility, scheduling or password access.
+      if(hold){
+        show('Automatic saves paused. Review the current text, then choose Save or Save working copy.');
+        save.focus();
+        return;
+      }
       if(field('status').value!==(p.status || 'draft') || field('date').value!==initialDate ||
          field('password')?.value || field('remove_password')?.checked){
         show('Visibility, publish date or password changed. Review these settings, then choose Save.');
@@ -743,10 +748,35 @@
       if(unresolved) throw new Error('Recover or discard the previous working copy first.');
       if(conflict) throw new Error('Another editor changed this draft. Copy your edits before reloading.');
     };
+    function failed(error){
+      if(error.status===409){
+        conflict=true;
+        stamp.textContent='Edit conflict. Download a local copy before reloading this item.';
+      }else if(error.status===401||error.status===403){
+        hold=true;
+        stamp.textContent='Permission changed. Automatic saves paused; download a local copy before leaving.';
+      }else stamp.textContent='Save not confirmed. Check your connection and keep a local copy.';
+      throw error;
+    }
+    const clearLocal=window.wprLocalCopy?.({
+      slot:panel.querySelector('[data-local-copy]'),lang:document.documentElement?.lang,
+      site:location.origin+root,actor:Number(document.body.dataset.currentUser),endpoint,
+      id:p.id||0,version:p.id?p.version:0,notes:!!notes,snapshot,
+      canRestore:()=>!closed&&!unresolved&&!conflict&&!pending&&!form.dataset.busy&&
+        panel.querySelector('#editor')===form,
+      restore:changes=>{
+        sourceMode();
+        hold=dirty=true;
+        if(notes&&Object.hasOwn(changes,'footnotes'))notes.restore(changes.footnotes);
+        for(const name of fields)if(Object.hasOwn(changes,name))field(name).value=changes[name];
+        field('content').dispatchEvent(new Event('input',{bubbles:true}));
+        stamp.textContent='Local changes in editor. Automatic saves paused until explicit save.';
+      }
+    });
     async function autosave(manual) {
       if(!p.id || closed || form.dataset.busy) return;
       if(pending) return pending;
-      if(!manual && (unresolved || conflict)) return;
+      if(!manual && (unresolved || conflict || hold)) return;
       safeToReplace();
       const body=snapshot();
       if(!manual && previous===JSON.stringify(body)) return;
@@ -754,24 +784,23 @@
       pending=call(route+'/autosaves',{...body,version:p.version,autosave_id:copy?.id||0})
         .then(({data})=>{
           copy=data;
+          hold=false;
           previous=JSON.stringify(body);
           stamp.textContent='Working copy saved · '+shortDate(copy.date_gmt)+' UTC';
-        }).catch(error=>{
-          if(error.status===409) conflict=true;
-          stamp.textContent='Working copy not saved.';
-          throw error;
-        }).finally(()=>{pending=undefined;});
+        }).catch(failed).finally(()=>{pending=undefined;});
       return pending;
     }
     const timer=p.id && setInterval(()=>autosave(false).catch(err=>show(err.message,true)),30000);
     function stop(){
       closed=true;
       if(timer) clearInterval(timer);
+      clearLocal?.();
       window.removeEventListener('beforeunload',ask);
     }
     stopEditor=stop;
     return {
       stop,
+      failed,
       autosave,
       async prepare(d){
         if(pending) await pending;
@@ -1003,6 +1032,7 @@
       ${customFields(definition,p)}
       ${id ? button('autosave','Save working copy') : ''}<small role="status" data-copy-status>${id ? 'Text and supported footnotes autosave every 30 seconds after changes.' : 'Save a draft once to start autosaving.'}</small>
       </div></div></form>
+      ${story?'<details class="card" data-local-copy hidden></details>':''}
       ${revisions.length ? '<h2>Revisions</h2>'+table(['Title','Saved',''],revisions.map(v=>row([e(v.title.raw),e(shortDate(v.date)),button('compare:'+v.id,'Compare')+' '+button('restore:'+v.id,'Restore')]))) : ''}
       <section id="comparison" tabindex="-1" hidden></section>`;
     const form=panel.querySelector('#editor');
@@ -1039,7 +1069,7 @@
       if (d.template === assigned) delete d.template;
       if (id && d.format===p.format) delete d.format;
       if (Number(d.featured_media)===currentImage) delete d.featured_media;
-      const saved=(await call(endpoint+(id?'/'+id:''),d)).data;
+      const saved=(await call(endpoint+(id?'/'+id:''),d).catch(copiesApi.failed)).data;
       copiesApi.stop();
       params.set('post',saved.id);
       history.replaceState({},'',editUrl(type,saved.id));
@@ -1182,7 +1212,7 @@
       if(op==='discard') return copiesApi.discard();
       if(op==='autosave') return copiesApi.autosave(true);
       if(op==='restore'&&confirm('Restore this revision immediately? Unsaved edits will be discarded.')) {
-        await call(endpoint+'/'+id+'/revisions/'+rid+'/restore',{version:p.version});await editor();show('Revision restored.');
+        await call(endpoint+'/'+id+'/revisions/'+rid+'/restore',{version:p.version}).catch(copiesApi.failed);await editor();show('Revision restored.');
       }
       if(menu && (op==='insert-custom' || op==='insert-submenu')) return insertMenuEntry(form,op==='insert-submenu');
       if(op.startsWith('insert-')){

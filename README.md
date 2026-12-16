@@ -66,6 +66,8 @@ wordpress-rust restore-backup PATH NEW_DATA_DIR [--dry-run | --apply PLAN_SHA256
 
 管理画面の投稿・固定ページで **Visual editor** を選ぶと、WordPress 7.2 同梱の Gutenberg を読み込みます。段落・見出しなどの編集、標準ブロック記法との切り替え、Rust 側の一部動的ブロック描画に対応しています。既存の HTML や未対応ブロックはソースモードのまま扱います。[範囲と制約](docs/BLOCK-EDITOR.md)
 
+保存できないときは、編集中のタブを閉じる前に[暗号化した控え](docs/BLOCK-EDITOR.md#encrypted-local-copy)をダウンロードできます。別のパスフレーズが必要で、再発行はできません。対象はタイトル・本文・対応する脚注・抜粋です。再読込後に同じ画面で変更点を比べ、必要な項目だけを反映します。反映後は明示的に保存するまで自動保存されません。
+
 **Patterns** では、同期パターン・一部上書き・挿入時に独立するコピーを選べます。[WordPress 標準のパターン JSON](docs/BLOCK-EDITOR.md#exchange-standalone-pattern-json) は管理画面・CLI のどちらからも受け渡せます。インポートは内容を確認してから下書きを作成し、他サイトの ID を含むパターンはそのまま取り込みません。
 
 [カテゴリ・分類アーカイブ](docs/OPERATIONS.md#hierarchical-archive-links) では親子の階層を URL に反映し、親の一覧やフィードにも子の投稿が出ます。旧形式の単一スラッグ URL も利用できます。
@@ -84,6 +86,8 @@ wordpress-rust restore-backup PATH NEW_DATA_DIR [--dry-run | --apply PLAN_SHA256
 
 既存テーマは [オフライン変換ツール](docs/THEME-CONVERSION.md) の `theme convert SOURCE --dry-run` で互換性を確認できます。`--parent` で親テーマを指定した子テーマの移行、`--variation` で対応する配色・書体の選択もできます。ブロックテーマの共通ヘッダー・フッターは [テーマ部品](docs/THEMES.md#shared-parts) に変換し、検索フォームは現在のサイトを対象にします。本家 7.2 同梱の 16 テーマで TS / JS 出力・再ビルドと導入・表示を確認済みですが、すべて部分変換です。PHP の任意ロジックは実行せず、未対応部分をレポートします。
 
+[一覧ページの件数とページ送り](docs/THEMES.md#listing-totals-and-page-links)もテンプレートで指定できます。同じテーマ構成の別サイトへは、[編集中の下書きを除くテンプレートとスタイルの移行](docs/SITE-EDITOR.md#transfer-design)を利用できます。
+
 [サイトエディター](docs/SITE-EDITOR.md) ではサイト・テーマ単位でテンプレート、ヘッダー、フッター、配色、文字と幅を編集・復元できます。WXR / SQL から取り込んだ保存済みデザインは自動で公開されません。管理者が内容を確認し、対応するものだけを個別に適用します。完全なビジュアル編集や任意の PHP には非対応です。
 
 ## カスタム投稿・タクソノミー・フィールド
@@ -91,6 +95,8 @@ wordpress-rust restore-backup PATH NEW_DATA_DIR [--dry-run | --apply PLAN_SHA256
 [ネイティブ拡張 v1](docs/EXTENSIONS.md) のローカル JSON を登録して利用できます。例の `docs/examples/library.json` は書籍・ジャンル・ISBN・刊行年などの項目を登録します。管理画面、公開ページ、REST、フィード、WXR に対応します。既存の PHP プラグインをそのまま実行する機能ではありません。
 
 ## WordPress からのコンテンツ移行
+
+分割された WXR は [join-wxr](docs/MIGRATION.md#split-wxr-exports) で照合・統合してから取り込みます。2～32ファイル、展開後合計64 MiBまで。`--apply` なしではプレビューのみです。[ネットワークの公開ブログを1件選ぶ SQL 移行](docs/MYSQL-IMPORT.md#select-one-public-multisite-blog)とは別の機能です。
 
 旧ウィジェットは通常の SQL 移行とは別に、[import-widgets](docs/WIDGETS.md) で変換候補と非対応数を確認できます。承認した内容だけをエリア別の同期パターン下書きとして保存し、自動公開やテーマ変更はしません。
 
@@ -117,11 +123,14 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 node --check assets/admin.js
-node --test tests/admin-shortcuts.test.mjs tests/admin-locale.test.mjs tests/admin-bulk.test.mjs tests/admin-menus.test.mjs tests/admin-tools.test.mjs tests/admin-media.test.mjs tests/admin-comments.test.mjs tests/admin-sessions.test.mjs tests/admin-themes.test.mjs tests/admin-image-picker.test.mjs tests/admin-patterns.test.mjs tests/admin-design.test.mjs
+node --check assets/private-drafts.js
 node --check assets/editor.js
 node --check assets/block-focus.js
-node --test tests/block-focus.test.mjs tests/public-tabs.test.mjs tests/public-playlist.test.mjs
-node --test tests/migration-acceptance.mjs tests/outline-acceptance.mjs
+node --check assets/theme-runtime.js
+node --test tests/private-drafts.test.mjs tests/admin-shortcuts.test.mjs tests/admin-locale.test.mjs tests/admin-bulk.test.mjs tests/admin-menus.test.mjs tests/admin-tools.test.mjs tests/admin-media.test.mjs tests/admin-comments.test.mjs tests/admin-sessions.test.mjs tests/admin-themes.test.mjs tests/admin-image-picker.test.mjs tests/admin-patterns.test.mjs tests/admin-design.test.mjs tests/admin-widgets.test.mjs tests/admin-plugins.test.mjs tests/admin-retirement.test.mjs tests/public-tabs.test.mjs tests/public-playlist.test.mjs tests/block-focus.test.mjs
+node --test tests/migration-acceptance.mjs tests/outline-acceptance.mjs tests/draft-recovery-acceptance.mjs
+npm --prefix themes test
+npm --prefix themes run test:conversion
 ```
 
 [単一サイトの復元](docs/OPERATIONS.md#single-site-restore-drill) は停止中の信頼済みバックアップから未使用のディレクトリにだけ行います。ハッシュ・表定義・整合性と復元計画を確認し、復元側のセッション、アプリパスワード、一時許可などを無効化します。認証情報を含むため、保管先は非公開にしてください。

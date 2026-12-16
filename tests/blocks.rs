@@ -14,6 +14,17 @@ async fn pinned_metadata_authenticated_editor_and_rest_preview() {
         .to_str()
         .unwrap();
     assert!(csp.contains("script-src 'self';") && !csp.contains("unsafe-eval"));
+    let recovery = "/wp-admin/private-drafts.js";
+    s.visit(recovery).await.expect(303);
+    let markup = editor.text();
+    assert!(markup.find(recovery).unwrap() < markup.find("/assets/admin.js").unwrap());
+    let script = s.request(&a, "GET", recovery, &[], vec![]).await;
+    assert_eq!(
+        script.expect(200).text(),
+        include_str!("../assets/private-drafts.js")
+    );
+    let dashboard = s.request(&a, "GET", "/wp-admin/", &[], vec![]).await;
+    assert!(!dashboard.expect(200).text().contains(recovery));
     let bundle = s
         .request(&a, "GET", "/wp-admin/editor.js", &[], vec![])
         .await;

@@ -200,6 +200,7 @@ async fn direct_admin_routes_match_their_navigation_permissions_and_deleted_prof
         "plugins.php",
         "site-editor.php",
         "post-new.php",
+        "private-drafts.js",
     ] {
         site.request(&reader, "GET", &format!("/wp-admin/{path}"), &[], vec![])
             .await

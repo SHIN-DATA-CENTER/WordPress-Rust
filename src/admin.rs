@@ -97,6 +97,13 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     if r.path == "/wp-admin/admin-ajax.php" && r.q.text("action", "") == "rest-nonce" {
         return Ok(content("text/plain; charset=utf-8", a.nonce.clone()));
     }
+    if r.path == "/wp-admin/private-drafts.js" {
+        c.require(Role::Contributor)?;
+        return Ok(content(
+            "text/javascript; charset=utf-8",
+            include_str!("../assets/private-drafts.js"),
+        ));
+    }
     if r.path == "/wp-admin/editor-latex.js" {
         c.require(Role::Contributor)?;
         return Ok(content(
@@ -280,7 +287,13 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         (String::new(), health::panel(c, r, locale)?)
     } else {
         (
-            format!(r#"<script src="{root}/assets/admin.js" defer></script>"#),
+            if section == "editor" {
+                format!(
+                    r#"<script src="{root}/wp-admin/private-drafts.js" defer></script><script src="{root}/assets/admin.js" defer></script>"#
+                )
+            } else {
+                format!(r#"<script src="{root}/assets/admin.js" defer></script>"#)
+            },
             format!(
                 r#"<section id="panel" lang="{panel_lang}" aria-busy="true"><p lang="{lang}">{loading}</p></section><noscript>{noscript}</noscript>"#
             ),

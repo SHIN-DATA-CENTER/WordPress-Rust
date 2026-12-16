@@ -5,12 +5,15 @@ import { test } from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import { Script } from 'node:vm';
 import { blocks } from './outline-cases.mjs';
+import { recovery as localControls } from './private-drafts-fixture.mjs';
+import { randomUUID } from 'node:crypto';
 import { parseDocument } from './pinned-parser.mjs';
 
 const outline = new Script(readFileSync(new URL('../assets/block-focus.js', import.meta.url), 'utf8'));
 
 const admin = new Script(readFileSync(new URL('../assets/admin.js', import.meta.url), 'utf8'));
-async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', starters = [], savedPatterns=[], selectedPattern, extensionBlocks=[], registeredBlock, patternMode, defaultFormat, postFormat, notes, recoveredNotes, blockedNotes=false, secure=true, accept=true } = {}) {
+async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', starters = [], savedPatterns=[], selectedPattern, extensionBlocks=[], registeredBlock, patternMode, defaultFormat, postFormat, notes, recoveredNotes, blockedNotes=false, secure=true, accept=true, local, reject=0 } = {}) {
+  let timer;
   const notice = {}, writes = [], previews=[];
   const isPattern=patternMode!==undefined;
   const record = { id:42, status, template, version:7, title:{raw:'Title'}, content:{raw:'Body'}, excerpt:{raw:''},
@@ -65,11 +68,11 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
         }
       });
     },
-    querySelector(sel){ return sel==='#editor' ? this.form : null; },
+    querySelector(sel){ return sel==='#editor' ? this.form : sel==='[data-local-copy]'?local?.slot:null; },
     setAttribute(){}
   };
   const document = {
-    body:{dataset:{page:'editor',role:savedPatterns.length||isPattern?'editor':'contributor',root:'/test',nonce:'test-nonce',timezone:'UTC'}},
+    body:{dataset:{page:'editor',role:savedPatterns.length||isPattern?'editor':'contributor',root:'/test',nonce:'test-nonce',timezone:'UTC',currentUser:'7'}},
     querySelector:sel=>sel==='#panel' ? panel : notice
   };
   document.createElement=tag=>tag==='textarea'?{focus(){this.focused=true;}}:tag==='label'?{append(child){this.child=child;}}:tag==='input'?{}:{
@@ -97,11 +100,13 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
       'posts/42/autosaves':recovery ? [{...record,id:8,...(recoveredNotes?{meta:{footnotes:JSON.stringify(recoveredNotes)}}:{})}] : []
     };
     if(request.method==='POST') writes.push({url,body:JSON.parse(request.body),nonce:request.headers['X-WP-Nonce']});
+    if(reject&&request.method==='POST')return {ok:false,status:reject,json:async()=>({message:'Failed write'})};
     return {ok:true,headers:{get:()=>null},json:async()=>request.method==='POST' ? record : (reads[route] || [])};
   }
   let sequence=0;
   const crypto=secure?{randomUUID:()=> '0401556f-71aa-42dd-bd8b-'+String(++sequence).padStart(12,'0')}:undefined;
   const window=Object.assign(new EventTarget(),{wp:{blocks,blockSerializationDefaultParser:{parse:parseDocument}}});
+  if(local)window.wprLocalCopy=local.start;
   document.head={append(css,script){
     assert.ok(css.href.endsWith('editor.css'));
     assert.ok(script.src.endsWith('editor.js'));
@@ -110,7 +115,7 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     script.onload();
   }};
   admin.runInNewContext({document,window,fetch,FormData,File:class {},URLSearchParams,Event,crypto,confirm:()=>accept,
-    location:{search:isPattern?'?post=42&post_type=wp_block':existing ? '?post=42' : ''},history:{replaceState(){}},setInterval:()=>1,clearInterval(){}});
+    location:{origin:'https://local.example.test',search:isPattern?'?post=42&post_type=wp_block':existing ? '?post=42' : ''},history:{replaceState(){}},setInterval:fn=>{timer=fn;return 1;},clearInterval(){}});
   await flush();
   assert.match(panel.html,/data-save aria-keyshortcuts="Control\+S Meta\+S"/);
   const form=panel.form;
@@ -122,7 +127,7 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     return event.defaultPrevented;
   };
   const act=async action=>{panel.onclick({target:{closest:()=>({dataset:{action}})}});await flush();};
-  return {form,edit,key,fields,writes,notice,save,panel,previews,act,noteFields,chooser,list,up,down,info,label,apply,hint,copy,remove,undo,kind,transform,newText,before,after};
+  return {tick:()=>timer?.(),form,edit,key,fields,writes,notice,save,panel,previews,act,noteFields,chooser,list,up,down,info,label,apply,hint,copy,remove,undo,kind,transform,newText,before,after};
 }
 
 test('block labels can be applied from the keyboard without submitting until an explicit save',async()=>{
@@ -533,4 +538,73 @@ test('a pending line can cancel save; a stale outline cannot insert into a chang
   assert.equal(ui.fields.content.value,p+p);
   assert.equal(ui.newText.value,'Not yet inserted');
   assert.equal(ui.writes.length,0);
+});
+
+test('recover encrypted fields without changing publication choices; resume autosaves only after explicit save',async()=>{
+  const phrase=randomUUID();
+  const local=localControls(),a=await editor({notes:[],local});
+  assert.match(a.panel.html,/<\/form>\s*<details class="card" data-local-copy hidden>/);
+  a.fields.title.value='Old title';
+  a.fields.password.value='Not a recovery field';
+  a.fields.status.value='publish';
+  a.fields.excerpt.value='Locally edited excerpt';
+  await a.act('note-add');
+  a.noteFields.labels[0].child.value='Very private footnote';
+  a.edit();
+  const source=a.fields.content.value;
+  const file=await local.encrypt(phrase);
+  assert.equal(a.writes.length,0);
+  const restore=localControls(),b=await editor({notes:[],local:restore});
+  const review=await restore.review(file,phrase);
+  assert.match(review,/Very private footnote/);
+  assert.doesNotMatch(review,/Not a recovery field|publish|test-nonce/);
+  restore.controls['use-body'].checked=true;
+  restore.controls['use-excerpt'].checked=true;
+  await restore.click('use');
+  assert.equal(b.fields.title.value,'Title');
+  assert.equal(b.fields.password.value,'');
+  assert.equal(b.fields.status.value,'draft');
+  assert.equal(b.fields.content.value,source);
+  assert.equal(b.fields.excerpt.value,'Locally edited excerpt');
+  assert.equal(b.noteFields.labels[0].child.value,'Very private footnote');
+  b.key();await flush();
+  assert.match(b.notice.textContent,/Automatic saves paused/);
+  await b.tick();
+  assert.equal(b.writes.length,0);
+  await b.act('autosave');
+  assert.equal(b.writes.length,1);
+  assert.equal(b.writes[0].body.content,source);
+  assert.equal(b.writes[0].body.version,7);
+  assert.equal(b.writes[0].body.autosave_id,0);
+  assert.deepEqual(Object.keys(b.writes[0].body).sort(),['autosave_id','content','excerpt','meta','title','version']);
+  assert(!JSON.stringify(b.writes).includes(phrase));
+  b.fields.excerpt.value='Next edit';b.edit();await b.tick();
+  assert.equal(b.writes.length,2);
+});
+test('stale writes and withdrawn access preserve the open source and stop retries; download remains possible',async()=>{
+  for(const reject of [409,401,403]){
+    const local=localControls(),ui=await editor({reject,local});
+    ui.fields.content.value='Offline content';
+    ui.edit();
+    ui.key();await flush();
+    assert.equal(ui.writes.length,1);
+    assert.equal(ui.notice.textContent,'Failed write');
+    ui.fields.title.value='More typing';ui.edit();
+    await ui.tick();
+    assert.equal(ui.writes.length,1);
+    assert.equal(ui.fields.content.value,'Offline content');
+    const phrase=randomUUID();
+    const file=await local.encrypt(phrase);
+    const next=localControls();
+    await editor({local:next});
+    assert.match(await next.review(file,phrase),/Offline content/);
+    if(reject===409){
+      assert.equal(await local.review(file,phrase),'');
+      assert.match(local.controls.status.textContent,/conflict/);
+    }
+    const blocked=localControls();
+    await editor({local:blocked,recovery:true});
+    assert.equal(await blocked.review(file,phrase),'');
+    assert.match(blocked.controls.status.textContent,/working copy/);
+  }
 });
