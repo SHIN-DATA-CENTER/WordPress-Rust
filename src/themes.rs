@@ -427,6 +427,9 @@ pub(crate) fn catalog_for(db: &Connection, only_active: bool) -> Result<Vec<Valu
     Ok(all)
 }
 impl Active {
+    pub(crate) fn revision(&self) -> &str {
+        &self.revision
+    }
     pub(crate) fn starters(&self) -> &[starters::Starter] {
         self.source.as_ref().map_or(&[], |p| p.patterns.as_slice())
     }

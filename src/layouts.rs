@@ -1,5 +1,6 @@
 //! Per-theme site editor. Local packages are immutable; edits live in the
 //! site's database. Only a fixed, non-executable template language is accepted.
+mod working;
 use crate::{
     auth::Role,
     blocks::{self, Block},
@@ -296,13 +297,60 @@ fn info(c: &Ctx, t: &Active, part: bool, key: &str) -> Result<Value> {
         "title":{"raw":title,"rendered":esc(title)},"source":source,"origin":"theme",
         "content":{"raw":change.raw.as_deref().unwrap_or(&layout),"rendered":layout},"status":"publish",
         "has_theme_file":t.exact(view(key)).is_some(),"is_custom":false,"author":change.author,
-        "modified":change.date(),"version":change.version,"description":"",
+        "modified":change.date(),"version":change.version,"description":"","wpr_theme_revision":t.revision(),
         "_links":{"self":[{"href":format!("{}/wp-json/wp/v2/{ep}/{id}",c.base)}]}
     });
     if part {
         data["area"] = json!(key);
     }
     Ok(data)
+}
+pub(crate) fn address<'a>(
+    theme: &str,
+    part: bool,
+    parts: &'a [&'a str],
+) -> Option<(&'a str, &'a [&'a str])> {
+    let (key, tail) = match parts {
+        [name, "", key, tail @ ..] | [name, key, tail @ ..]
+            if *name == theme && supported(part, key) =>
+        {
+            (*key, tail)
+        }
+        [key, tail @ ..] => (*key, tail),
+        _ => return None,
+    };
+    supported(part, key).then_some((key, tail))
+}
+fn revision(item: &Change, parent: &str) -> Value {
+    json!({"id":item.version,"author":item.author,"date":item.date(),
+        "source":if item.raw.is_none(){"theme"}else{"custom"},
+        "content":{"raw":item.raw},"parent":parent})
+}
+fn forget_revision(c: &Ctx, r: &Http, t: &Active, key: &str, id: &str) -> Result<Response> {
+    if !r.q.flag("force", false)? {
+        return Err(Fault::bad(
+            "Specify force=true to permanently remove a template revision.",
+        ));
+    }
+    let id = positive(id)?;
+    db::atomic(c.db, || {
+        let active = themes::active(c.db)?;
+        if active.slug != t.slug || active.revision() != t.revision() {
+            return Err(Fault::conflict("Active theme changed. Reload."));
+        }
+        let mut past = history(c.db, &t.slug, key)?;
+        let i = past
+            .iter()
+            .position(|v| v.version == id)
+            .ok_or_else(Fault::not_found)?;
+        let previous = revision(&past.remove(i), &format!("{}//{key}", t.slug));
+        db::set(
+            c.db,
+            &format!("wpr_design_history:{}:{key}", t.slug),
+            &serde_json::to_string(&past).map_err(Fault::internal)?,
+        )?;
+        Ok(ok(json!({"deleted":true,"previous":previous})))
+    })
 }
 pub fn route(c: &Ctx, r: &Http, part: bool, parts: &[&str]) -> Result<Response> {
     c.require(Role::Administrator)?;
@@ -330,18 +378,28 @@ pub fn route(c: &Ctx, r: &Http, part: bool, parts: &[&str]) -> Result<Response> 
     let (key, actions) = match parts {
         [] if !r.is_delete() => (r.body.required("slug", 64)?, &[][..]),
         ["lookup"] if r.read() => (r.q.required("slug", 64)?, &[][..]),
-        [name, "", key, tail @ ..] | [name, key, tail @ ..] if **name == theme.slug => (*key, tail),
-        [key, tail @ ..] => (*key, tail),
-        _ => return Err(Fault::not_found()),
+        _ => address(&theme.slug, part, parts).ok_or_else(Fault::not_found)?,
     };
     if !choices(part).iter().any(|(k, _)| *k == key) {
         return Err(Fault::not_found());
+    }
+    if let ["autosaves", tail @ ..] = actions {
+        return working::route(c, r, &theme, key, part, tail);
+    }
+    if let ["revisions", id] = actions
+        && r.is_delete()
+    {
+        return forget_revision(c, r, &theme, key, id);
     }
     if r.read() {
         return match actions {
             [] => Ok(ok(r.q.project(info(c, &theme, part, key)?)?)),
             ["revisions"] | ["revisions", _] => {
-                let revisions=history(c.db,&theme.slug,key)?.iter().map(|v|json!({"id":v.version,"author":v.author,"date":v.date(),"source":if v.raw.is_none(){"theme"}else{"custom"},"content":{"raw":v.raw},"parent":format!("{}//{key}",theme.slug)})).collect::<Vec<_>>();
+                let parent = format!("{}//{key}", theme.slug);
+                let revisions = history(c.db, &theme.slug, key)?
+                    .iter()
+                    .map(|v| revision(v, &parent))
+                    .collect::<Vec<_>>();
                 if let Some(id) = actions.get(1) {
                     let id = positive(id)?;
                     return Ok(ok(r.q.project(
@@ -357,7 +415,7 @@ pub fn route(c: &Ctx, r: &Http, part: bool, parts: &[&str]) -> Result<Response> 
         };
     }
     if actions == ["preview"] && !r.is_delete() {
-        let normalized = compile(r.body.required("content", 65536)?, part)?;
+        let normalized = compile(working::input(r)?, part)?;
         return Ok(ok(json!({"rendered":normalized,"saved":false})));
     }
     db::atomic(c.db, || {
@@ -380,7 +438,7 @@ pub fn route(c: &Ctx, r: &Http, part: bool, parts: &[&str]) -> Result<Response> 
                         "Use a published override of the selected template.",
                     ));
                 }
-                Some(r.body.required("content", 65536)?.to_owned())
+                Some(working::input(r)?.to_owned())
             }
             ["revisions", id, "restore"] => {
                 let version = positive(id)?;
@@ -394,6 +452,9 @@ pub fn route(c: &Ctx, r: &Http, part: bool, parts: &[&str]) -> Result<Response> 
         };
         if let Some(text) = &raw {
             compile(text, part)?;
+        }
+        if actions.is_empty() {
+            working::consume(c, r, &theme, key)?;
         }
         save(c, r, &theme.slug, key, raw)?;
         let result = info(c, &theme, part, key)?;

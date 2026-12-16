@@ -236,16 +236,25 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
                 &layouts::selected(c.db, &theme, KEY)?,
                 &theme,
             )?)?)),
-            ["revisions"] => {
+            ["revisions"] | ["revisions", _] => {
                 let items = layouts::history(c.db, &theme, KEY)?
                     .iter()
                     .map(|change| {
                         let mut item = describe(change, &theme)?;
                         item["id"] = json!(change.version);
                         item["author"] = json!(change.author);
+                        item["parent"] = json!(stable_id(&theme)?);
                         Ok(item)
                     })
                     .collect::<Result<Vec<_>>>()?;
+                if let Some(id) = tail.get(1) {
+                    let wanted = crate::data::positive(id)?;
+                    let item = items
+                        .into_iter()
+                        .find(|v| v["id"] == wanted)
+                        .ok_or_else(Fault::not_found)?;
+                    return Ok(ok(r.q.project(item)?));
+                }
                 collection(&r.q, items)
             }
             _ => Err(Fault::not_found()),

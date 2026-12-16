@@ -1736,6 +1736,8 @@
     const item=styles ? await get('global-styles/themes/'+encodeURIComponent(theme)) : selected;
     const endpoint=(styles?'global-styles/':part?'template-parts/':'templates/')+item.id;
     const history=await get(endpoint+'/revisions?per_page=12');
+    let copy=styles?null:(await get(endpoint+'/autosaves'))[0];
+    let editingCopy=false;
     const group=(label,items)=>`<h2>${label}</h2>${items.map(t=>link(url(admin+'site-editor.php',{layout:t.slug}),t.title.raw+(t.source==='custom'?' ·':''),
       !styles && t.id===selected.id?'current':'')).join('')}`;
     const navigation=`<nav class="design-menu card" aria-label="Edit layout">
@@ -1754,6 +1756,11 @@
       `<p>${part?'Parts cannot contain {{content}}.':'Use exactly one {{content}} slot.'} Choose structural HTML with slots, or supported WordPress blocks. Check the normalized layout before saving.</p>
       <div class="actions">${['siteLink','siteLogo','siteLogoImage','siteTitle','siteDescription','navigation','searchForm','loginOut','pageTitle','year',...(part?[]:['header','content','sidebar','footer'])].map(k=>button('slot:'+k,'+ '+k)).join('')}</div>
       ${textarea('content','Template source',item.content.raw,13)}
+      <section class="card" aria-label="Private working copy">
+        <p data-design-copy role="status"></p>
+        <div class="actions">${button('copy-save','Save private copy')}&nbsp;${button('copy-load','Load private copy')}${button('copy-discard','Discard private copy','danger')}</div>
+        <small>Only you can load this copy. Saving a copy does not change the public site. Save changes publishes the layout.</small>
+      </section>
       <details id="compiled"><summary>Normalized layout</summary><pre>${e(item.content.rendered)}</pre></details>`;
     const versions=history.length?'<h2>Revisions</h2>'+table(['Version','Saved','Source',''],history.map(v=>row([
       e(v.id),e(shortDate(v.date||v.modified)),pill(v.source),button('revision:'+v.id,'Restore')
@@ -1774,19 +1781,63 @@
     stopDesign=()=>window.removeEventListener('beforeunload',ask);
     const refresh=async message=>{dirty=false;await siteEditor();show(message);};
     const version=item.version;
+    const area=styles?null:form.elements.namedItem('content');
+    const themeRevision=item.wpr_theme_revision;
+    function status(){
+      if(styles)return;
+      form.querySelector('[data-design-copy]').textContent=!copy?'No private copy.':
+        'Private copy · '+shortDate(copy.modified)+' UTC. '+
+        (copy.wpr_stale?'The active layout changed. Load, review and save a new private copy before publishing.':
+        editingCopy?'Loaded for review.':'Not loaded. Your public layout is shown.');
+      form.querySelector('[data-action="copy-load"]').disabled=!copy;
+      form.querySelector('[data-action="copy-discard"]').disabled=!copy;
+      form.querySelector('[data-action="copy-save"]').disabled=!!copy&&!editingCopy;
+    }
+    status();
+    async function working(op){
+      if(!area)return;
+      if(op==='copy-load'){
+        if(!copy || (dirty&&!confirm('Replace the unsaved source in this tab with your private copy?')))return;
+        area.value=copy.content.raw;
+        editingCopy=true;dirty=false;
+        area.focus();status();show('Loaded private source. Review the layout before publishing.');
+        return;
+      }
+      form.dataset.busy='true';
+      try{
+        if(op==='copy-discard'){
+          if(!copy||!confirm('Discard only this private copy? The source in this tab will not be replaced.'))return;
+          await call(endpoint+'/autosaves/'+copy.id+'?force=true',undefined,'DELETE');
+          copy=null;editingCopy=false;dirty=area.value!==item.content.raw;
+          status();show('Private copy discarded. No public change.');
+        }else if(op==='copy-save'){
+          if(copy&&!editingCopy)throw new Error('Load or discard your existing private copy first.');
+          if(copy?.wpr_stale&&!confirm('Confirm you reviewed the current template. Rebase your private copy on the current version?'))return;
+          const content=area.value;
+          const result=await call(endpoint+'/autosaves',{content,version,autosave_id:copy?.id||0,
+            wpr_theme_revision:themeRevision,wpr_rebase:!!copy?.wpr_stale});
+          copy=result.data;editingCopy=true;
+          dirty=area.value!==content;status();
+          show(dirty?'Saved the earlier source privately. Newer edits are still unsaved.':'Private copy saved. No public change.');
+        }
+      }finally{delete form.dataset.busy;}
+    }
     submit('#design',async d=>{
+      if(copy&&!editingCopy)throw new Error('Load or discard the private copy before publishing.');
+      if(copy?.wpr_stale)throw new Error('Review and save a new private copy before publishing.');
       const px=s=>s?s+'px':null;
       const data=styles?{
         styles:{color:{background:d.background||null,text:d.text||null},elements:{link:{color:{text:d.link||null}}},typography:{fontSize:px(d.font)}},
         settings:{layout:{contentSize:px(d.content),wideSize:px(d.wide)}}
-      }:{content:d.content};
-      await call(endpoint,{version,...data});
+      }:{content:d.content,autosave_id:copy?.id||0,wpr_theme_revision:themeRevision};
+      if(area)area.readOnly=true;
+      try{await call(endpoint,{version,...data});}finally{if(area)area.readOnly=false;}
       await refresh('Design saved.');
     });
     handle(async(op,id)=>{
       if(form.dataset.busy) return;
+      if(op==='copy-load'||op==='copy-save'||op==='copy-discard')return working(op);
       if(op==='slot'){
-        const area=form.elements.namedItem('content');
         area.setRangeText('{{'+id+'}}',area.selectionStart,area.selectionEnd,'end');
         area.focus();dirty=true;
       }else if(op==='preview'){

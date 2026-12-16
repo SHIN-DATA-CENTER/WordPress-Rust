@@ -13,6 +13,7 @@ mod batch;
 mod block_routes;
 mod catalog;
 mod comment_routes;
+mod design_routes;
 mod post_routes;
 mod post_schema;
 mod search;
@@ -71,8 +72,6 @@ fn methods(route: &str) -> Vec<&'static str> {
             | "comments"
             | "categories"
             | "tags"
-            | "templates"
-            | "template-parts"
     ) {
         result.push("DELETE")
     }
@@ -141,22 +140,8 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
             }
             continue;
         }
-        if ep == "global-styles" {
-            if c.at_least(Role::Administrator) {
-                routes["/wp/v2/global-styles/themes/(?P<stylesheet>[a-z0-9-]+)"] =
-                    json!({"namespace":"wp/v2","methods":["GET"]});
-                routes["/wp/v2/global-styles/(?P<id>[0-9]+)"] =
-                    json!({"namespace":"wp/v2","methods":methods(ep)});
-            }
-            continue;
-        }
-        if matches!(ep, "templates" | "template-parts") {
-            if c.at_least(Role::Administrator) {
-                routes[format!("/wp/v2/{ep}")] =
-                    json!({"namespace":"wp/v2","methods":["GET","POST"]});
-                routes[format!("/wp/v2/{ep}/(?P<id>[\\w/-]+)")] =
-                    json!({"namespace":"wp/v2","methods":methods(ep)});
-            }
+        if design_routes::handles(ep) {
+            design_routes::register(c, ep, help, &mut routes);
             continue;
         }
         if ep == "plugins" {
@@ -491,6 +476,9 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     if let Some(kind) = post_routes::kind(c, ep) {
         return post_routes::route(c, r, kind, rest);
     }
+    if design_routes::handles(ep) {
+        return design_routes::route(c, r, ep, rest);
+    }
     if !ENDPOINTS.contains(&ep) {
         return Err(Fault::not_found());
     }
@@ -518,12 +506,6 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     }
     if ep == "site-design-imports" {
         return crate::design_import::route(c, r, rest);
-    }
-    if ep == "global-styles" {
-        return crate::styles::route(c, r, rest);
-    }
-    if matches!(ep, "templates" | "template-parts") {
-        return crate::layouts::route(c, r, ep == "template-parts", rest);
     }
     if ep == "plugins" {
         return crate::extensions::route(c, r, rest);
