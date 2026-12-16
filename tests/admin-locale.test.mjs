@@ -11,7 +11,7 @@ const catalog = {
   'Thumbnail crop':'サムネイルの切り抜き','Fit inside':'縦横比を維持する',
   Settings:'一般設定', 'Site language':'サイトの言語', 'Settings saved.':'設定を保存しました。',
   'Who may comment':'コメントできるユーザー','Logged-in users only':'ログイン済みのユーザーのみ',
-  'Save changes':'変更を保存', 'Sidebar pattern ID':'サイドバーのパターン ID', 'No sidebar':'サイドバーなし'
+  'Save changes':'変更を保存', 'Sidebar pattern ID':'サイドバーのパターン ID', 'No sidebar pattern':'パターンなし'
 };
 async function settings(lang, next, ok=true) {
   const notice={}, writes=[];
@@ -102,7 +102,7 @@ test('sidebar setting keeps selections outside the suggestion list and escapes t
   const {panel}=await settings('ja','ja');
   assert.match(panel.innerHTML,/サイドバーのパターン ID<input name="sidebar_pattern" type="number" value="212"/);
   const choices=panel.innerHTML.split('<datalist id="sidebar-patterns">')[1].split('</datalist>')[0];
-  assert.match(choices,/value="0"[^>]*>サイドバーなし</);
+  assert.match(choices,/value="0"[^>]*>パターンなし</);
   assert.match(choices,/value="73"[^>]*>Events &amp; &lt;music&gt;</);
   assert.match(panel.innerHTML,/aria-describedby="sidebar-help"/);
 });

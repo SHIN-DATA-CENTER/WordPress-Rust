@@ -44,6 +44,7 @@ const DESTINATIONS: &[(&str, &str, &str, Role)] = &[
     ),
     ("comments", "edit-comments.php", "Comments", Role::Editor),
     ("themes", "themes.php", "Appearance", Role::Administrator),
+    ("widgets", "widgets.php", "Widgets", Role::Administrator),
     (
         "site_editor",
         "site-editor.php",
@@ -159,6 +160,7 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         "/wp-admin/profile.php" => "profile",
         "/wp-admin/options-general.php" => "settings",
         "/wp-admin/themes.php" => "themes",
+        "/wp-admin/widgets.php" if crate::rest::widgets::handles(c, "widgets") => "widgets",
         _ => return Err(Fault::not_found()),
     };
     // Keep direct navigation and visible menu destinations on the same role policy.
@@ -190,7 +192,14 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     // technology even when the surrounding dashboard chrome is Japanese.
     let panel_lang = if matches!(
         section,
-        "settings" | "profile" | "dashboard" | "users" | "tools" | "comments" | "themes"
+        "settings"
+            | "profile"
+            | "dashboard"
+            | "users"
+            | "tools"
+            | "comments"
+            | "themes"
+            | "widgets"
     ) {
         lang
     } else {
@@ -217,7 +226,10 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     ));
     let mut nav = String::new();
     for &(id, href, label, min) in DESTINATIONS {
-        if a.role < min || id == "network" && !operator {
+        if a.role < min
+            || id == "network" && !operator
+            || id == "widgets" && !crate::rest::widgets::handles(c, "widgets")
+        {
             continue;
         }
         let current = if section == id {

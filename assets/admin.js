@@ -1572,8 +1572,8 @@
       ${select('rss_use_excerpt',t('Feed content'),[[false,t('Full articles')],[true,t('Excerpts only')]],s.rss_use_excerpt)}
       ${select('primary_navigation',t('Header menu'),[[0,t('Automatic page list')],...menus.map(menu=>[menu.id,decode(menu.title.rendered)])],s.primary_navigation)}
       ${input('sidebar_pattern',t('Sidebar pattern ID'),s.sidebar_pattern??0,'number','min="0" step="1" required list="sidebar-patterns" aria-describedby="sidebar-help"')}
-      <datalist id="sidebar-patterns">${option(0,t('No sidebar'))}${patterns.map(m=>option(m.id,decode(m.title.rendered))).join('')}</datalist>
-      <p id="sidebar-help">${e(t('Choose a published pattern or enter its ID. Use 0 to disable. Only layouts with {{sidebar}} show it.'))}</p>
+      <datalist id="sidebar-patterns">${option(0,t('No sidebar pattern'))}${patterns.map(m=>option(m.id,decode(m.title.rendered))).join('')}</datalist>
+      <p id="sidebar-help">${e(t('Use 0 to disable the pattern only. Active widgets are separate. Only layouts with {{sidebar}} show them.'))}</p>
       ${select('show_on_front',t('Homepage'),[['posts',t('Latest posts')],['page',t('A static page')]],s.show_on_front)}
       ${input('page_on_front',t('Homepage ID (0 = none)'),s.page_on_front,'number','min="0"')}
       ${input('page_for_posts',t('Posts page ID (0 = none)'),s.page_for_posts,'number','min="0"')}
@@ -1597,6 +1597,100 @@
       await call('settings',d);
       if(d.language!==s.language) location.reload();
       else show(t('Settings saved.'),false,panel.lang);
+    });
+  }
+  async function widgets(focus=''){
+    const live='sidebar-1',tray='wp_inactive_widgets';
+    const [areas,items]=await Promise.all([get('sidebars'),get('widgets?context=edit&_fields=id,sidebar,instance,wpr_version')]);
+    const active=areas.find(area=>area.id===live),inactive=areas.find(area=>area.id===tray);
+    const version=active?.wpr_version;
+    const ids=[...(active?.widgets||[]),...(inactive?.widgets||[])];
+    if(!Number.isSafeInteger(version)||inactive?.wpr_version!==version||items.length!==ids.length||
+      items.some((item,index)=>item.wpr_version!==version||item.id!==ids[index]||!/^block-[1-9][0-9]*$/.test(item.id)||
+        item.sidebar!==(index<active.widgets.length?live:tray)||typeof item.instance?.raw?.content!=='string')){
+      throw new Error(t('The list changed. Reload before editing.'));
+    }
+    const label=area=>area===live?t('Sidebar'):t('Inactive widgets');
+    const zone=(area)=>`<section class="card"><h2>${e(label(area.id))}</h2>
+      ${area.widgets.length?'<ol>'+area.widgets.map((id,i)=>{
+        const action=(op,copy,style='outline')=>button(op+':'+id,copy+' · '+id,style);
+        return `<li><div class="actions">${action('edit',t('Edit'))}
+          ${i?action('up',t('Move up')):''}${i+1<area.widgets.length?action('down',t('Move down')):''}
+          ${area.id===live?action('deactivate',t('Deactivate')):action('delete',t('Delete permanently'),'danger')}</div></li>`;
+      }).join('')+'</ol>':'<p>'+e(t('No widgets.'))+'</p>'}</section>`;
+    panel.innerHTML=intro(t('Widgets'),link(root+'/',t('View site')))+
+      `<p>${e(t('Active widgets follow the optional pattern in layouts that include {{sidebar}}. Inactive widgets stay private.'))}</p>
+      ${zone(active)}${zone(inactive)}
+      <form id="widgets" class="card"><h2 data-widget-heading></h2>
+      ${select('sidebar',t('Destination'),[[tray,label(tray)],[live,label(live)]],tray)}
+      ${textarea('content',t('Block source'),'',7)}
+      <p>${e(t('Up to 32 KiB per widget. The two lists share a 24-widget and 64 KiB limit.'))}</p>
+      <div class="actions"><button type="submit">${e(t('Save widget'))}</button>
+      ${button('new',t('New widget'))}</div></form>`;
+    const form=panel.querySelector('#widgets');
+    const source=form.elements.namedItem('content');
+    const area=form.elements.namedItem('sidebar');
+    let selected,busy=false;
+    const say=(message,fail=false)=>show(t(message),fail,document.documentElement.lang);
+    const dirty=()=>source.value!==(selected?.instance.raw.content||'')||area.value!==(selected?.sidebar||tray);
+    const open=(item,move=true)=>{
+      if(move&&dirty()&&!confirm(t('Discard your unsaved widget changes?')))return;
+      selected=item;
+      source.value=item?.instance.raw.content||'';
+      area.value=item?.sidebar||tray;
+      form.querySelector('[data-widget-heading]').textContent=item?t('Edit')+' · '+item.id:t('New widget');
+      if(move)source.focus();
+    };
+    open(undefined,false);
+    if(focus)panel.querySelector('[data-action="edit:'+focus+'"]')?.focus();
+    const write=async(route,data,id,method='POST')=>{
+      if(busy)return;
+      busy=true;
+      const buttons=[...panel.querySelectorAll('button, textarea, select')];
+      buttons.forEach(node=>node.disabled=true);
+      let committed=false;
+      try{
+        const result=await call(route,data,method);
+        committed=true;
+        await widgets(id||(method!=='DELETE'?result.data.id:''));
+        say('Widgets saved.');
+      }catch(err){
+        if(committed)say('Saved, but refresh failed. Reload the page.',true);
+        else if(err.status===409)say('The list changed. Reload before editing.',true);
+        else show(err.message,true);
+      }finally{
+        if(!committed){buttons.forEach(node=>node.disabled=false);busy=false;}
+      }
+    };
+    submit('#widgets',async data=>{
+      if(busy)return;
+      if(!data.content.trim()){say('Enter block source.',true);return;}
+      if((data.sidebar===live||selected?.sidebar===live)&&!confirm(t('Change the public sidebar now?')))return;
+      const id=selected?.id;
+      await write(id?'widgets/'+id:'widgets',{id_base:'block',sidebar:data.sidebar,
+        instance:{raw:{content:data.content}},wpr_version:version},id);
+    });
+    handle(async(op,id)=>{
+      if(busy)return;
+      if(op==='new'){open();return;}
+      const item=items.find(w=>w.id===id);
+      if(!item)return;
+      if(op==='edit'){open(item);return;}
+      if(dirty()){say('Save your edits or open a new widget first.',true);return;}
+      if(op==='up'||op==='down'){
+        const order=[...(item.sidebar===live?active:inactive).widgets];
+        const i=order.indexOf(id),j=i+(op==='up'?-1:1);
+        if(i<0||j<0||j>=order.length)return;
+        if(item.sidebar===live&&!confirm(t('Change the public sidebar now?')))return;
+        [order[i],order[j]]=[order[j],order[i]];
+        await write('sidebars/'+item.sidebar,{widgets:order,wpr_version:version},id);
+      }
+      if(op==='deactivate'&&item.sidebar===live&&confirm(t('Move this widget to the inactive list?'))){
+        await write('widgets/'+id+'?wpr_version='+version,undefined,id,'DELETE');
+      }
+      if(op==='delete'&&item.sidebar===tray&&confirm(t('Permanently delete this inactive widget?'))){
+        await write('widgets/'+id+'?force=true&wpr_version='+version,undefined,'','DELETE');
+      }
     });
   }
   async function themes(){
@@ -2043,9 +2137,9 @@
       finally { lock(false); }
     });
   }
-  const views={tools,network,site_editor:siteEditor,plugins,custom_posts:posts,custom_terms:taxonomy,dashboard,posts,pages:posts,blocks:posts,navigation:posts,editor,media,categories:taxonomy,tags:taxonomy,comments,users,profile,settings,themes};
+  const views={tools,widgets,network,site_editor:siteEditor,plugins,custom_posts:posts,custom_terms:taxonomy,dashboard,posts,pages:posts,blocks:posts,navigation:posts,editor,media,categories:taxonomy,tags:taxonomy,comments,users,profile,settings,themes};
   const view=views[page];
-  if(!canWrite && ['posts','editor'].includes(page)||!canEdit&&['custom_posts','custom_terms','pages','blocks','navigation','categories','tags','comments'].includes(page)||!isAdmin&&['network','site_editor','plugins','themes','users','settings','tools'].includes(page)){
+  if(!canWrite && ['posts','editor'].includes(page)||!canEdit&&['custom_posts','custom_terms','pages','blocks','navigation','categories','tags','comments'].includes(page)||!isAdmin&&['network','widgets','site_editor','plugins','themes','users','settings','tools'].includes(page)){
     panel.textContent='This page is not available to your account.';
   }else{
     view().catch(err=>{panel.textContent='';show(err.message,true);}).finally(()=>panel.setAttribute('aria-busy','false'));

@@ -23,6 +23,7 @@ mod term_routes;
 mod theme_routes;
 pub(crate) mod transport;
 mod user_routes;
+pub(crate) mod widgets;
 pub(crate) use selection::{Selection, contextual, embedded};
 pub(crate) const ENDPOINTS: &[&str] = &[
     "plugins",
@@ -79,6 +80,7 @@ fn methods(route: &str) -> Vec<&'static str> {
 }
 fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
     let mut routes = json!({});
+    widgets::register(c, help, &mut routes);
     for ep in ENDPOINTS.iter().copied().chain(
         c.registry
             .types
@@ -475,6 +477,9 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     }
     if let Some(kind) = post_routes::kind(c, ep) {
         return post_routes::route(c, r, kind, rest);
+    }
+    if widgets::handles(c, ep) {
+        return widgets::route(c, r, ep, rest);
     }
     if design_routes::handles(ep) {
         return design_routes::route(c, r, ep, rest);

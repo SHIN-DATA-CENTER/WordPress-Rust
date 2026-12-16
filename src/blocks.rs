@@ -655,10 +655,12 @@ pub(crate) fn published_reference(c: &Ctx, kind: &str, id: i64) -> Result<Option
 
 pub(crate) fn sidebar(c: &Ctx) -> Result<String> {
     let id = c.opt("sidebar_pattern", "0")?.parse().unwrap_or(0);
-    let Some(pattern) = published_reference(c, "wp_block", id)? else {
-        return Ok(String::new());
+    let mut markup = if let Some(pattern) = published_reference(c, "wp_block", id)? {
+        content(&c.anonymous(), &pattern)?
+    } else {
+        String::new()
     };
-    let markup = content(&c.anonymous(), &pattern)?;
+    markup.push_str(&crate::rest::widgets::markup(c)?);
     if markup.trim().is_empty() {
         return Ok(String::new());
     }

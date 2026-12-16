@@ -131,6 +131,9 @@ async fn key_routes_discoverable_options_and_read_permissions_are_distinct() {
         "templates",
         "template-parts",
         "site-design-imports",
+        "widgets",
+        "sidebars",
+        "widget-types",
     ] {
         let path = format!("/wp/v2/{key}");
         assert!(
@@ -156,6 +159,9 @@ async fn key_routes_discoverable_options_and_read_permissions_are_distinct() {
         "navigation",
         "templates",
         "template-parts",
+        "widgets",
+        "sidebars",
+        "widget-types",
     ] {
         let path = format!("/wp/v2/{key}");
         let options = s
@@ -181,6 +187,6 @@ async fn key_routes_discoverable_options_and_read_permissions_are_distinct() {
     println!(
         "{}",
         json!({"surface":"wp72/native-discovery","anonymous_patterns":public.len(),
-        "admin_patterns":authorized.len(),"controller_pairs_checked":17,"full_reference_route_equivalence_tested":false})
+        "admin_patterns":authorized.len(),"controller_pairs_checked":20,"full_reference_route_equivalence_tested":false})
     );
 }
