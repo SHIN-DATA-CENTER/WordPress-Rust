@@ -4,7 +4,8 @@ import { strict as assert } from 'node:assert';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { copyFileSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
+import { parseStarter } from './pinned-parser.mjs';
+import { existsSync, copyFileSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
 import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -211,6 +212,78 @@ test('SQL → WXR → second site → converted theme → isolated network resto
   run('', ['network', 'unarchive', sub], restored);
   await serve('restored', visible);
   run('', ['network', 'verify', 'snapshot']);
+});
+
+test('reviewed Ipsum package: pinned parser, real CLI, source namespace and local cards', async t => {
+  const {cwd,run,report,fingerprint,rows,serve}=sandbox(t);
+  const src=join(root,'wp-content','themes','ipsum');
+  const packagePath=join('compiled','ipsum.wpr.json');
+  const conversion=report('', 'theme','convert',src,'compiled','--starter-patterns','--slug','ipsum','--allow-partial');
+  assert.equal(conversion.starter_patterns['ipsum/text-faqs'],'ipsum/text-faqs');
+  const review=report('','theme','review',packagePath);
+  assert.match(review.revision,/^[a-f0-9]{64}$/);
+  assert.equal(existsSync(join(cwd,'data')),false);
+  const input=JSON.parse(readFileSync(join(cwd,packagePath),'utf8'));
+  const digest=text=>createHash('sha256').update(text).digest('hex');
+  assert.equal(review.browser_script.sha256,digest(input.script));
+  assert.equal(review.stylesheet.sha256,digest(input.style));
+  assert.equal(review.notice.sha256,digest(input.notice));
+  assert.equal(review.script,undefined);
+  assert.equal(review.assets.length,Object.keys(input.assets).length);
+  const faq=review.patterns.find(p=>p.name==='ipsum/text-faqs');
+  assert.equal(review.patterns.find(p=>p.name==='ipsum/format-link').placeholders,1);
+  const parsed=parseStarter(faq);
+  assert.equal(parsed[0].blockName,'core/heading');
+  assert.equal(parsed.length,5);
+  assert.equal(parsed[1].attrs.showContent,true);
+  assert.ok(parsed.slice(1).every(b=>b.blockName==='core/details'));
+  const old='https://archive.example.test/library';
+  const article=`<!-- wp:pattern {"slug":"ipsum/text-faqs"} /-->
+<!-- wp:embed {"url":"${old}/guide/"} -->
+<figure class="wp-block-embed"><div class="wp-block-embed__wrapper">
+${old}/guide/
+</div></figure>
+<!-- /wp:embed -->`;
+  const sql=`INSERT INTO wp_options VALUES (1,'home','${old}','yes'),(2,'permalink_structure','/%postname%/','yes');
+INSERT INTO wp_users(ID,user_login,user_nicename,display_name) VALUES (11,'author','author','Author');
+INSERT INTO wp_posts(ID,post_author,post_type,post_status,post_password,post_parent,post_name,post_date,post_date_gmt,post_title,post_content,post_excerpt,guid) VALUES
+(1,11,'post','publish','',0,'reference','2024-02-03 05:06:07','2024-02-03 05:06:07','Reference','${article}','','${old}/?p=1'),
+(2,11,'page','publish','',0,'guide','2024-02-03 05:06:07','2024-02-03 05:06:07','Guide page','Guide body','','${old}/?page_id=2');`;
+  writeFileSync(join(cwd,'cards.sql'),sql);
+  run('', ['install']);
+  const imported=report('','import-mysql','cards.sql','--source-permalinks');
+  assert.equal(imported.content.content_urls_rewritten,2);
+  const before=rows('');
+  const initial=fingerprint('');
+  const wrong='f'.repeat(64);
+  assert.match(run('', ['theme','install',packagePath,'--expect-revision',wrong],{reject:true}),/reviewed revision/);
+  assert.equal(fingerprint(''),initial);
+  const guard=['--expect-revision',review.revision];
+  run('', ['theme','install',packagePath,...guard]);
+  const installed=fingerprint('');
+  assert.match(run('', ['theme','activate','ipsum','--expect-revision',wrong],{reject:true}),/reviewed revision/);
+  assert.equal(fingerprint(''),installed);
+  run('', ['theme','activate','ipsum',...guard]);
+  await serve('data',async get=>{
+    const page=await get('/reference/');
+    assert.match(page,/<summary>Who writes here\?<\/summary>/);
+    assert.match(page,/wp-embedded-content/);
+    assert.match(page,/application\/json\+oembed/);
+    assert.ok(page.includes('/assets/themes/ipsum/'+review.revision+'/theme.js'));
+    const root='/wp-json/oembed/1.0/embed?url='+encodeURIComponent(origin+'/guide/');
+    const card=JSON.parse(await get(root));
+    assert.equal(card.title,'Guide page');
+    assert.ok(card.html.includes(origin+'/guide/'));
+    assert.match(await get(root+'&format=xml'),/<title>Guide page<\/title>/);
+    await get('/wp-json/wp/v2/block-patterns/patterns',401);
+  });
+  run('', ['theme','activate','paper']);
+  await serve('data',async get=>{
+    const page=await get('/reference/');
+    assert.doesNotMatch(page,/Who writes here\?/);
+    assert.match(page,/wp-embedded-content/);
+  });
+  assert.deepEqual(rows(''),before);
 });
 
 // Each input independently puts a child BEFORE its parent. Waiting for an

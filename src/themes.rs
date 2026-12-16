@@ -2,6 +2,7 @@
 //! is executed or extracted by this server. Installation is a local CLI action.
 pub(crate) mod assigned;
 pub(crate) mod generated;
+mod review;
 pub(crate) mod starters;
 use crate::{
     auth,
@@ -290,8 +291,17 @@ impl Package {
         Self::parse(&raw)
     }
     pub fn install(&self, db: &Connection, replace: bool) -> Result<String> {
-        let raw = serde_json::to_string(self).map_err(Fault::internal)?;
+        self.install_checked(db, replace, None)
+    }
+    fn install_checked(
+        &self,
+        db: &Connection,
+        replace: bool,
+        expected: Option<&str>,
+    ) -> Result<String> {
+        let raw = self.encoded()?;
         let revision = auth::digest(&raw);
+        review::check(expected, &revision)?;
         db::atomic(db, || {
             let key = format!("{KEY}{}", self.slug);
             let previous = db::opt(db, &key, "")?;
@@ -355,7 +365,11 @@ pub fn active(db: &Connection) -> Result<Active> {
 }
 /// Caller owns the settings transaction. Validate before changing the active pointer.
 pub fn activate(db: &Connection, slug: &str) -> Result<()> {
+    activate_checked(db, slug, None)
+}
+fn activate_checked(db: &Connection, slug: &str, expected: Option<&str>) -> Result<()> {
     let theme = load(db, slug)?;
+    review::check(expected, &theme.revision)?;
     db::set(db, "stylesheet", &theme.slug)
 }
 pub fn catalog(db: &Connection) -> Result<Vec<Value>> {
@@ -567,17 +581,20 @@ pub fn command(db: &Connection, args: &[String]) -> Result<()> {
                 )
             }
         }
-        [op, file, ..]
-            if op == "install"
-                && (args.len() == 2 || args.len() == 3 && args[2] == "--replace") =>
-        {
-            let p = Package::from_file(Path::new(file))?;
-            let digest = p.install(db, args.len() == 3)?;
+        [op, file, flags @ ..] if op == "install" => {
+            let (replace, expected) = review::flags(flags, true)?;
+            let p = if expected.is_some() {
+                Package::from_review_file(Path::new(file))?
+            } else {
+                Package::from_file(Path::new(file))?
+            };
+            let digest = p.install_checked(db, replace, expected)?;
             println!("Installed {} {} ({digest})", p.slug, p.version);
         }
-        [op, slug] if op == "activate" => {
-            db::atomic(db, || activate(db, slug))?;
-            println!("Active theme: {slug}")
+        [op, slug, flags @ ..] if op == "activate" => {
+            let (_, expected) = review::flags(flags, false)?;
+            db::atomic(db, || activate_checked(db, slug, expected))?;
+            println!("Active theme: {slug}");
         }
         [op, slug] if op == "rollback" => {
             rollback(db, slug)?;
@@ -585,7 +602,7 @@ pub fn command(db: &Connection, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(Fault::bad(
-                "theme list | check FILE | install FILE [--replace] | activate SLUG | rollback SLUG",
+                "theme list | check FILE | review FILE | install FILE [--replace] [--expect-revision SHA256] | activate SLUG [--expect-revision SHA256] | rollback SLUG",
             ));
         }
     }

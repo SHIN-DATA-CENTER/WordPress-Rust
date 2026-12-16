@@ -265,7 +265,7 @@ impl Analyzer {
                         LIMIT
                     } else {
                         bytes += entry.body().len();
-                        let placeholders=entry.blocks.iter().filter(|line|matches!(line,Line::Button{href,..}|Line::Link{href,..} if href.is_empty()||href=="#")).count();
+                        let placeholders = entry.placeholders();
                         if placeholders != 0 {
                             self.report
                                 .starter_placeholders

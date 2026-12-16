@@ -108,6 +108,17 @@ pub(crate) fn validate(items: &[Starter]) -> Result<()> {
     Ok(())
 }
 impl Starter {
+    pub(crate) fn placeholders(&self) -> usize {
+        self.blocks
+            .iter()
+            .filter(|line| match line {
+                Line::Button { href, .. } | Line::Link { href, .. } => {
+                    href.is_empty() || href == "#"
+                }
+                _ => false,
+            })
+            .count()
+    }
     pub(crate) fn body(&self) -> String {
         let mut output = String::new();
         for (i, block) in self.blocks.iter().enumerate() {

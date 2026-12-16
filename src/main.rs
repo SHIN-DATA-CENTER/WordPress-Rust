@@ -14,6 +14,7 @@ use wordpress_rust::{
 
 const HELP: &str = "wordpress-rust [serve|install|site-list|network SUBCOMMAND|cron|check|site-health [--strict]|upgrade-db NEW_BACKUP_FILE|user SUBCOMMAND|plugin SUBCOMMAND|theme SUBCOMMAND|backup TARGET|export FILE|export-bundle NEW_DIR|verify-bundle DIR|import-bundle DIR [--dry-run]|import-mysql FILE [--prefix wp_] [--source-url URL] [--source-permalinks] [--uploads DIR] [--settings] [--dry-run]|import FILE [--dry-run] [--uploads DIR]|help]
 Offline: version | package-runtime NEW_DIR | verify-runtime DIR
+Themes: theme convert SOURCE [NEW_DIRECTORY] [--starter-patterns] [--dry-run] | theme review FILE | theme install FILE [--expect-revision SHA256] [--replace] | theme activate SLUG [--expect-revision SHA256]
 Authors: user imported-authors SOURCE_URL | user reassign-import SOURCE_URL FROM_ID TO_ID [--include-nonpublic] [--dry-run | --apply PLAN_SHA256]
 Inventory: plugin-inventory wxr FILE | plugin-inventory mysql FILE [--prefix wp_]
 Old paths: import-redirects wxr|mysql FILE [--prefix wp_] [--source-url URL] [--remove] [--dry-run | --apply PLAN_SHA256]
@@ -113,6 +114,21 @@ async fn execute() -> Result<()> {
     if command == "theme" && args.peek().is_some_and(|x| x == "convert") {
         args.next();
         return wordpress_rust::theme_convert::command(&args.collect::<Vec<_>>());
+    }
+    if command == "theme" && args.peek().is_some_and(|x| x == "review") {
+        args.next();
+        let file = args
+            .next()
+            .ok_or_else(|| Fault::bad("Use theme review FILE."))?;
+        if args.next().is_some() {
+            return Err(Fault::bad("Use theme review FILE."));
+        }
+        let package = wordpress_rust::themes::Package::from_review_file(Path::new(&file))?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&package.review()?).map_err(Fault::internal)?
+        );
+        return Ok(());
     }
     if command == "theme" && args.peek().is_some_and(|x| x == "check") {
         args.next();

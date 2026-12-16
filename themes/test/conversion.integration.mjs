@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { mkdtempDisposableSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { build } from '../build.mjs';
+import { parseStarter } from '../../tests/pinned-parser.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const program=process.env.WPR_BIN || resolve(root,process.env.CARGO_TARGET_DIR || 'target','debug',
@@ -79,6 +80,14 @@ for(const name of fixtures) {
         assert.ok(!script.includes('<?php'));
         assert.ok(initial.includes('ctx.root.dataset.convertedTheme = ctx.theme;'));
         assert.ok(invoke('check',compiled).includes(report.slug));
+        if(starter){
+          const review=JSON.parse(invoke('review',compiled));
+          assert.equal(review.patterns.length,original.patterns.length);
+          for(const pattern of review.patterns) {
+            parseStarter(pattern);
+            assert.equal(pattern.placeholders,report.starter_placeholders[name+'/'+pattern.name.split('/')[1]]||0);
+          }
+        }
       }
     } finally {
       temp.remove();

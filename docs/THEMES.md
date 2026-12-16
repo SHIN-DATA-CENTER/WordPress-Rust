@@ -27,6 +27,20 @@ Go to the front page, then a single post. **Fieldnotes** (TypeScript) adds a rea
 - Active settings are validated before they change. A missing or malformed active package falls back to Paper. The site only serves the currently active package's hashed CSS and JS paths; changing a theme invalidates old paths. For an already loaded page, reload after switching.
 - A browser module error cannot undo arbitrary DOM changes already made by a script. The built-in runtime marks a failed mount; if scripts cause issues switch to Paper from the CLI or administration page, which never loads theme assets.
 
+## Review a package without a site
+
+```text
+wordpress-rust theme review themes/dist/fieldnotes.wpr.json
+wordpress-rust theme install themes/dist/fieldnotes.wpr.json --expect-revision REVIEWED_SHA256
+wordpress-rust theme activate fieldnotes --expect-revision REVIEWED_SHA256
+```
+
+Replace `REVIEWED_SHA256` with the 64-digit **revision** in the review JSON. The first command works before installing a site. It inventories template and part names, assignable templates, generated Gutenberg starter content, placeholder counts, asset formats and sizes, and SHA-256 digests of browser JS, CSS, notices and assets. No hook runs; the source does not need to be trusted to execute. Use a direct, regular local path without symlinks or `..` for review and revision-checked installation.
+
+The revision identifies this build's **normalized package** (including CSS, JS and bundled file contents), not the raw file bytes. JSON spacing alone won't change it. It is neither a signature nor an approval of what the code does. Before activating, review the actual browser script and stylesheet from a trusted source and check placeholder destinations. If you rebuild, review the exact output you intend to install.
+
+Both optional guards reject a different revision before changing installed data or the active selection. Installation does not activate a new theme. **Replacing the active theme immediately updates its live package**, so test separately first. Replacing still requires `--replace` even when passing a digest. Built-in Paper and Midnight have no package revision; switch back with `theme activate paper`.
+
 ## Build a new theme
 
 Use a recent supported Node.js version (tested with 26) on the development machine, not a web upload. The pinned package lock installs TypeScript 6.0.3; avoid unreviewed hooks. See [TypeScript compiler options](https://www.typescriptlang.org/docs/handbook/compiler-options.html).

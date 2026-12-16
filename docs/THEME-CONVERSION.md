@@ -71,7 +71,7 @@ wordpress-rust theme convert ./classic-theme converted-classic --slug my-classic
 
 ## 3. 検証サイトだけで確認
 
-`theme check` はサイト DB の初期化前にも実行できます。インストールと有効化は、バックアップした検証サイトに対して個別に行ってください。
+`theme check` と `theme review FILE` はサイト DB の初期化前にも実行できます。後者の JSON ではテーマのテンプレート名、各スターターのマークアップ・未設定リンク件数、JS・CSS・画像などのダイジェストを確認できます。出力の `revision` を `theme install FILE --expect-revision SHA256` と `theme activate SLUG --expect-revision SHA256` の両方に指定すると、確認した正規化済みパッケージとは異なる版への切り替えを防げます。これは署名や安全性の保証ではありません。ブラウザーで実行するコードは別途確認してください。インストールと有効化は、バックアップした検証サイトに対して個別に行ってください。
 
 ```text
 wordpress-rust theme check converted-ipsum/wp-ipsum.wpr.json
