@@ -166,6 +166,10 @@ static METADATA: LazyLock<Vec<Value>> = LazyLock::new(|| {
     all.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     all
 });
+pub(crate) fn registered(key: &str, name: &str, render: bool) -> bool {
+    METADATA.iter().any(|v| v["name"] == key) && (!render || DYNAMIC.contains(&name))
+}
+
 fn meta(source: &Value) -> Value {
     let n = source["name"].as_str().unwrap_or_default();
     let name = n.strip_prefix("core/").unwrap_or(n);
@@ -783,7 +787,7 @@ pub fn route(c: &Ctx, r: &Http, endpoint: &str, parts: &[&str]) -> Result<Respon
             let mut render = Renderer::new(c);
             render.dynamic(kind, &attributes, &[], &post, None, 0)?;
             Ok(ok(
-                json!({"rendered":crate::smilies::display(c,render.forms.finish(posts::render(&render.out)))?}),
+                r.q.project(json!({"rendered":crate::smilies::display(c,render.forms.finish(posts::render(&render.out)))?}))?,
             ))
         }
         _ => Err(Fault::not_found()),

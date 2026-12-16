@@ -13,6 +13,10 @@ const window = {};
 runInNewContext(source, {window}, {filename:filename.pathname,timeout:2000,
   contextCodeGeneration:{strings:false,wasm:false}});
 
+export function parseDocument(markup) {
+  return window.wp.blockSerializationDefaultParser.parse(markup);
+}
+
 export function parseImage(markup,kind='core/image') {
   const parsed=window.wp.blockSerializationDefaultParser.parse(markup);
   assert.equal(parsed.length,1);

@@ -60,19 +60,25 @@
             photos.map((item,i)=>h('option',{key:item.id,value:i},item.title.rendered || 'Image '+item.id))),
           image && add('core/image','+ Image',{id:image.id,url:image.source_url,alt:image.alt_text || '',sizeSlug:'full',linkDestination:'none'}));
   }
-  function Editor({initial, area, photos, commands}) {
+  function Editor({initial, area, photos, commands, focus}) {
     const [value, change] = useState(initial);
     // Do not serialize from inside a Redux subscriber. WordPress save filters
     // may read other stores, so update the source only after React commits.
     element.useLayoutEffect(() => {
       if (value !== initial) {
+        if (focus) {
+          if (!supported(value)) throw new Error('This edit would introduce an unsupported block. Use the source editor.');
+          focus.commit(blocks.serialize(value));
+          return;
+        }
         area.value = blocks.serialize(value);
         area.dispatchEvent(new Event('input',{bubbles:true}));
       }
-    }, [area, initial, value]);
+    }, [area, initial, value, focus]);
     return h(SlotFillProvider, null,
       h(BlockEditorProvider, {value, onInput:change, onChange:change, settings},
-        h(InsertButtons,{photos,commands}),
+        !focus?.nested && h(InsertButtons,{photos,commands}),
+        focus && h('p',{className:'wpr-focus-note',role:'status'},'Editing '+focus.name+' only. Save still saves the whole document.'),
         h('div',{className:'wpr-toolbar'},h(BlockToolbar)),
         h('div',{className:'wpr-canvas editor-styles-wrapper'},
           h(BlockTools,null,h(WritingFlow,null,h(ObserveTyping,null,h(BlockList))))),
@@ -84,21 +90,21 @@
     componentDidCatch(e) {this.props.report(e);}
     render() {return this.state.error ? null : this.props.children;}
   }
-  window.wprMount = (container, area, report, photos=[]) => {
-    const source = area.value;
+  window.wprMount = (container, area, report, photos=[], focus=null) => {
+    const source = focus ? focus.read() : area.value;
     let value = [];
     if (source.trim()) {
       if (!source.trimStart().startsWith('<!-- wp:')) {
         throw new Error('Classic HTML stays in source mode. Use block markup to switch to visual editing.');
       }
       value = blocks.parse(source);
-      if (!value.length || !supported(value)) {
+      if (!value.length || !supported(value) || (focus && (value.length !== 1 || value[0].name !== focus.name))) {
         throw new Error('Unsupported or invalid block. Source was left unchanged.');
       }
     } else value = [blocks.createBlock('core/paragraph')];
     const renderRoot = createRoot(container);
     const close=()=>renderRoot.unmount();
-    renderRoot.render(h(Boundary,{report},h(Editor,{initial:value,area,photos,commands:close})));
+    renderRoot.render(h(Boundary,{report},h(Editor,{initial:value,area,photos,commands:close,focus})));
     return close;
   };
 })();

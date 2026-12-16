@@ -2,6 +2,12 @@
 
 This Rust implementation targets the [WordPress REST API](https://developer.wordpress.org/rest-api/) and the controllers in the pinned 7.2 snapshot. It does not proxy requests to a PHP server. Start with a disposable installation and the [authentication guide](OPERATIONS.md#http-and-rest). Credentials, passwords and nonces belong in private headers or forms, not URLs.
 
+## Block-type and preview discovery
+
+The route index and OPTIONS now describe the [block type](https://developer.wordpress.org/rest-api/reference/block-types/) collection, namespace and item separately. [Rendered blocks](https://developer.wordpress.org/rest-api/reference/rendered-blocks/) use `GET` or `POST` at `/wp-json/wp/v2/block-renderer/namespace/slug`, not a renderer collection. Descriptions are public; reading either resource requires contributor access or better. OPTIONS advertises `Allow` for a known, accessible type or a dynamic preview the caller can request. An extension preview also requires an editable post of the registered type: supply `post_id` in the OPTIONS query for the permission check. Static blocks, missing blocks and unavailable contexts have no advertised preview permission.
+
+Use `context=help` on the **index** to include schemas and `context=view` or `context=edit` on a resource. A renderer accepts an attributes object in POST or flat `attributes[key]` query strings in GET. `_fields` also projects the rendered response. Native schemas describe the implemented metadata, not every upstream script handle, callback, nested query or attribute validation rule. An empty preview is not evidence of frontend parity. No PHP template or plugin code is run.
+
 ## Terms discovery
 
 `categories`, `tags` and active native taxonomy routes describe collections and numeric items separately. `GET /wp-json/wp/v2?context=help` and `OPTIONS` share term properties, hierarchy-dependent `parent`, read filters, creation requirements and force-delete semantics. Only the built-in pair advertises supported batch writes. The regular namespace index omits full schemas. An unmatched OPTIONS path returns an empty array.

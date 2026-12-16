@@ -6,6 +6,12 @@ The original [WordPress 7.2](https://github.com/WordPress/WordPress/tree/7.2) br
 
 [Author and article blocks](AUTHOR-BLOCKS.md) cover public bylines, local initials, previous/next links and approved discussion counts. [Bulk list edits](BULK-ADMIN.md) keep separately saved working copies intact.
 
+## Edit one part of a mixed document
+
+Choose **Browse blocks** to list named blocks, including nested and unfamiliar ones, in source order. **Select in source** highlights that block's delimiters and content. **Edit this block visually** opens the supported, valid selection in isolation. You can update a paragraph next to an unsupported plugin block without asking Gutenberg to reserialize the plugin's content. Only the selected range changes. **Save** and working-copy recovery still apply to the whole document.
+
+For nested edits keep the same block type and a single root. Use source mode to remove a selection, change its parent or edit an unsupported type. Reload the list after source edits. This workflow requires well-formed boundaries matching the pinned WordPress parser (maximum 4,096 blocks, 64 levels); it never repairs ambiguous input automatically. Source offsets refer to the textarea value after normal browser newline handling, not the bytes of an imported file.
+
 ## Search and insert existing library images
 
 While editing a post, page, supported custom type or synced pattern as an author with the relevant edit rights, open **Find library images**. Press **Search images** with no terms to browse all public images, twelve per page. The picker only uses the current site's [Media collection](https://developer.wordpress.org/rest-api/reference/media/), never an external image service. Search terms stay outside the post data. New file uploads remain on **Media**.

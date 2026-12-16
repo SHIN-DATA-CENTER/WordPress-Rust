@@ -118,6 +118,8 @@ fn main() {
         );
         js.push_str("\n;\n");
     }
+    js.push_str(&read("assets/block-focus.js"));
+    js.push_str("\n;\n");
     js.push_str(&read("assets/editor.js"));
     fs::write(out.join("editor.js"), js).unwrap();
     let mut css = String::new();

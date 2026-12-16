@@ -592,7 +592,7 @@
       panel.querySelector('.wpr-editor').hidden=true;
     }
   }
-  async function visualMode(photos){
+  async function visualMode(photos,focus=null){
     if(unmount){sourceMode();return;}
     const button=panel.querySelector('[data-action="visual"]');
     const area=panel.querySelector('textarea[name="content"]');
@@ -600,9 +600,11 @@
     button.disabled=true;
     try{
       const mount=await loadEditor();
-      if(!button.isConnected) return;
+      if(!button.isConnected || unmount || panel.querySelector('#editor')?.dataset?.busy) return;
       const report=err=>queueMicrotask(()=>{sourceMode();show('Visual editor stopped. Source remains available: '+err.message,true);});
-      unmount=mount(container,area,report,photos);
+      unmount=mount(container,area,report,photos,focus);
+      const chooser=panel.querySelector('[data-block-outline]');
+      if(chooser) chooser.hidden=true;
       area.closest('label').hidden=true;container.hidden=false;
       button.setAttribute('aria-pressed','true');button.textContent='Edit source';
     }finally{button.disabled=false;}
@@ -712,7 +714,7 @@
     let previous=JSON.stringify(snapshot());
     const ask = event => {if(dirty){event.preventDefault();event.returnValue=true;}};
     const changed = event => {
-      if(!event?.target?.matches?.('[data-menu-field]')&&!event?.target?.matches?.('[data-picture-search]')) dirty=true;
+      if(!event?.target?.matches?.('[data-menu-field]')&&!event?.target?.matches?.('[data-picture-search]')&&!event?.target?.matches?.('[data-outline-index]')) dirty=true;
     };
     form.addEventListener('input',changed);
     form.addEventListener('change',changed);
@@ -958,13 +960,18 @@
     const patternChooser=starters.length ? `<label>Starter pattern<select id="starter-pattern">${starters.map(p=>option(p.name,p.title,'')).join('')}</select></label>${button('insert-starter','Insert copy')}` : '';
     const controls = menu
       ? `${button('insert-home','+ Home')}${insert(targets,'Published page','insert-page')}<small>Add links here, publish, then select the menu under Settings.</small>`
-      : `${button('visual','Visual editor')}${insert(synced,'Synced pattern','insert-pattern')}${copyChooser}${patternChooser}${extensionChooser}<small>Gutenberg · WordPress 7.2</small>`;
+      : `${button('visual','Visual editor')}${button('outline','Browse blocks')}${insert(synced,'Synced pattern','insert-pattern')}${copyChooser}${patternChooser}${extensionChooser}<small>Gutenberg · WordPress 7.2</small>`;
     panel.innerHTML = `<form id="editor">${intro((id ? 'Edit ' : 'New ') + label, (story ? button('preview-text','Preview text ↗') : '') + (id && story ? link(p.link,'View saved ↗') : '') + '<button type="submit" data-save aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S or Command+S)">Save</button>')}
       ${copies.length?`<div class="card recovery" data-recovery><strong>Previous working copy · ${e(shortDate(copies[0].date))} UTC</strong><p>${e(copies[0].title.raw)}</p><div class="actions">${button('recover','Recover in editor')}${button('discard','Discard','danger')}</div></div>`:''}
       <div class="editor-grid"><div class="card">
       ${input('title','Title',p.title?.raw,'text','maxlength="4096"')}
       <div class="actions insert-tools">${controls}</div>
       ${menu ? menuTools() : canPublish ? imageTools() : ''}
+      ${menu?'':`<div class="card" data-block-outline hidden>
+        <label>Document blocks<select data-outline-index></select></label>
+        <div class="actions">${button('outline-select','Select in source')}${button('outline-visual','Edit this block visually')}</div>
+        <small>Only supported blocks can open visually. The rest of your source stays intact. Save still saves the whole document.</small>
+      </div>`}
       <div class="wpr-editor" hidden></div>
       ${textarea('content',menu?'Menu · navigation block markup':'Content · blocks, HTML or plain text',p.content?.raw,17)}
       ${supportsNotes?(p.wpr_footnotes_unavailable?'<p>Imported footnote data needs review. No notes will be overwritten.</p>':noteTools()):''}
@@ -1028,13 +1035,35 @@
       await editor();
       show('Saved as '+saved.status+'.');
     });
-    let loadingPattern=false;
+    let loadingPattern=false, outline;
+    const chooser=form.querySelector('[data-block-outline]');
+    const area=form.querySelector('textarea[name="content"]');
+    if(chooser) form.addEventListener('input',event=>{
+      if(event.target===area){chooser.hidden=true;outline=undefined;}
+    });
     handle(async (op,rid) => {
       if(form.dataset.busy||loadingPattern) return;
       if(op==='note-add'&&notes)return notes.add();
       if(op==='note-remove'&&notes)return notes.remove();
       if(op==='preview-text'&&story) return previewText(form,type,id,id?p.version:0,notes);
       if(op==='visual') return visualMode(photos);
+      if(op==='outline'&&chooser){
+        sourceMode();
+        await loadEditor();
+        if(panel.querySelector('#editor')!==form||form.dataset.busy||unmount)return;
+        chooser.hidden=true;
+        outline=window.wprOutline(area);
+        const index=chooser.querySelector('[data-outline-index]');
+        index.innerHTML=outline.labels.map((label,i)=>option(i,label,0)).join('');
+        chooser.hidden=false;
+        index.focus();
+        return;
+      }
+      if((op==='outline-select'||op==='outline-visual')&&outline&&chooser&&!chooser.hidden){
+        const at=chooser.querySelector('[data-outline-index]').selectedIndex;
+        if(op==='outline-select')return outline.select(at);
+        return visualMode(photos,outline.focus(at));
+      }
       if(op.startsWith('pictures-')&&pictures)return pictures(op,rid);
       if(op==='compare') return copiesApi.compare(rid);
       if(op==='close-compare') {panel.querySelector('#comparison').hidden=true; return;}

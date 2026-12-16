@@ -10,6 +10,7 @@ use axum::{http::HeaderValue, response::Response};
 use serde_json::{Value, json};
 
 mod batch;
+mod block_routes;
 mod comment_routes;
 mod post_routes;
 mod post_schema;
@@ -48,13 +49,13 @@ pub(crate) const ENDPOINTS: &[&str] = &[
     "search",
 ];
 fn methods(route: &str) -> Vec<&'static str> {
-    if matches!(route, "block-renderer" | "site-design-imports" | "network") {
+    if matches!(route, "site-design-imports" | "network") {
         return vec!["GET", "POST"];
     }
     let mut result = vec!["GET"];
     if !matches!(
         route,
-        "types" | "taxonomies" | "statuses" | "search" | "themes" | "block-types" | ""
+        "types" | "taxonomies" | "statuses" | "search" | "themes" | ""
     ) {
         result.extend(["POST", "PUT", "PATCH"])
     }
@@ -87,6 +88,13 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
     ) {
         if ep == "settings" {
             routes["/wp/v2/settings"] = settings_schema::descriptor(c, help);
+            continue;
+        }
+        if ep == "block-types" {
+            block_routes::register(help, &mut routes);
+            continue;
+        }
+        if ep == "block-renderer" {
             continue;
         }
         if ep == "block-patterns" {
@@ -540,6 +548,9 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
             return Ok(settings_schema::options(c));
         }
     }
+    if matches!(ep, "block-types" | "block-renderer") {
+        return block_routes::route(c, r, ep, rest);
+    }
     if ep == "block-patterns" {
         return crate::blocks::patterns::route(c, r, rest);
     }
@@ -608,7 +619,6 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
         return posts::route(c, r, kind, rest);
     }
     match ep {
-        "block-types" | "block-renderer" => crate::blocks::route(c, r, ep, rest),
         "settings" if rest.is_empty() => {
             if r.read() {
                 Ok(ok(r.q.project(settings(c)?)?))
