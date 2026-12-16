@@ -20,16 +20,18 @@ Set `WPR_BIN` to select a different prebuilt executable. All eight cases must pa
 | Network rollback | Verify snapshot, copy only SQLite files to a new empty directory; both fingerprints identical; archived subsite gives 410 while main gives 200; unarchive restores page and theme | Pass |
 | Independent SQL and WXR slug fixtures | Different parents preserve /map/north/ and /atlas/north/; same-parent duplicate becomes /map/north-2/; rerun stable | Pass for both imports; both parent paths appear in the sitemap and resolve to the expected content; only the sibling gains a suffix |
 
-### WXR import sizes
+### WXR and SQL import sizes
 
-The generated fixtures use reverse source order, three preoccupied IDs, repeating child slugs under different parents, one non-login byline, nested approved and held replies, and duplicate metadata containing serialized UTF-8 strings and source URLs. The SQL-only comparison in `import_audit` separately runs at the same sizes.
+Independent serializers create equivalent WXR and SQL records in opposite orders. Each run starts with three preoccupied IDs, repeating child slugs under different parents, one non-login byline, nested approved and held replies, and duplicate metadata containing serialized UTF-8 strings and source URLs. WXR supplies explicit UTC timestamps, while SQL intentionally includes zero GMT dates, local wall times in Asia/Tokyo and reversed comment order. The SQL-only comparison in `import_audit` separately runs at the same sizes.
 
-| WXR items | Direct public paths | Draft / password quarantined | Replies | Ordered metadata values |
+| Items per format | Direct public paths | Draft / password quarantined | Replies | Ordered metadata values |
 | ---: | ---: | ---: | ---: | ---: |
 | 8 | 6 | 1 / 1 | 2 | 16 |
 | 128 | 96 | 16 / 16 | 32 | 256 |
 | 1,024 | 768 | 128 / 128 | 256 | 2,048 |
 
-For **each size**, a late self-parent error and a dry run keep the original all-table fingerprint. On success, check every ID, parent, byline, status, instant, numeric link and metadata value. Run `audit-import wxr --public-paths --strict` over all eligible paths and sample real anonymous loopback requests at both ends, including denial of non-public records. Re-export all items including the three initial records and reimport into a clean second directory. Compare the content projection, paths and repeat-import fingerprints. A changed source title is subsequently reported but never applied to the previously imported item. These fixtures do not cover arbitrary media trees, custom plugin tables or an external site's rewrite configuration.
+For **each size** and **both input formats**, a self-parent error and a dry run keep the original all-table fingerprint. On success, check every ID, parent, byline, status, creation and modification instant, numeric link, tag assignment, approved/held comment edge and ordered metadata value. Compare using source identities: local post and reply IDs may legitimately differ between databases. Run both `audit-import wxr` and `audit-import mysql` with `--public-paths --strict` against each database, and sample real anonymous loopback requests at both ends, including the publication boundary for comments and denial of non-public records. Test SQL→WXR→SQL and WXR→SQL→WXR: each overlapping import must skip all mapped rows with no logical change, including no duplicate comments. SQL is an offline input format, not a running MySQL backend.
+
+Re-export all items including the three initial records and reimport into a clean second directory. Compare the content projection, paths and repeat-import fingerprints. A changed source title is subsequently reported but never applied to the previously imported item. These fixtures do not cover arbitrary media trees, custom plugin tables or an external site's rewrite configuration.
 
 WordPress 7.2 [hierarchical slug rule](../wp-includes/post.php#L5870) scopes a page slug to its parent. Review changed paths before cutover. The tests use synthetic data and a hash-pinned upstream JavaScript syntax parser, not the upstream PHP runtime or a production migration. Parsing block delimiters and attributes does not verify the complete visual editor or browser behavior. No imported PHP or package JS is run by this test. Keep [native snapshots](NETWORK.md) separate from [portable exports](MIGRATION.md).

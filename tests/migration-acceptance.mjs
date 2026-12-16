@@ -398,6 +398,7 @@ function scaleRecords(size){
       <wp:status>${state}</wp:status><wp:post_password>${locked?'discard-me':''}</wp:post_password>
       <dc:creator>ImportAuthor</dc:creator>
       <wp:post_date>2026-02-01 09:00:00</wp:post_date><wp:post_date_gmt>2026-02-01 00:00:00</wp:post_date_gmt>
+      <wp:post_modified>2026-02-01 09:00:01</wp:post_modified><wp:post_modified_gmt>2026-02-01 00:00:01</wp:post_modified_gmt>
       <content:encoded><![CDATA[<p>Body-${id}</p><a href="${sourceOrigin}/?page_id=${target}">Related</a>]]></content:encoded>
       <wp:postmeta><wp:meta_key>scale-data</wp:meta_key><wp:meta_value><![CDATA[${opaque}]]></wp:meta_value></wp:postmeta>
       <wp:postmeta><wp:meta_key>scale-data</wp:meta_key><wp:meta_value>tail-${id}</wp:meta_value></wp:postmeta>
@@ -419,8 +420,179 @@ function scaleWxr(records,broken=false){
 }
 
 
-for(const n of [8,128,1024]) test('WXR scale '+n+': projection, late rollback, mapping, retry and anonymous resolution',async t=>{
-  const {cwd,run,read,report,fingerprint,serve}=sandbox(t);
+
+// A second serializer, independent of WXR. Force the SQL reader to use
+// source wall-clock times rather than the destination's UTC settings.
+function scaleSql(records,broken=false){
+  const sql=[];
+  function table(name,columns,rows){
+    const scalar=v=>typeof v==='number'?String(v):"'" + v.replaceAll("'","''") + "'";
+    const tuples=rows.map(cells=>'('+cells.map(scalar).join(',')+')');
+    sql.push(`INSERT INTO lab_${name}(${columns}) VALUES\n${tuples.join(',\n')};`);
+  }
+  table('options','option_name,option_value',[
+    ['home',sourceOrigin],['timezone_string','Asia/Tokyo'],['permalink_structure','/%postname%/'],
+  ]);
+  table('users','ID,user_login,display_name,user_nicename',[[4,'ImportAuthor','Sample author','importauthor']]);
+  table('terms','term_id,name,slug',[[8,'Sample','sample']]);
+  table('term_taxonomy','term_taxonomy_id,term_id,taxonomy,description,parent',[[93,8,'post_tag','',0]]);
+  const posts=[],metadata=[],comments=[],tags=[];
+  for(const row of records){
+    const {id,kind,slug,title,parent,target,opaque,state}=row;
+    const locked=state==='private';
+    const body=`<p>Body-${id}</p><a href="${sourceOrigin}/?page_id=${target}">Related</a>`;
+    posts.push([id,4,kind,slug,title,body,locked?'publish':state,locked?'discard-me':'',
+      broken&&id===1?1:parent,'2026-02-01 09:00:00','0000-00-00 00:00:00',
+      '2026-02-01 09:00:01','0000-00-00 00:00:00']);
+    metadata.push([id*2-1,id,'scale-data',opaque],[id*2,id,'scale-data','tail-'+id]);
+    if(kind==='post')tags.push([id,93,0]);
+    if(id%8===3){
+      // Deliberately reverse child and parent within the same post.
+      comments.push([id+1,id,id,'0','2026-02-01 09:00:06','Held-'+id],
+        [id,id,0,'1','2026-02-01 09:00:05','Reply-'+id]);
+    }
+  }
+  table('posts','ID,post_author,post_type,post_name,post_title,post_content,post_status,post_password,post_parent,post_date,post_date_gmt,post_modified,post_modified_gmt',posts);
+  table('postmeta','meta_id,post_id,meta_key,meta_value',metadata);
+  table('term_relationships','object_id,term_taxonomy_id,term_order',tags);
+  table('comments','comment_ID,comment_post_ID,comment_parent,comment_approved,comment_date,comment_content',comments);
+  return sql.join('\n');
+}
+
+// Compare each source object and edge to the fixture, not numeric IDs across
+// databases. SQL and WXR may traverse the same graph in opposite orders.
+function scaleGraph(read,dir,records){
+  return read('',dir,db=>{
+    const mappings=kind=>new Map(db.prepare("SELECT external_id,local_id FROM wxr_objects WHERE source=? AND kind=?")
+      .all(sourceOrigin,kind).map(r=>[Number(r.external_id),r.local_id]));
+    const ids=mappings('post'),replies=mappings('comment');
+    assert.equal(ids.size,records.length);
+    assert.equal(new Set(ids.values()).size,records.length);
+    assert.equal(replies.size,records.length/4);
+    assert.equal(new Set(replies.values()).size,replies.size);
+    const author=db.prepare(`SELECT u.ID,u.role,u.display_name,u.user_pass='!disabled-wxr' AS disabled FROM wxr_objects x
+      JOIN wp_users u ON x.local_id=u.ID WHERE x.source=? AND x.kind='author' AND x.external_id='ImportAuthor'`).get(sourceOrigin);
+    assert.ok(author?.ID>1);
+    assert.equal(author.role,'subscriber');
+    assert.equal(author.display_name,'Sample author');
+    assert.equal(author.disabled,1);
+    const actual=db.prepare('SELECT ID,post_parent,post_type,post_status,post_name,post_content,post_title,post_author,post_date,post_modified FROM wp_posts WHERE ID=?');
+    const metadata=db.prepare("SELECT meta_value FROM wp_postmeta WHERE post_id=? AND meta_key='scale-data' ORDER BY meta_id");
+    const terms=db.prepare(`SELECT t.slug FROM wp_term_relationships r JOIN wp_term_taxonomy x USING(term_taxonomy_id)
+      JOIN wp_terms t USING(term_id) WHERE r.object_id=? AND x.taxonomy='post_tag' ORDER BY r.term_order`);
+    const reply=db.prepare(`SELECT comment_post_ID AS post,comment_parent AS parent,comment_approved AS state,
+      comment_date AS stamp,comment_content AS body FROM wp_comments WHERE comment_ID=?`);
+    for(const row of records){
+      const obj=actual.get(ids.get(row.id));
+      assert.equal(obj.post_parent,row.parent?ids.get(row.parent):0);
+      assert.equal(obj.post_type,row.kind);
+      assert.equal(obj.post_status,row.state);
+      assert.equal(obj.post_name,row.slug);
+      assert.equal(obj.post_title,row.title);
+      assert.equal(obj.post_author,author.ID);
+      assert.equal(obj.post_date,'2026-02-01 00:00:00');
+      assert.equal(obj.post_modified,'2026-02-01 00:00:01');
+      assert.ok(obj.post_content.includes('Body-'+row.id+'</p>'));
+      assert.ok(obj.post_content.includes(origin+'/?page_id='+ids.get(row.target)+'"'),row.id+': content reference did not follow the local ID');
+      assert.deepEqual(metadata.all(obj.ID).map(v=>v.meta_value),[row.opaque,'tail-'+row.id]);
+      assert.deepEqual(terms.all(obj.ID).map(t=>t.slug),row.kind==='post'?['sample']:[]);
+      if(row.id%8===3){
+        const root=replies.get(row.id);
+        assert.deepEqual({...reply.get(root)},{post:obj.ID,parent:0,state:'approved',stamp:'2026-02-01 00:00:05',body:'Reply-'+row.id});
+        assert.deepEqual({...reply.get(replies.get(row.id+1))},{post:obj.ID,parent:root,state:'hold',stamp:'2026-02-01 00:00:06',body:'Held-'+row.id});
+      }
+    }
+    return ids;
+  });
+}
+
+async function sampleScale(serve,dir,records,local){
+  const n=records.length;
+  await serve(dir,async get=>{
+    for(const id of new Set([1,2,3,7,8,n-7,n-6,n-5,n-1,n])){
+      const row=records[id-1];
+      if(row.state!=='publish'){
+        await get(row.path,404);
+        await get('/wp-json/wp/v2/posts/'+local.get(id),404);
+        continue;
+      }
+      const html=await get(row.path);
+      assert.ok(html.includes('Body-'+id+'</p>'),row.path);
+      assert.ok(!html.includes('Held-'+id+'</'));
+      if(id%8===3){
+        const replies=JSON.parse(await get('/wp-json/wp/v2/comments?post='+local.get(id)));
+        assert.equal(replies.length,1);
+        assert.match(replies[0].content.rendered,new RegExp('Reply-'+id+'(?![0-9])'));
+      }
+    }
+  });
+}
+
+async function compareSql(env,records){
+  const {cwd,run,read,report,fingerprint,serve}=env;
+  const n=records.length;
+  const dir='sql-first';
+  const cli=(...args)=>JSON.parse(run('',args,{dir}));
+  const source='scale.sql';
+  const options=[source,'--prefix','lab_','--source-permalinks'];
+  const sql=['import-mysql',...options];
+  const audit=['audit-import','mysql',...options,'--public-paths','--strict'];
+  const wxr=['import','scale.xml'];
+  run('',['install'],{dir});
+  cli('import','prior.xml');
+  const baseline=fingerprint('',dir);
+  writeFileSync(join(cwd,source),scaleSql(records,true));
+  assert.match(run('',sql,{dir,reject:true}),/Invalid post hierarchy|[Cc]yclic|[Rr]ecursive|hierarchy/);
+  assert.equal(fingerprint('',dir),baseline);
+  const raw=scaleSql(records);
+  writeFileSync(join(cwd,source),raw);
+  const preview=cli(...sql,'--dry-run');
+  assert.equal(fingerprint('',dir),baseline);
+  const content=preview.content;
+  assert.equal(content.created,n);
+  assert.equal(content.local_dates_converted,2*n+n/4);
+  assert.equal(content.dates_defaulted,0);
+  assert.equal(content.protected_made_private,n/8);
+  assert.equal(content.publish_status,n*3/4);
+  assert.equal(content.comments_created,n/4);
+  assert.equal(content.missing_parents,0);
+  assert.equal(content.authors_disabled,1);
+  assert.equal(content.slug_changes,0);
+  assert.deepEqual(cli(...sql),{...preview,content:{...content,dry_run:false}});
+  const saved=fingerprint('',dir);
+  const local=scaleGraph(read,dir,records);
+  await sampleScale(serve,dir,records,local);
+  for(const [folder,invoke] of [[dir,cli],['data',(...args)=>report('',...args)]]){
+    const before=fingerprint('',folder);
+    for(const check of [invoke(...audit),invoke('audit-import','wxr','scale.xml','--public-paths','--strict')]){
+      assert.equal(check.needs_review,false);
+      assert.equal(check.checks.checked_items,n);
+      assert.equal(check.checks.checked_replies,n/4);
+      assert.equal(check.checks.policy_private,n/8);
+      assert.equal(check.checks.public_paths.direct,n*3/4);
+      assert.equal(check.checks.rewritten_texts,n);
+      assert.ok(check.checks.remapped_ids>0);
+    }
+    for(const mode of folder===dir?['wxr','sql']:['sql','wxr']){
+      const retry=mode==='wxr'?invoke(...wxr):invoke(...sql).content;
+      assert.equal(retry.skipped_existing,n);
+      assert.equal(retry.created,0);
+      assert.equal(retry.comments_created,0);
+      assert.equal(fingerprint('',folder),before);
+    }
+  }
+  assert.equal(fingerprint('',dir),saved);
+  writeFileSync(join(cwd,source),raw.replace("'試験📘 1'","'Changed'"));
+  assert.equal(cli(...sql).content.skipped_existing,n);
+  const drift=cli(...audit.slice(0,-1));
+  assert.equal(drift.needs_review,true);
+  assert.equal(drift.checks.differences.title_changes,1);
+  assert.equal(fingerprint('',dir),saved);
+}
+
+for(const n of [8,128,1024]) test('WXR and SQL scale '+n+': projection, late rollback, cross-format retry and anonymous resolution',async t=>{
+  const env=sandbox(t);
+  const {cwd,run,read,report,fingerprint,serve}=env;
   run('', ['install']);
   // Occupy unrelated IDs. Source identity, not the local integer, must win.
   const seed=`<rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/"><channel>
@@ -463,39 +635,10 @@ for(const n of [8,128,1024]) test('WXR scale '+n+': projection, late rollback, m
   assert.equal(report('','import','scale.xml').skipped_existing,n);
   assert.equal(fingerprint(''),before);
 
-  const local=read('','data',db=>{
-    const ids=new Map(db.prepare("SELECT CAST(external_id AS INTEGER) AS old,local_id FROM wxr_objects WHERE source=? AND kind='post'").all(sourceOrigin).map(r=>[r.old,r.local_id]));
-    assert.equal(ids.size,n);
-    assert.equal(new Set(ids.values()).size,n);
-    const user=db.prepare("SELECT local_id FROM wxr_objects WHERE source=? AND kind='author'").get(sourceOrigin);
-    assert.ok(user?.local_id>1);
-    const actual=db.prepare('SELECT ID,post_parent,post_type,post_status,post_name,post_content,post_title,post_author,post_date FROM wp_posts WHERE ID=?');
-    const metadata=db.prepare("SELECT meta_value FROM wp_postmeta WHERE post_id=? AND meta_key='scale-data' ORDER BY meta_id");
-    for (const row of records){
-      const obj=actual.get(ids.get(row.id));
-      assert.equal(obj.post_parent,row.parent?ids.get(row.parent):0);
-      assert.equal(obj.post_type,row.kind);
-      assert.equal(obj.post_status,row.state);
-      assert.equal(obj.post_name,row.slug);
-      assert.equal(obj.post_title,row.title);
-      assert.equal(obj.post_author,user.local_id);
-      assert.equal(obj.post_date,'2026-02-01 00:00:00');
-      assert.ok(obj.post_content.includes(origin+'/?page_id='+ids.get(row.target)+'"'),row.id+': content reference did not follow the local ID');
-      assert.deepEqual(metadata.all(obj.ID).map(v=>v.meta_value),[row.opaque,'tail-'+row.id]);
-    }
-    return ids;
-  });
-  await serve('data',async get=>{
-    for (const id of new Set([1,2,3,7,8,n-7,n-6,n-5,n-1,n])){
-      const row=records[id-1];
-      if(row.state!=='publish'){
-        await get(row.path,404);
-        await get('/wp-json/wp/v2/posts/'+local.get(id),404);
-        continue;
-      }
-      assert.ok((await get(row.path)).includes('Body-'+id+'</p>'),row.path);
-    }
-  });
+  const local=scaleGraph(read,'data',records);
+  await sampleScale(serve,'data',records,local);
+  await compareSql(env,records);
+  assert.equal(fingerprint(''),before);
   // A second, freshly initialized database must preserve the re-exported
   // records without requiring access to an external server or selecting PHP.
   run('', ['export','exchange.xml']);
