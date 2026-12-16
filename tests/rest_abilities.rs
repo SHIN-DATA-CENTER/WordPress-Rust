@@ -116,7 +116,7 @@ async fn role_filter_is_not_authorization_and_user_projection_is_current_account
     let admin = s.admin().await;
     let (reader, profile) = member(&s, &admin).await;
     let all = read(&s, &reader, "abilities").await;
-    assert_eq!(all.as_array().unwrap().len(), 3);
+    assert_eq!(all.as_array().unwrap().len(), 5);
     assert!(!all.to_string().contains("private@example.test"));
     let limited = read(
         &s,
@@ -126,7 +126,9 @@ async fn role_filter_is_not_authorization_and_user_projection_is_current_account
     .await;
     assert_eq!(
         limited,
-        json!([{"name":"core/get-user-info","label":"ユーザー情報の取得","required_capabilities":[]}])
+        json!([{"name":"core/get-user-info","label":"ユーザー情報の取得","required_capabilities":[]},
+        {"name":"core/content-query","label":"コンテンツの検索","required_capabilities":[]},
+        {"name":"core/users-query","label":"ユーザーの検索","required_capabilities":[]}])
     );
     for path in [SITE, SETTINGS] {
         let response = call(&s, &reader, "GET", path).await;
@@ -311,7 +313,7 @@ async fn catalog_links_preserve_filters_and_bad_inputs_never_expand_scope() {
     assert!(head.bytes.is_empty());
     for filter in [
         "namespace=custom",
-        "category=content",
+        "category=missing",
         "meta[public]=false",
         "meta[annotations][destructive]=true",
     ] {

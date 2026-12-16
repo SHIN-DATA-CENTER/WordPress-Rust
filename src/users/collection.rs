@@ -77,7 +77,7 @@ pub(crate) fn allowed(c: &Ctx, q: &Data) -> bool {
         })
 }
 
-fn publication(c: &Ctx, q: &Data, f: &mut Filter) -> Result<()> {
+pub(crate) fn publication(c: &Ctx, q: &Data, f: &mut Filter) -> Result<()> {
     // false means no additional filter. It never widens public visibility.
     let types = match q.0.get("has_published_posts") {
         None | Some(Value::Bool(false)) => None,

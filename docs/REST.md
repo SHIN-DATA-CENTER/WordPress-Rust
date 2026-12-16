@@ -34,7 +34,21 @@ GET /wp-json/wp-abilities/v1/abilities/core/settings-get/run?input[group]=readin
 
 Collections default to 50 per page (maximum 100). Filter the catalog by category, namespace, current capabilities, `meta[public]`, `meta[show_in_rest]` or boolean `meta[annotations][readonly]`, `destructive`, `idempotent`. Metadata links describe the operation, not a grant to execute it. The current user's identity comes from authentication, not an input ID. The two site operations require an administrator. Results are unwrapped JSON objects. Settings use only 19 approved fields across general, reading, writing and discussion, intersecting group and field filters. The native version is identified honestly; both site URLs refer to this site's base.
 
-Inputs use bracket-encoded GET parameters, up to 32 distinct fields. Unsupported fields, group values and input shapes fail rather than broadening the request. HEAD is a bodyless read. The native server advertises GET only and refuses writes to known execution routes with 405. There is no PHP execution, callback registration, environment inspection or general-purpose command runner. The content category exists even when no content query is implemented. No claims of arbitrary plugin, query or metadata compatibility. Test: `cargo test --locked --test rest_abilities`.
+Inputs use bracket-encoded GET parameters, up to 32 distinct fields. Unsupported fields, group values and input shapes fail rather than broadening the request. HEAD is a bodyless read. The native server advertises GET only and refuses writes to known execution routes with 405. There is no PHP execution, callback registration, environment inspection or general-purpose command runner. No claims of arbitrary plugin, query or metadata compatibility.
+
+### Query abilities
+
+```text
+GET /wp-json/wp-abilities/v1/abilities/core/content-query/run?input[where][type]=page&input[where][parent]=0&input[fields][]=title.rendered
+GET /wp-json/wp-abilities/v1/abilities/core/users-query/run?input[where][has_published_posts][]=post&input[fields][]=name&input[pagination][per_page]=10
+```
+
+These two reads require authentication and return `items` and `pagination` (`total`, `total_pages`) in the body. Read each operation's `input_schema` and `output_schema` for the exact fields. Array inputs use repeated `[]` or numeric indexes; when using curl, disable URL globbing or percent-encode brackets. Use `input[fields][]` for each item's fields, not the outer REST `_fields` projection. The inner projection always includes `id`. Parent names such as `date` select both `date.site` and `date.gmt` as ISO timestamps with offsets. Results are ordered newest first for posts, login ascending for users. The page size defaults to 10 or to 100 with IDs, slugs or usernames. A page beyond a nonempty result is a 404, while no matches yield zero totals. The native server bounds each page to 100 records and 8 MiB of serialized items.
+
+- [Content](../wp-includes/abilities/class-wp-abilities-content.php): `where.type` is mandatory, `post` or `page` per the [pinned registrations](../wp-includes/post.php). Optional filters: IDs, normalized slugs, statuses, author ID and/or visible slug, and parent ID on pages. The default is published; explicit IDs or slugs also find readable non-public rows. Viewing drafts, pending or future posts requires edit access. Raw fields require edit rights; a locked body or excerpt is blank. A private row hidden from the caller does not contribute to the totals.
+- [Users](../wp-includes/abilities/class-wp-abilities-users.php): IDs, slugs and published-post filters. Login and role filters require an administrator. Other callers see public bylines only, not authors of exclusively protected posts. Sensitive fields are limited to the caller or an administrator. Use `core/get-user-info` for your own profile regardless of publication history. As in the native user API, `avatar_urls` is an empty object and no external service is contacted.
+
+Both operations apply exact filters together, not text search. Native collation, slugs, five-role permissions and server-rendered content still differ from PHP and plugins. Tests: `cargo test --locked --test rest_abilities --test ability_queries`.
 
 ## DataViews entity metadata
 
