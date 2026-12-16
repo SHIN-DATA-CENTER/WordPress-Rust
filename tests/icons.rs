@@ -14,6 +14,53 @@ async fn read(site: &Site, who: &Client, path: &str) -> Value {
 }
 
 #[tokio::test]
+async fn source_picker_can_load_only_pinned_thumbnails_without_a_session() {
+    let site = Site::new(true);
+    let a = site.admin().await;
+    let names = read(&site, &a, "icons/core?_fields=name").await;
+    for entry in names.as_array().unwrap() {
+        let slug = entry["name"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("core/")
+            .unwrap();
+        let path = format!("/assets/core-icons/{slug}.svg");
+        let response = site.visit(&path).await;
+        let svg = response.expect(200).text();
+        assert_eq!(
+            response.headers["content-type"],
+            "image/svg+xml; charset=utf-8"
+        );
+        assert_eq!(
+            response.headers["content-security-policy"],
+            "default-src 'none'; sandbox"
+        );
+        assert_eq!(response.headers["x-content-type-options"], "nosniff");
+        assert!(
+            svg.starts_with("<svg ") && svg.contains("fill=\"none\"") && !svg.contains("style=")
+        );
+        assert!(roxmltree::Document::parse(&svg).is_ok(), "{slug}");
+    }
+    let image = site
+        .request(
+            &Client::default(),
+            "HEAD",
+            "/assets/core-icons/at-symbol.svg",
+            &[],
+            vec![],
+        )
+        .await;
+    assert!(image.expect(200).bytes.is_empty());
+    for path in [
+        "/assets/core-icons/wordpress.svg",
+        "/assets/core-icons/core-admin/wordpress.svg",
+        "/assets/core-icons/at-symbol.png",
+    ] {
+        site.visit(path).await.expect(404);
+    }
+}
+
+#[tokio::test]
 async fn all_public_artwork_and_labels_match_the_manifest_and_no_private_slug_is_discoverable() {
     let site = Site::new(true);
     let admin = site.admin().await;

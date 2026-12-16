@@ -67,6 +67,9 @@ legend {font-weight:600;font-size:.9rem}
 .wpr-converted :is(.wpr-theme-header,.wpr-theme-footer) > .wp-block-group {width:100%}
 .wpr-converted .wpr-part-flex,.wpr-converted .wp-block-navigation,.site .wp-block-search {display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
 .wpr-converted .wpr-part-flex {justify-content:space-between}
+.icon-grid {display:grid;gap:.5rem;grid-template-columns:repeat(auto-fit,minmax(min(8rem,100%),1fr));max-height:23rem;overflow:auto;padding:.3rem}
+.icon-grid button {display:flex;flex-direction:column;align-items:center;gap:.35rem;overflow-wrap:anywhere}
+.icon-grid img {background:#fff;border-radius:.25rem;padding:.15rem}
 .site .wp-block-search {max-width:100%;padding-block:.6rem}
 .wp-block-icon svg {display:inline-block;vertical-align:middle;max-width:100%;height:auto}
 .wp-block-icon.aligncenter {text-align:center}

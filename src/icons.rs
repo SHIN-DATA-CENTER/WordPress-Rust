@@ -13,6 +13,17 @@ pub(crate) fn find(name: &str) -> Option<&'static Value> {
     PUBLIC.iter().find(|icon| icon["name"] == name)
 }
 
+/// Render the same static shape as a self-hosted thumbnail, with no inline
+/// styles or request-supplied attributes. Unknown names never reach the disk.
+pub(crate) fn asset(slug: &str) -> Option<String> {
+    let icon = find(&format!("core/{slug}"))?;
+    Some(
+        icon["content"]
+            .as_str()?
+            .replace("style=\"fill: none\"", "fill=\"none\""),
+    )
+}
+
 pub(crate) fn render(attrs: &Value) -> Option<String> {
     let icon = find(attrs["icon"].as_str()?)?;
     let svg = icon["content"].as_str()?.trim();

@@ -445,6 +445,77 @@
     }
     return select('featured_media',t('Featured image'),list,current);
   }
+  function iconTools(){
+    return `<details class="image-picker" data-icon-picker><summary>${e(t('Choose an icon'))}</summary>
+      <p>${e(t('Search English names or keywords, or leave blank to see all icons. Insertions switch to source and append a block.'))}</p>
+      <div class="actions"><label>${e(t('Search icons'))}<input data-icon-field data-icon-search type="search" maxlength="120"></label>
+      ${button('icons-search',t('Search icons'))}</div>
+      <label>${e(t('Accessible label (leave blank for decoration)'))}<input data-icon-field data-icon-label type="text" maxlength="256" autocomplete="off"></label>
+      <p role="status" data-icon-status></p>
+      <div class="icon-grid" data-icon-list></div></details>`;
+  }
+  function iconPicker(form){
+    const box=form.querySelector('[data-icon-picker]');
+    const search=box?.querySelector?.('[data-icon-search]');
+    if(!search)return null;
+    const label=box.querySelector('[data-icon-label]');
+    const status=box.querySelector('[data-icon-status]');
+    const list=box.querySelector('[data-icon-list]');
+    const current=()=>panel.querySelector('#editor')===form&&!form.dataset.busy;
+    const names=new Set();
+    let busy=false;
+    async function run(op,selected){
+      if(busy||!current())return;
+      if(op==='icons-search'){
+        busy=true;
+        names.clear();
+        list.innerHTML='';
+        list.setAttribute('aria-busy','true');
+        status.textContent=t('Searching…');
+        try{
+          const query=search.value.trim();
+          const {data}=await call(url('icons/core',{search:query,_fields:'name,label'}));
+          if(!current()||search.value.trim()!==query){status.textContent='';return;}
+          const cards=[];
+          for(const icon of Array.isArray(data)?data:[]){
+            if(typeof icon?.name!=='string'||!/^core\/[a-z0-9-]{1,64}$/.test(icon.name)||
+               typeof icon.label!=='string'||!icon.label.trim()||names.has(icon.name))continue;
+            names.add(icon.name);
+            // Request only bundled artwork, never HTML or SVG from API fields.
+            const path=e(root+'/assets/core-icons/'+icon.name.slice(5)+'.svg');
+            cards.push(`<button type="button" class="outline" data-action="icons-append:${e(icon.name)}">
+              <img width="24" height="24" loading="lazy" src="${path}" alt="">${e(icon.label)}</button>`);
+            if(names.size===91)break;
+          }
+          list.innerHTML=cards.join('');
+          status.textContent=names.size?t('Icons found: {n}').replace('{n}',names.size):t('No matching icons.');
+        }catch(error){status.textContent='';throw error;}
+        finally{list.setAttribute('aria-busy','false');busy=false;}
+        return;
+      }
+      if(op!=='icons-append'||!names.has(selected))return;
+      const attrs={icon:selected};
+      if(label.value.trim())attrs.ariaLabel=label.value.trim();
+      const encoded=JSON.stringify(attrs)
+        .replaceAll('\\\\','\\u005c').replaceAll('--','\\u002d\\u002d')
+        .replaceAll('<','\\u003c').replaceAll('>','\\u003e').replaceAll('&','\\u0026')
+        .replaceAll('\\"','\\u0022');
+      sourceMode();
+      const area=form.elements.namedItem('content');
+      area.value+=(area.value.trim()?'\n\n':'')+'<!-- wp:icon '+encoded+' /-->';
+      area.dispatchEvent(new Event('input',{bubbles:true}));
+      area.focus();area.setSelectionRange(area.value.length,area.value.length);
+      label.value='';
+      show(t('Icon inserted at the end. Save to keep it.'),false,editorLang);
+    }
+    for(const input of [search,label])input.addEventListener('keydown',event=>{
+      if(event.key!=='Enter'||event.isComposing||event.keyCode===229)return;
+      event.preventDefault();
+      if(input===search&&!event.repeat)act(()=>run('icons-search'));
+    });
+    search.addEventListener('input',()=>{names.clear();list.innerHTML='';status.textContent='';});
+    return run;
+  }
   function imageTools(){
     return `<details class="image-picker" data-image-picker><summary>${e(t('Find library images'))}</summary>
       <p>${e(t('Search all pages of public images. Inserting adds a block at the end, not at the caret.'))}</p>
@@ -722,7 +793,7 @@
     let previous=JSON.stringify(snapshot());
     const ask = event => {if(dirty){event.preventDefault();event.returnValue=true;}};
     const changed = event => {
-      if(!event?.target?.matches?.('[data-menu-field]')&&!event?.target?.matches?.('[data-picture-search]')&&!event?.target?.matches?.('[data-term-filter]')&&!event?.target?.matches?.('[data-outline-index]')&&!event?.target?.matches?.('[data-outline-name]')) dirty=true;
+      if(!event?.target?.matches?.('[data-menu-field]')&&!event?.target?.matches?.('[data-picture-search]')&&!event?.target?.matches?.('[data-icon-field]')&&!event?.target?.matches?.('[data-term-filter]')&&!event?.target?.matches?.('[data-outline-index]')&&!event?.target?.matches?.('[data-outline-name]')) dirty=true;
     };
     form.addEventListener('input',changed);
     form.addEventListener('change',changed);
@@ -1119,6 +1190,7 @@
       ${input('title',t('Title'),p.title?.raw,'text','maxlength="4096"')}
       <div class="actions insert-tools">${controls}</div>
       ${menu ? menuTools() : canPublish ? imageTools() : ''}
+      ${!menu&&canWrite ? iconTools() : ''}
       ${menu?'':`<div class="card" data-block-outline hidden lang="${editorLang}">
         <label>${e(t('Document blocks'))}<select data-outline-index></select></label>
         <div class="actions"><label>${e(t('List label'))} <input data-outline-name type="text" maxlength="128" autocomplete="off" placeholder="${e(t('Clear to reset'))}"></label>${button('outline-rename',t('Apply label'))}</div>
@@ -1160,6 +1232,7 @@
     const form=panel.querySelector('#editor');
     groups.forEach((group,i)=>group.bind(form,i));
     const pictures=canPublish&&!menu?imagePicker(form,story):null;
+    const icons=canWrite&&!menu?iconPicker(form):null;
     const notes=supportsNotes&&!p.wpr_footnotes_unavailable?footnoteEditor(form,p):null;
     const copiesApi=workingCopies(form,endpoint,p,copies[0],notes);
     submit('#editor',async (d,form) => {
@@ -1322,6 +1395,7 @@
         if(op==='outline-select')return outline.select(at);
         return visualMode(photos,outline.focus(at));
       }
+      if(op.startsWith('icons-')&&icons)return icons(op,rid);
       if(op.startsWith('pictures-')&&pictures)return pictures(op,rid);
       if(op==='compare') return copiesApi.compare(rid);
       if(op==='close-compare') {panel.querySelector('#comparison').hidden=true; return;}

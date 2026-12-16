@@ -50,6 +50,8 @@ async fn saved_site_language_localizes_only_supported_admin_content() {
         "&quot;Browse blocks&quot;:&quot;ブロック一覧&quot;",
         "投稿を編集",
         "アイキャッチ画像に設定",
+        "アイコンを選ぶ",
+        "読み上げ用のラベル（装飾用なら空欄）",
         "メニューソース",
         "直前の編集を取り消しました",
         "脚注を作成するには HTTPS",

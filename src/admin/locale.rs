@@ -607,6 +607,33 @@ const JAPANESE: &[(&str, &str, &str)] = &[
         "メニューが表示上限の128 KiBを超えています。",
     ),
     ("editor", "Image #{id}", "画像 #{id}"),
+    ("editor", "Choose an icon", "アイコンを選ぶ"),
+    (
+        "editor",
+        "Search English names or keywords, or leave blank to see all icons. Insertions switch to source and append a block.",
+        "英語の名前やキーワードで検索できます。空欄で検索すると、すべて表示します。選ぶとソース編集に切り替わり、本文の末尾にブロックを追加します。",
+    ),
+    ("editor", "Search icons", "アイコンを検索"),
+    (
+        "editor",
+        "Accessible label (leave blank for decoration)",
+        "読み上げ用のラベル（装飾用なら空欄）",
+    ),
+    (
+        "editor",
+        "Icons found: {n}",
+        "アイコンが{n}件見つかりました。",
+    ),
+    (
+        "editor",
+        "No matching icons.",
+        "該当するアイコンはありません。",
+    ),
+    (
+        "editor",
+        "Icon inserted at the end. Save to keep it.",
+        "本文の末尾にアイコンを追加しました。変更を保存してください。",
+    ),
     ("editor", "Find library images", "ライブラリから画像を探す"),
     (
         "editor",

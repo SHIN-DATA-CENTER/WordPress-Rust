@@ -27,6 +27,11 @@ async function mount({role='author',privateNow=false,missing=false,initial=502}=
      excerpt:{raw:''},featured_media:initial,version:1,link:'/draft/'};
   const search=Object.assign(new EventTarget(),{value:''});
   const status={},list={setAttribute(){}},basket={};
+  const iconSearch=Object.assign(new EventTarget(),{value:''});
+  const iconLabel=Object.assign(new EventTarget(),{value:''});
+  const iconStatus={},iconList={setAttribute(){}},iconQueries=[];
+  const iconBox={querySelector:key=>({'[data-icon-search]':iconSearch,'[data-icon-label]':iconLabel,
+    '[data-icon-status]':iconStatus,'[data-icon-list]':iconList}[key])};
   const box={querySelector:sel=>({'[data-picture-search]':search,'[data-picture-status]':status,
       '[data-picture-list]':list,'[data-picture-basket]':basket}[sel])};
   const fields=Object.fromEntries(Object.entries({title:'Fresh',content:'',excerpt:'',status:'draft',
@@ -35,7 +40,7 @@ async function mount({role='author',privateNow=false,missing=false,initial=502}=
   Object.assign(fields.content,{focus(){this.focused=true;},setSelectionRange(){},dispatchEvent(e){changes.push(e.type);}});
   Object.assign(fields.featured_media,{options:[],add(entry){this.options.push(entry);},dispatchEvent(e){changes.push(e.type);}});
   const form=Object.assign(new EventTarget(),{dataset:{},elements:{namedItem:name=>fields[name]},
-    querySelector:sel=>sel==='[data-image-picker]'?box:{},querySelectorAll:()=>[]});
+    querySelector:sel=>sel==='[data-image-picker]'?box:sel==='[data-icon-picker]'?iconBox:{},querySelectorAll:()=>[]});
   const panel={setAttribute(){},querySelector:sel=>sel==='#editor'?form:null},notice={};
   const document={body:{dataset:{root,page:'editor',role,nonce:'nonce',timezone:'UTC'}},
     querySelector:sel=>sel==='#panel'?panel:notice,createElement:()=>({})};
@@ -56,6 +61,16 @@ async function mount({role='author',privateNow=false,missing=false,initial=502}=
       return response(record);
     }
     reads.push(path);
+    if(path==='icons/core') {
+      assert.equal(params.get('_fields'),'name,label');
+      iconQueries.push(params.get('search'));
+      return response(params.get('search')==='none'?[]:[
+        {name:'core/at-symbol',label:'At & <symbol>',content:'untrusted content'},
+        {name:'core-admin/wordpress',label:'private'},
+        {name:'core/path/extra',label:'wrong path'},
+        {name:'core/at-symbol',label:'duplicate'}
+      ]);
+    }
     if(path==='types/post')return response({rest_base:'posts',taxonomies:[]});
     if(path==='posts/18')return response(record);
     if(path==='media'){
@@ -88,8 +103,69 @@ async function mount({role='author',privateNow=false,missing=false,initial=502}=
     document.head={append(_,script){script.onload();}};
     fakeWindow.wprMount=()=>Object.assign(()=>{},{insertImages(items){visualInserts.push(items);return true;}});
   }
-  return {panel,form,fields,search,searches,reads,status,notice,basket,list,changes,visualInserts,writes,click,act,save,enableVisual};
+  return {panel,form,fields,search,searches,reads,status,notice,basket,list,changes,visualInserts,writes,click,act,save,enableVisual,
+    iconSearch,iconLabel,iconStatus,iconList,iconQueries};
 }
+
+test('The contributor icon catalog uses site-local thumbnails and appends one parser-safe source block',async()=>{
+  const m=await mount({role:'contributor'});
+  assert.match(m.panel.innerHTML,/Choose an icon/);
+  assert.doesNotMatch(m.panel.innerHTML,/Find library images/);
+  m.iconSearch.value='Email & links';
+  const key=Object.assign(new Event('keydown',{cancelable:true}),{key:'Enter'});
+  m.iconSearch.dispatchEvent(key); await tick();
+  assert.ok(key.defaultPrevented);
+  assert.deepEqual(m.iconQueries,['Email & links']);
+  assert.match(m.iconList.innerHTML,/src="\/sites\/letters\/assets\/core-icons\/at-symbol\.svg"/);
+  assert.match(m.iconList.innerHTML,/At &amp; &lt;symbol&gt;/);
+  assert.doesNotMatch(m.iconList.innerHTML,/untrusted content|private|wrong path|duplicate/);
+  assert.equal(m.iconStatus.textContent,'Icons found: 1');
+  await m.act('icons-append:core-admin/wordpress');
+  assert.equal(m.fields.content.value,'');
+  const label='Email → "A & B" <mail> -- map \\ icon';
+  m.iconLabel.value=label;
+  const input=Object.assign(new Event('keydown',{cancelable:true}),{key:'Enter'});
+  m.iconLabel.dispatchEvent(input); await tick();
+  assert.ok(input.defaultPrevented);
+  m.fields.content.value='First paragraph.';
+  await m.act('icons-append:core/at-symbol');
+  const raw=m.fields.content.value;
+  assert.ok(raw.startsWith('First paragraph.\n\n<!-- wp:icon '));
+  const serialized=raw.split('<!-- wp:icon ')[1].split(' /-->')[0];
+  assert.doesNotMatch(serialized,/--|[<>&]/);
+  assert.deepEqual(JSON.parse(serialized),{icon:'core/at-symbol',ariaLabel:label});
+  const parsed=parseImage(raw.slice(raw.indexOf('<!-- wp:icon ')),'core/icon');
+  assert.equal(parsed.attrs.icon,'core/at-symbol');
+  assert.equal(parsed.attrs.ariaLabel,label);
+  assert.deepEqual(m.changes,['input']);
+  assert.equal(m.iconLabel.value,'');
+  assert.equal(m.writes.length,0);
+  await m.save();
+  assert.equal(m.writes[0].body.content,raw);
+  assert.doesNotMatch(JSON.stringify(m.writes),/Email & links/);
+});
+
+test('Icon picker ignores composing input and clears old choices without overwriting a newer query',async()=>{
+  const m=await mount();
+  m.iconSearch.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{key:'Enter',isComposing:true}));
+  await tick();
+  assert.equal(m.iconQueries.length,0);
+  m.click('icons-search');
+  m.iconSearch.value='changed';
+  m.iconSearch.dispatchEvent(new Event('input'));
+  await tick();
+  assert.equal(m.iconList.innerHTML,'');
+  await m.act('icons-append:core/at-symbol');
+  assert.equal(m.fields.content.value,'');
+  m.iconSearch.value='none';
+  await m.act('icons-search');
+  assert.equal(m.iconStatus.textContent,'No matching icons.');
+  m.iconSearch.value='';
+  await m.act('icons-search');
+  await m.act('icons-append:core/at-symbol');
+  assert.equal(m.fields.content.value,'<!-- wp:icon {"icon":"core/at-symbol"} /-->');
+  assert.equal(m.writes.length,0);
+});
 
 test('A title edit retains an off-page featured image; explicit removal stays possible',async()=>{
   const m=await mount();

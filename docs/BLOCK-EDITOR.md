@@ -49,6 +49,8 @@ Source mode writes the pinned 7.2 [image](../wp-includes/blocks/image/block.json
 
 ## Core icons
 
+In the post, page or pattern editor use **Choose an icon**. Search an English name, e.g. `arrow`, or a keyword like `email`. Leave it blank to see the whole public set. Add an accessible label for an informative icon, or leave it empty for decoration. Select an icon to append it to the source buffer. No save or publish is triggered by the picker. The icon preview loads only bundled public thumbnails from the current site. The picker does not trust SVG content from search results.
+
 A pinned icon selected by name works in a post, synced pattern and the authenticated `block-renderer/core/icon` preview. In **Source** use e.g.:
 
 ```html

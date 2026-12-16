@@ -272,6 +272,19 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
     } else {
         format!("wpr_session_{key}")
     };
+    if let Some(file) = r.path.strip_prefix("/assets/core-icons/") {
+        if !r.read() {
+            return Err(Fault::not_found());
+        }
+        let name = file.strip_suffix(".svg").ok_or_else(Fault::not_found)?;
+        let svg = crate::icons::asset(name).ok_or_else(Fault::not_found)?;
+        let mut response = content("image/svg+xml; charset=utf-8", svg);
+        response.headers_mut().insert(
+            "content-security-policy",
+            HeaderValue::from_static("default-src 'none'; sandbox"),
+        );
+        return Ok(response);
+    }
     if r.path == "/assets/style.css" && r.read() {
         return Ok(content(
             "text/css; charset=utf-8",
