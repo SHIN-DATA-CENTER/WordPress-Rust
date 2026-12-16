@@ -669,6 +669,69 @@ pub(crate) fn discussion_input(
     let xml = to_wxr(&dump, source, &opts, &mut Report::default(), false)?;
     Ok((xml, source_zone(&opts)?))
 }
+#[derive(Default, Serialize)]
+pub(crate) struct AuditInput {
+    #[serde(skip)]
+    pub xml: String,
+    #[serde(skip)]
+    pub zone: Option<crate::clock::Zone>,
+    skipped_transient_posts: usize,
+    excluded_revisions: usize,
+    ignored_inserts: usize,
+    excluded_options: usize,
+    pub unpaired_postmeta: usize,
+    pub unpaired_comments: usize,
+    pub unpaired_relationships: usize,
+    pub missing_taxonomy_rows: usize,
+}
+pub(crate) fn audit_source(
+    sql: &str,
+    prefix: &str,
+    source_url: Option<&str>,
+    permalinks: bool,
+) -> Result<AuditInput> {
+    let dump = if permalinks {
+        sql::read_for_links(sql, prefix)?
+    } else {
+        sql::read(sql, prefix)?
+    };
+    let (opts, source) = source_options(&dump, source_url)?;
+    let mut report = Report::default();
+    let xml = to_wxr(&dump, source, &opts, &mut report, permalinks)?;
+    let posts = keyed(dump.rows("posts"), "id")?;
+    let mut input = AuditInput {
+        zone: source_zone(&opts)?,
+        xml,
+        skipped_transient_posts: report.ignored_transient_posts,
+        excluded_revisions: posts
+            .values()
+            .filter(|p| p.text("post_type") == "revision")
+            .count(),
+        ignored_inserts: dump.ignored_inserts,
+        excluded_options: dump.discarded_options,
+        missing_taxonomy_rows: report.missing_relationships,
+        ..Default::default()
+    };
+    // Include relationships that have no owner in this dump separately.
+    // Revisions and transient objects deliberately have no WXR item here.
+    for (table, column, counter) in [
+        ("postmeta", "post_id", &mut input.unpaired_postmeta),
+        ("comments", "comment_post_id", &mut input.unpaired_comments),
+        (
+            "term_relationships",
+            "object_id",
+            &mut input.unpaired_relationships,
+        ),
+    ] {
+        for row in dump.rows(table) {
+            if !posts.contains_key(&row.id(column)?) {
+                *counter += 1;
+            }
+        }
+    }
+    Ok(input)
+}
+
 pub(crate) fn redirect_input(
     sql: &str,
     prefix: &str,

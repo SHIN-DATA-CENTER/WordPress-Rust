@@ -1,5 +1,6 @@
 //! WordPress eXtended RSS 1.2 interchange.
 //! Read-only inputs, explicit transactions, no PHP evaluation or network fetching.
+pub mod audit;
 mod bundle;
 pub mod discussion;
 mod links;

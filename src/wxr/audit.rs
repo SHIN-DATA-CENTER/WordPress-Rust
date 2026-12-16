@@ -1,0 +1,476 @@
+//! Check one export against the corresponding imported rows in a read-only
+//! snapshot. No content, user data, attachment paths or source URLs in reports.
+use super::{
+    CONTENT, DC, EXCERPT, Element, Import, MAX_XML, Report, WP, channel, children, document, field,
+    integer, limited_read, meta, metadata, normalized, retained_key, source_name, stamp, value,
+    values,
+};
+use crate::{
+    clock::Zone,
+    db,
+    error::{Fault, Result},
+    mysql, paths,
+};
+use rusqlite::{Connection, OpenFlags, params};
+use serde::Serialize;
+use serde_json::json;
+use std::{collections::HashSet, path::Path, time::Duration};
+
+#[derive(Default, Serialize)]
+struct Buckets {
+    posts: usize,
+    pages: usize,
+    attachments: usize,
+    synced_patterns: usize,
+    navigation: usize,
+    other: usize,
+}
+impl Buckets {
+    fn count(&mut self, kind: &str) {
+        let n = match kind {
+            "post" => &mut self.posts,
+            "page" => &mut self.pages,
+            "attachment" => &mut self.attachments,
+            "wp_block" => &mut self.synced_patterns,
+            "wp_navigation" => &mut self.navigation,
+            _ => &mut self.other,
+        };
+        *n += 1;
+    }
+}
+
+#[derive(Default, Serialize)]
+struct Checks {
+    source_by_kind: Buckets,
+    matched_by_kind: Buckets,
+    source_items: usize,
+    checked_items: usize,
+    remapped_ids: usize,
+    source_replies: usize,
+    checked_replies: usize,
+    rewritten_texts: usize,
+    policy_private: usize,
+    // These counters may overlap. No count is a percentage.
+    differences: Differences,
+}
+#[derive(Default, Serialize, PartialEq)]
+struct Differences {
+    unpaired_sql_rows: usize,
+    missing_items: usize,
+    shared_targets: usize,
+    type_changes: usize,
+    status_changes: usize,
+    now_public: usize,
+    parent_changes: usize,
+    page_attributes_changed: usize,
+    discussion_policy_changed: usize,
+    sticky_changes: usize,
+    byline_changes: usize,
+    slug_changes: usize,
+    title_changes: usize,
+    date_changes: usize,
+    dates_unverifiable: usize,
+    body_changes: usize,
+    excerpt_changes: usize,
+    metadata_changes: usize,
+    missing_term_links: usize,
+    missing_files: usize,
+    featured_image_changes: usize,
+    missing_block_references: usize,
+    unresolved_media_links: usize,
+    ambiguous_links: usize,
+    missing_replies: usize,
+    shared_reply_targets: usize,
+    reply_relationship_changes: usize,
+    reply_status_changes: usize,
+    reply_body_changes: usize,
+    reply_metadata_changes: usize,
+}
+
+fn lookup(state: &Import<'_>, kind: &str, external: &str) -> Result<Option<i64>> {
+    // Unlike the append-only importer, report a missing destination and
+    // continue so that the remaining, independent records can be reviewed.
+    match state.mapped(kind, external) {
+        Err(e) if e.0 == axum::http::StatusCode::CONFLICT => Ok(None),
+        answer => answer,
+    }
+}
+
+fn expected_status<'a>(state: &Import<'_>, item: Element, kind: &str, status: &'a str) -> &'a str {
+    if !field(item, "post_password").is_empty()
+        || !(matches!(
+            kind,
+            "attachment" | "post" | "page" | "wp_block" | "wp_navigation"
+        ) || state.registry.types.contains_key(kind))
+    {
+        return "private";
+    }
+    match status {
+        "publish" | "draft" | "pending" | "future" | "private" | "trash" => status,
+        "inherit" if kind == "attachment" => "inherit",
+        _ => "private",
+    }
+}
+fn retained(db: &Connection, table: &str, id: i64) -> Result<Vec<(String, String)>> {
+    Ok(values(db, table, id)?
+        .into_iter()
+        .filter(|(k, _)| retained_key(k))
+        .collect())
+}
+fn local(state: &Import<'_>, kind: &str, id: i64) -> Result<Option<i64>> {
+    if id == 0 {
+        Ok(Some(0))
+    } else {
+        lookup(state, kind, &id.to_string())
+    }
+}
+
+fn check_replies(
+    state: &mut Import<'_>,
+    node: Element,
+    id: i64,
+    out: &mut Checks,
+    seen: &mut HashSet<i64>,
+    targets: &mut HashSet<i64>,
+) -> Result<()> {
+    for n in children(node, Some(WP), "comment") {
+        out.source_replies += 1;
+        let old = integer(n, "comment_id")?;
+        if old == 0 || !seen.insert(old) {
+            return Err(Fault::bad("Invalid or duplicate comment ID."));
+        }
+        let Some(current) = local(state, "comment", old)? else {
+            out.differences.missing_replies += 1;
+            continue;
+        };
+        if !targets.insert(current) {
+            out.differences.shared_reply_targets += 1;
+            continue;
+        }
+        out.checked_replies += 1;
+        let (post,parent,status,body):(i64,i64,String,String)=state.db.query_row(
+            "SELECT comment_post_ID,comment_parent,comment_approved,comment_content FROM wp_comments WHERE comment_ID=?",
+            [current],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+        let desired = match field(n, "comment_approved").as_str() {
+            "1" | "approve" | "approved" => "approved",
+            "spam" => "spam",
+            "trash" => "trash",
+            _ => "hold",
+        };
+        out.differences.reply_status_changes += usize::from(status != desired);
+        let expected_parent = local(state, "comment", integer(n, "comment_parent")?)?;
+        out.differences.reply_relationship_changes +=
+            usize::from(post != id || expected_parent != Some(parent));
+        let original = field(n, "comment_content");
+        let expected = state.links.markup(&original, &mut state.report)?;
+        out.rewritten_texts += usize::from(original != expected);
+        out.differences.reply_body_changes += usize::from(body != expected);
+        out.differences.reply_metadata_changes +=
+            usize::from(retained(state.db, "commentmeta", current)? != meta(n, "commentmeta"));
+    }
+    Ok(())
+}
+
+fn check_item(state: &mut Import<'_>, out: &mut Checks, item: Element, id: i64) -> Result<()> {
+    let kind = field(item, "post_type");
+    let source_status = field(item, "status");
+    let status = expected_status(state, item, &kind, &source_status);
+    let post = crate::posts::by_id(state.db, id)?;
+    let d = &mut out.differences;
+    out.checked_items += 1;
+    out.matched_by_kind.count(&post.kind);
+    out.policy_private += usize::from(status == "private" && source_status != "private");
+    d.type_changes += usize::from(post.kind != kind);
+    d.status_changes += usize::from(post.status != status);
+    d.now_public += usize::from(
+        (post.status == "publish" || post.status == "inherit" && post.kind == "attachment")
+            && !matches!(status, "publish" | "inherit"),
+    );
+    let source_parent = integer(item, "post_parent")?;
+    d.parent_changes += usize::from(local(state, "post", source_parent)? != Some(post.parent));
+    let open = |field_name| {
+        if field(item, field_name) == "open" {
+            "open"
+        } else {
+            "closed"
+        }
+    };
+    d.discussion_policy_changed +=
+        usize::from(post.comments != open("comment_status") || post.pings != open("ping_status"));
+    d.sticky_changes += usize::from(post.sticky != (integer(item, "is_sticky")? != 0));
+    let login = value(item, Some(DC), "creator");
+    let login = if login.is_empty() {
+        "wpr-unattributed"
+    } else {
+        login.as_str()
+    };
+    d.byline_changes += usize::from(lookup(state, "author", login)? != Some(post.author));
+    let raw_slug = normalized(&field(item, "post_name"));
+    d.slug_changes += usize::from(!raw_slug.is_empty() && post.slug != raw_slug);
+    d.title_changes += usize::from(post.title != value(item, None, "title"));
+    let mut dates = Report::default();
+    let published = stamp(
+        item,
+        "post_date_gmt",
+        "post_date",
+        state.source_zone,
+        &mut dates,
+    )?;
+    if dates.dates_defaulted == 0 {
+        d.date_changes += usize::from(post.date != published);
+    } else {
+        d.dates_unverifiable += 1;
+    }
+    let raw = value(item, Some(CONTENT), "encoded");
+    let (remapped, _, missing) = crate::blocks::remap(&raw, |kind, old| {
+        if kind == "user" {
+            Ok(state.by_author_id.get(&old).copied())
+        } else {
+            local(state, kind, old)
+        }
+    })?;
+    d.missing_block_references += missing;
+    let expected = state.links.markup(&remapped, &mut state.report)?;
+    out.rewritten_texts += usize::from(raw != expected);
+    d.body_changes += usize::from(post.content != expected);
+    let summary = value(item, Some(EXCERPT), "encoded");
+    let expected = state.links.markup(&summary, &mut state.report)?;
+    out.rewritten_texts += usize::from(summary != expected);
+    d.excerpt_changes += usize::from(post.excerpt != expected);
+    let mut expected_meta = meta(item, "postmeta");
+    d.page_attributes_changed += usize::from(
+        post.menu_order != field(item, "menu_order").parse::<i64>().unwrap_or(0)
+            || post.template != metadata(&expected_meta, "_wp_page_template"),
+    );
+    if kind == "attachment" {
+        let has_file = state.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM media WHERE attachment=? AND length(bytes)>0)",
+            [id],
+            |r| r.get::<_, bool>(0),
+        )?;
+        d.missing_files += usize::from(!has_file);
+    }
+    let thumb = metadata(&expected_meta, "_thumbnail_id");
+    if !thumb.is_empty() {
+        let mapped = lookup(state, "post", &thumb)?;
+        if let Some(image) = mapped.filter(|image| *image > 0 && *image == post.featured) {
+            for (key, value) in &mut expected_meta {
+                if key == "_thumbnail_id" {
+                    *value = image.to_string();
+                }
+            }
+        } else {
+            d.featured_image_changes += 1;
+        }
+    } else if post.featured != 0 {
+        d.featured_image_changes += 1;
+    }
+    d.metadata_changes += usize::from(retained(state.db, "postmeta", id)? != expected_meta);
+    for term in children(item, None, "category") {
+        let tax = term.attribute("domain").unwrap_or("category");
+        let name = term.attribute("nicename").unwrap_or("");
+        let mut slug = normalized(name);
+        if slug.is_empty() {
+            let label = term.text().filter(|v| !v.is_empty()).unwrap_or(name);
+            slug = normalized(label);
+            if slug.is_empty() {
+                slug = format!("term-{}", &crate::auth::digest(label)[..12])
+            }
+        }
+        let found=state.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM wp_term_relationships r JOIN wp_term_taxonomy x USING(term_taxonomy_id)
+             JOIN wp_terms t ON t.term_id=x.term_id WHERE r.object_id=? AND x.taxonomy=? AND t.slug=?)",
+            params![id,tax,slug],|r|r.get::<_,bool>(0))?;
+        d.missing_term_links += usize::from(!found);
+    }
+    Ok(())
+}
+
+fn inspect(db: &Connection, base: &str, xml: &str, zone: Zone) -> Result<Checks> {
+    let doc = document(xml)?;
+    if children(doc.root_element(), None, "channel").count() != 1 {
+        return Err(Fault::bad("Expected a single source."));
+    }
+    let root = channel(doc.root_element())?;
+    if children(root, Some(WP), "base_blog_url").count() > 1
+        || children(root, Some(WP), "wxr_version").count() != 1
+        || children(root, None, "link").count() > 1
+    {
+        return Err(Fault::bad("Ambiguous source."));
+    }
+    let source = source_name(root)?;
+    // Do not call Import::begin: even a previously unseen source must never
+    // cause table creation, account allocation or metadata writes here.
+    if !db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='wxr_objects')",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? || !db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM wxr_objects WHERE source=? AND kind='post')",
+        [&source],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(Fault::bad("No previous post import for this source."));
+    }
+    let mut state = Import::from_source(db, base, source, zone)?;
+    for n in children(root, Some(WP), "author") {
+        let old = integer(n, "author_id")?;
+        if old > 0
+            && let Some(id) = lookup(&state, "author", &field(n, "author_login"))?
+        {
+            state.by_author_id.insert(old, id);
+        }
+    }
+    let mut records = vec![];
+    let mut seen = HashSet::new();
+    let mut targets = HashSet::new();
+    let mut out = Checks::default();
+    for item in children(root, None, "item") {
+        for key in [
+            "post_id",
+            "post_parent",
+            "post_type",
+            "post_password",
+            "status",
+            "post_name",
+            "post_date",
+            "post_date_gmt",
+        ] {
+            if children(item, Some(WP), key).count() > 1 {
+                return Err(Fault::bad("Ambiguous source item."));
+            }
+        }
+        let old = integer(item, "post_id")?;
+        if old == 0 || old > i64::MAX / 2 || !seen.insert(old) {
+            return Err(Fault::bad("Invalid or repeated post ID."));
+        }
+        out.source_items += 1;
+        out.source_by_kind.count(&field(item, "post_type"));
+        let Some(id) = local(&state, "post", old)? else {
+            out.differences.missing_items += 1;
+            let n = children(item, Some(WP), "comment").count();
+            out.source_replies += n;
+            out.differences.missing_replies += n;
+            continue;
+        };
+        if !targets.insert(id) {
+            out.differences.shared_targets += 1;
+        }
+        out.remapped_ids += usize::from(id != old);
+        state.track_links(item, old)?;
+        records.push((item, id));
+    }
+    if out.source_items == 0 {
+        return Err(Fault::bad("No posts to compare."));
+    }
+    let mut replies = HashSet::new();
+    let mut reply_targets = HashSet::new();
+    for (item, id) in records {
+        check_item(&mut state, &mut out, item, id)?;
+        check_replies(
+            &mut state,
+            item,
+            id,
+            &mut out,
+            &mut replies,
+            &mut reply_targets,
+        )?;
+    }
+    out.differences.unresolved_media_links = state.report.unresolved_media_urls;
+    out.differences.ambiguous_links = state.report.ambiguous_urls;
+    Ok(out)
+}
+
+fn audit(path: &Path, base: &str, xml: &str, zone: Option<Zone>) -> Result<Checks> {
+    let db = Connection::open_with_flags(
+        paths::ordinary(path)?,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
+    let tx = db.unchecked_transaction()?;
+    if tx.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? != db::SCHEMA_VERSION {
+        return Err(Fault::conflict(
+            "Current database schema required; audit never upgrades sites.",
+        ));
+    }
+    let zone = match zone {
+        Some(zone) => zone,
+        None => Zone::load(&tx)?,
+    };
+    let report = inspect(&tx, base, xml, zone)?;
+    tx.rollback()?;
+    Ok(report)
+}
+
+pub fn command(path: &Path, base: &str, args: &[String]) -> Result<()> {
+    let [format, input, flags @ ..] = args else {
+        return Err(Fault::bad("Expected wxr or mysql and one export file."));
+    };
+    let sql = match format.as_str() {
+        "mysql" => true,
+        "wxr" => false,
+        _ => return Err(Fault::bad("Expected wxr or mysql.")),
+    };
+    let mut prefix = None;
+    let mut source = None;
+    let mut permalinks = false;
+    let mut strict = false;
+    let mut flags = flags.iter();
+    while let Some(flag) = flags.next() {
+        let mut value = || {
+            flags
+                .next()
+                .map(String::as_str)
+                .filter(|s| !s.is_empty() && !s.starts_with("--"))
+                .ok_or_else(|| Fault::bad("Missing option value."))
+        };
+        match flag.as_str() {
+            "--prefix" if sql && prefix.is_none() => prefix = Some(value()?),
+            "--source-url" if sql && source.is_none() => source = Some(value()?),
+            "--source-permalinks" if sql && !permalinks => permalinks = true,
+            "--strict" if !strict => strict = true,
+            _ => {
+                return Err(Fault::bad(
+                    "Unknown, repeated or inapplicable audit option.",
+                ));
+            }
+        }
+    }
+    let input = paths::ordinary(Path::new(input))?;
+    if !input.is_file() {
+        return Err(Fault::bad("A regular export file is required."));
+    }
+    let raw = limited_read(&input, MAX_XML)?;
+    let text = std::str::from_utf8(&raw).map_err(|_| Fault::bad("Expected a UTF-8 export."))?;
+    let scope = if sql {
+        Some(
+            mysql::audit_source(text, prefix.unwrap_or("wp_"), source, permalinks)
+                .map_err(|_| Fault::bad("Cannot normalize this dump with the supplied options."))?,
+        )
+    } else {
+        None
+    };
+    let (xml, zone) = scope
+        .as_ref()
+        .map_or((text, None), |input| (input.xml.as_str(), input.zone));
+    let mut report=audit(path,base,xml,zone)
+    .map_err(|_|Fault::bad("Unable to compare. Check the site, schema, export format and previously imported source."))?;
+    if let Some(sql) = &scope {
+        report.differences.unpaired_sql_rows = sql.unpaired_comments
+            + sql.unpaired_postmeta
+            + sql.unpaired_relationships
+            + sql.missing_taxonomy_rows;
+    }
+    let needs_review = report.differences != Differences::default();
+    println!(
+        "{}",
+        json!({"format":"wordpress-rust/import-audit-v1","input":format,"read_only":true,"mysql":scope,"needs_review":needs_review,"checks":report})
+    );
+    if strict && needs_review {
+        return Err(Fault::conflict("Review migration differences."));
+    }
+    Ok(())
+}

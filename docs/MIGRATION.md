@@ -1,5 +1,7 @@
 # WXR 1.2: portable content migration
 
+After importing a local WXR or MySQL export, [compare the source with a read-only snapshot of the chosen site](IMPORT-AUDIT.md).
+
 The baseline is [WordPress 7.2's exporter](https://github.com/WordPress/WordPress/blob/7.2/wp-admin/includes/export.php). This command reads an **existing, local** WordPress eXtended RSS file, not a live WordPress service. It does not connect to the source database or fetch URLs in the file.
 
 The importer prefers GMT dates. If a timestamp is missing or zero, local-only dates are interpreted using the [destination timezone](OPERATIONS.md#timezones-and-publication-dates), so set it to the source timezone first. Check `local_dates_converted`, `dates_defaulted` and `scheduled_dates_quarantined` in a dry run. Ambiguous wall times require a valid GMT timestamp. A scheduled post with no usable publication time stays private. Export writes distinct local and GMT fields.
