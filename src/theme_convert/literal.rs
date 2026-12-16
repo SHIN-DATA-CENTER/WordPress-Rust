@@ -138,6 +138,47 @@ pub(super) fn extract(src: &str) -> Option<String> {
     input.0.trim().is_empty().then(|| esc(&text))
 }
 
+/// Recognize two fixed theme helper forms and literal alt translations.
+/// No arbitrary expression or second statement is accepted.
+pub(super) fn image(src: &str) -> Option<String> {
+    if src.len() > 8192 {
+        return None;
+    }
+    let mut input = Input(src);
+    let out = if input.take("echo") {
+        if !input.0.starts_with(char::is_whitespace) {
+            return None;
+        }
+        if input.take("esc_url") {
+            input.expect("(")?;
+            let tail = if input.take("get_parent_theme_file_uri") {
+                input.expect("(")?;
+                let file = input.string()?;
+                crate::themes::images::mime(&file)?;
+                input.expect(")")?;
+                format!("{}{file}", super::image::MARKER)
+            } else {
+                input.expect("get_template_directory_uri")?;
+                input.expect("(")?;
+                input.expect(")")?;
+                super::image::MARKER.trim_end_matches('/').to_owned()
+            };
+            input.expect(")")?;
+            tail
+        } else if input.take("esc_attr_x") {
+            esc(&input.translated(true)?)
+        } else {
+            input.expect("esc_attr__")?;
+            esc(&input.translated(false)?)
+        }
+    } else {
+        input.expect("esc_attr_e")?;
+        esc(&input.translated(false)?)
+    };
+    input.take(";");
+    input.0.trim().is_empty().then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::extract;

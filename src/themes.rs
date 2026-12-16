@@ -3,6 +3,7 @@
 pub(crate) mod assigned;
 pub(crate) mod generated;
 mod history;
+pub(crate) mod images;
 mod review;
 pub(crate) use history::{checked_rollback, history};
 pub(crate) mod starters;
@@ -579,6 +580,13 @@ pub fn asset(c: &Ctx, path: &str) -> Result<Response> {
 }
 pub fn command(db: &Connection, args: &[String]) -> Result<()> {
     match args {
+        [op, slug, root, flags @ ..] if op == "images" => {
+            let plan = images::command(db, slug, root, flags)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&plan).map_err(Fault::internal)?
+            );
+        }
         [op] if op == "list" => {
             for theme in catalog(db)? {
                 println!(

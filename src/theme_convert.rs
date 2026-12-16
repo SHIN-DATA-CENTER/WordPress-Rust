@@ -3,6 +3,7 @@
 mod anchors;
 mod assigned;
 mod classic;
+mod image;
 mod inheritance;
 mod literal;
 mod parts;
@@ -71,6 +72,7 @@ pub struct Report {
     pub inline_template_parts: BTreeSet<String>,
     pub legacy_array_patterns: BTreeSet<String>,
     pub starter_patterns: BTreeMap<String, String>,
+    pub starter_images: BTreeMap<String, String>,
     pub starter_placeholders: BTreeMap<String, usize>,
     pub excluded_starter_patterns: BTreeMap<String, String>,
     pub converted_assets: BTreeMap<String, String>,
@@ -98,6 +100,7 @@ pub struct Options {
     pub allow_partial: bool,
     pub javascript: bool,
     pub starter_patterns: bool,
+    pub starter_images: bool,
 }
 pub struct Conversion {
     pub report: Report,
@@ -659,6 +662,11 @@ impl Analyzer {
     }
 }
 pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
+    if opts.starter_images && (!opts.starter_patterns || opts.parent.is_some()) {
+        return Err(Fault::bad(
+            "Use --starter-images with --starter-patterns on a standalone theme only.",
+        ));
+    }
     let mut src = Source::new(source)?;
     if !src.files.contains_key("style.css") {
         return Err(Fault::bad("This directory has no WordPress style.css."));
@@ -732,7 +740,7 @@ pub fn analyze(source: &Path, opts: &Options) -> Result<Conversion> {
     };
     let choices = state.custom_templates(block)?;
     let starters = if opts.starter_patterns {
-        state.starters()?
+        state.starters(opts.starter_images)?
     } else {
         Vec::new()
     };
@@ -862,7 +870,7 @@ impl Conversion {
     }
 }
 pub fn command(args: &[String]) -> Result<()> {
-    let usage = "theme convert SOURCE [NEW_DIRECTORY] [--parent DIR] [--variation NAME] [--starter-patterns] [--dry-run] [--allow-partial] [--slug NAME] [--js]";
+    let usage = "theme convert SOURCE [NEW_DIRECTORY] [--parent DIR] [--variation NAME] [--starter-patterns] [--starter-images] [--dry-run] [--allow-partial] [--slug NAME] [--js]";
     let mut iter = args.iter();
     let input = iter.next().ok_or_else(|| Fault::bad(usage))?;
     let mut output = None;
@@ -873,6 +881,7 @@ pub fn command(args: &[String]) -> Result<()> {
             "--allow-partial" => opts.allow_partial = true,
             "--js" => opts.javascript = true,
             "--starter-patterns" => opts.starter_patterns = true,
+            "--starter-images" => opts.starter_images = true,
             "--parent" if opts.parent.is_none() => {
                 opts.parent = Some(PathBuf::from(iter.next().ok_or_else(|| Fault::bad(usage))?))
             }

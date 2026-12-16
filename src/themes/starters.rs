@@ -1,4 +1,4 @@
-//! V1 theme starter patterns contain typed editorial text, never arbitrary
+//! V1 theme starter patterns contain typed editorial content, never arbitrary
 //! layout HTML, dynamic data bindings, query strings, scripts or callbacks.
 use super::{Deserialize, Fault, HashSet, Result, Serialize, esc, valid_slug};
 use std::fmt::Write as _;
@@ -35,6 +35,11 @@ pub(crate) enum Line {
         #[serde(default)]
         open: bool,
     },
+    Image {
+        file: String,
+        sha256: String,
+        alt: String,
+    },
     Separator {},
 }
 
@@ -66,6 +71,7 @@ fn plain(s: &str, max: usize) -> bool {
 }
 pub(crate) fn validate(items: &[Starter]) -> Result<()> {
     let mut names = HashSet::new();
+    let mut files = super::BTreeMap::new();
     if items.len() > 24 {
         return Err(Fault::bad("At most 24 starter patterns are supported."));
     }
@@ -89,11 +95,21 @@ pub(crate) fn validate(items: &[Starter]) -> Result<()> {
                     plain(text, 512) && (href.is_empty() || destination(href))
                 }
                 Line::Details { summary, text, .. } => plain(summary, 512) && plain(text, 2048),
+                Line::Image { file, sha256, alt } => {
+                    super::images::mime(file).is_some()
+                        && sha256.len() == 64
+                        && sha256
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+                        && (alt.is_empty() || plain(alt, 512))
+                        && files.insert(file, sha256).is_none_or(|prev| prev == sha256)
+                        && files.len() <= super::images::COUNT
+                }
                 Line::Separator {} => continue,
             };
             if !valid {
                 return Err(Fault::bad(
-                    "Choose a heading level or enter plain starter pattern text.",
+                    "Invalid starter text, heading, image or destination.",
                 ));
             }
             words = true;
@@ -101,7 +117,7 @@ pub(crate) fn validate(items: &[Starter]) -> Result<()> {
         bytes += item.body().len();
         if !words || bytes > 96 * 1024 {
             return Err(Fault::bad(
-                "Starter patterns require text and at most 96 KiB of markup.",
+                "Starter patterns require content and at most 96 KiB of markup.",
             ));
         }
     }
@@ -119,7 +135,18 @@ impl Starter {
             })
             .count()
     }
+    pub(crate) fn images(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        self.blocks.iter().filter_map(|line| match line {
+            Line::Image { file, sha256, alt } => {
+                Some((file.as_str(), sha256.as_str(), alt.as_str()))
+            }
+            _ => None,
+        })
+    }
     pub(crate) fn body(&self) -> String {
+        self.render(&super::BTreeMap::new())
+    }
+    pub(crate) fn render(&self, images: &super::BTreeMap<String, (i64, String)>) -> String {
         let mut output = String::new();
         for (i, block) in self.blocks.iter().enumerate() {
             if i > 0 {
@@ -139,6 +166,15 @@ impl Starter {
                 Line::Details{summary,text,open}=>{
                     let (attr,expanded)=if *open{(r#" {"showContent":true}"#," open")}else{("","")};
                     write!(output,"<!-- wp:details{attr} -->\n<details class=\"wp-block-details\"{expanded}><summary>{}</summary><!-- wp:paragraph -->\n<p>{}</p>\n<!-- /wp:paragraph --></details>\n<!-- /wp:details -->",esc(summary),esc(text)).unwrap();
+                }
+                Line::Image{sha256,alt,..}=>{
+                    // No approval yet: count a conservative placeholder toward
+                    // package limits, never return placeholder markup to clients.
+                    if let Some((id,url))=images.get(sha256){
+                        write!(output,"<!-- wp:image {{\"id\":{id},\"sizeSlug\":\"full\",\"linkDestination\":\"none\"}} -->\n<figure class=\"wp-block-image size-full\"><img src=\"{}\" alt=\"{}\" class=\"wp-image-{id}\"/></figure>\n<!-- /wp:image -->",esc(url),esc(alt)).unwrap();
+                    }else{
+                        output.push_str(&" ".repeat(1024+esc(alt).len()));
+                    }
                 }
                 Line::Separator{}=>output.push_str("<!-- wp:separator -->\n<hr class=\"wp-block-separator has-alpha-channel-opacity\"/>\n<!-- /wp:separator -->")
             }

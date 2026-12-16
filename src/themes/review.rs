@@ -49,7 +49,9 @@ impl Package {
             .iter()
             .map(|p| {
                 let name = format!("{}/{}", self.slug, p.slug);
-                json!({"name":name,"title":p.title,"content":p.body(),"block_count":p.blocks.len(),
+                let images:Vec<_>=p.images().map(|(file,sha,alt)|json!({"file":file,"sha256":sha,"alt":alt})).collect();
+                let content=images.is_empty().then(||p.body());
+                json!({"name":name,"title":p.title,"content":content,"images":images,"block_count":p.blocks.len(),
                 "placeholders":p.placeholders()})
             })
             .collect();

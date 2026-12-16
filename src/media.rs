@@ -330,10 +330,13 @@ pub(crate) struct PublicImage {
 /// Shared visibility check for public featured images and oEmbed thumbnails.
 /// This path never inherits elevated editor or post-password access.
 pub(crate) fn public_image(c: &Ctx, id: i64) -> Result<Option<PublicImage>> {
+    public_file(c.db, id)
+}
+pub(crate) fn public_file(db: &rusqlite::Connection, id: i64) -> Result<Option<PublicImage>> {
     if id <= 0 {
         return Ok(None);
     }
-    Ok(c.db
+    Ok(db
         .query_row(
             "SELECT m.filename,m.alt_text,m.width,m.height FROM media m
              JOIN wp_posts p ON p.ID=m.attachment

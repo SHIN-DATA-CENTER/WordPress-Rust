@@ -22,7 +22,7 @@ interface WprTheme {
     /** Page only. Replaces visible body; stored editor text is never deleted. */
     body?: { type: 'recentPosts'; count: number } | { type: 'contributors' } | { type: 'missingPage' };
   }[];
-  /** Local insertable block patterns. Plain text only, never callbacks or HTML. */
+  /** Local insertable block patterns. Typed content only, never callbacks or HTML. */
   patterns?: readonly {
     slug: string;
     title: string;
@@ -32,6 +32,8 @@ interface WprTheme {
       | { type: 'details'; summary: string; text: string; open?: boolean }
       | { type: 'link'; text: string; href: string }
       | { type: 'button'; text: string; href?: string }
+      /** Images stay unavailable until a local administrator reviews and publishes the set. */
+      | { type: 'image'; file: string; sha256: string; alt: string }
       | { type: 'separator' }
     )[];
   }[];

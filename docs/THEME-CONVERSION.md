@@ -50,8 +50,10 @@ wordpress-rust theme convert wp-content/themes/twentytwentyfive --dry-run --star
 wordpress-rust theme convert wp-content/themes/twentytwentyfive out/faq --starter-patterns --allow-partial
 ```
 
-`--starter-patterns` は直下の `patterns/*.php` から、一般の挿入メニュー向けの見出し・段落・区切り・一部のFAQ・単独リンク・ボタンを抽出します。PHP は一切実行せず、一部の固定翻訳文字列を原文で読み取ります。グループやカラムは文書順に平坦化し、装飾・余白は引き継ぎません。これは部分変換です。挿入対象を限定したもの、非表示、動的な処理、外部リンク・画像・未対応ブロックを含むものは登録されません。
+`--starter-patterns` は直下の `patterns/*.php` から、一般の挿入メニュー向けの見出し・段落・区切り・一部のFAQ・単独リンク・ボタンを抽出します。PHP は一切実行せず、一部の固定翻訳文字列を原文で読み取ります。グループやカラムは文書順に平坦化し、装飾・余白は引き継ぎません。これは部分変換です。挿入対象を限定したもの、非表示、動的な処理、外部リンク・未対応ブロックを含むものは登録されません。画像は既定で除外します。
 
+- 単体テーマの場合は `--starter-patterns --starter-images` で、リンクなしの `core/image` ブロックを追加抽出できます。`get_parent_theme_file_uri( 'assets/images/…' )` または `get_template_directory_uri()` と固定ファイル名の組み合わせだけを静的に認識します。外部URL、カバー、リンク、キャプション、子テーマ合成には対応しません。トリミングや元のレイアウトは再現しません。
+- 画像は `starter_images` にパスと SHA-256 を記録し、パッケージには埋め込みません。権利とファイルを確認後、インストール先で `theme images SLUG SOURCE --author ADMIN_ID --dry-run` を実行します。結果を承認して `--dry-run` を `--apply PLAN_SHA256` に置き換えると**公開**メディアが作成されます。未承認の画像を含むパターンは表示しません。[再実行・公開範囲の詳細](THEMES.md#reviewed-starter-images)。
 - リンクは段落全体が単一リンクのものに限り、ボタンは元のラベルと同一サイトのパスまたはフラグメントのみを引き継ぎます。未設定のボタンやリンク先 `#` はそのまま残し、`starter_placeholders` に登録名別の件数を出します。公開前に正しい遷移先を設定してください。外部URLやリンクに文章が混ざった段落は対象外です。
 - 翻訳関数の固定文字列に加え、固定文の強調タグと、単一の `%s` を別の固定文字列で補う限定形式を認識します。変数、コールバック、他の書式指定は実行も評価もしません。
 - Ipsum の `text-faqs` のような、質問と1段落の回答からなるアコーディオンは、項目ごとに独立した「詳細」ブロックに変換し、初期の開閉状態を保持します。連動して1件だけ開く設定、複雑なパネル、独自トグルは変換対象外です。

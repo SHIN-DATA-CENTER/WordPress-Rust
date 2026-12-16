@@ -52,9 +52,9 @@ impl ThemeCache {
             let theme = crate::themes::active(c.db)?;
             self.0 = Some(
                 theme
-                    .starters()
-                    .iter()
-                    .map(|entry| (format!("{}/{}", theme.slug, entry.slug), entry.body()))
+                    .ready_starters(c)?
+                    .into_iter()
+                    .map(|(entry, body)| (format!("{}/{}", theme.slug, entry.slug), body))
                     .collect(),
             );
         }
@@ -128,15 +128,21 @@ pub(crate) fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
         })).collect())
     };
     let theme = crate::themes::active(c.db)?;
+    let starters = theme.ready_starters(c)?;
     if let Value::Array(list) = &mut entries
-        && !theme.starters().is_empty()
+        && !starters.is_empty()
     {
         if *kind == "categories" {
-            list.push(json!({"name":"text","label":if ja{"テキスト"}else{"Text"},"description":if ja{"有効なテーマの本文パターン。"}else{"Text starters from the active theme."}}));
+            if starters.iter().any(|(s, _)| s.images().next().is_none()) {
+                list.push(json!({"name":"text","label":if ja{"テキスト"}else{"Text"},"description":if ja{"有効なテーマの本文パターン。"}else{"Text starters from the active theme."}}));
+            }
+            if starters.iter().any(|(s, _)| s.images().next().is_some()) {
+                list.push(json!({"name":"gallery","label":if ja{"ギャラリー"}else{"Gallery"},"description":if ja{"承認済みの画像を使ったパターン。"}else{"Starters with reviewed local images."}}));
+            }
         } else {
-            list.extend(theme.starters().iter().map(|item|json!({
-                "name":format!("{}/{}",theme.slug,item.slug),"title":item.title,"content":item.body(),
-                "source":"theme","categories":["text"],"block_types":[],"keywords":[],
+            list.extend(starters.into_iter().map(|(item,body)|json!({
+                "name":format!("{}/{}",theme.slug,item.slug),"title":item.title,"content":body,
+                "source":"theme","categories":[if item.images().next().is_some(){"gallery"}else{"text"}],"block_types":[],"keywords":[],
                 "post_types":[],"template_types":[],"inserter":true,"description":""
             })));
         }

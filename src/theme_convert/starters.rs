@@ -1,6 +1,6 @@
 //! Optional local pattern registration. Accept only static copy: title,
 //! known layout wrappers, literal translations and simple text blocks.
-use super::{Analyzer, Block, PHP, header, tree};
+use super::{Analyzer, Block, PHP, header, image::Inventory, tree};
 use crate::themes::starters::{Line, Starter, validate};
 use html5ever::tokenizer::{BufferQueue, StartTag, Token, TokenSink, TokenSinkResult, Tokenizer};
 use std::cell::RefCell;
@@ -95,7 +95,12 @@ fn read(raw: &str, wrappers: bool, rule: bool) -> Project<Text> {
     }
     Ok(text)
 }
-fn lines(nodes: &[Block], depth: usize, output: &mut Vec<Line>) -> Project<()> {
+fn lines(
+    nodes: &[Block],
+    depth: usize,
+    output: &mut Vec<Line>,
+    images: &mut Option<Inventory<'_>>,
+) -> Project<()> {
     if depth > 8 {
         return Err(LIMIT);
     }
@@ -110,7 +115,23 @@ fn lines(nodes: &[Block], depth: usize, output: &mut Vec<Line>) -> Project<()> {
                 }
                 match kind.as_str() {
                     "group" | "columns" | "column" | "row" | "stack" | "buttons" => {
-                        lines(inner, depth + 1, output)?
+                        lines(inner, depth + 1, output, images)?
+                    }
+                    "image" if images.is_some() => {
+                        if !attrs["id"].is_null()
+                            || !attrs["url"].is_null()
+                            || attrs["linkDestination"]
+                                .as_str()
+                                .is_some_and(|v| v != "none")
+                            || !attrs["href"].is_null()
+                            || attrs["lightbox"]["enabled"] == true
+                        {
+                            return Err(UNSUPPORTED);
+                        }
+                        let [Block::Text(raw)] = inner.as_slice() else {
+                            return Err(UNSUPPORTED);
+                        };
+                        output.push(images.as_mut().ok_or(UNSUPPORTED)?.extract(raw)?);
                     }
                     "accordion" => {
                         if attrs["autoclose"] == true {
@@ -119,7 +140,7 @@ fn lines(nodes: &[Block], depth: usize, output: &mut Vec<Line>) -> Project<()> {
                         let entries = crate::blocks::accordion::items(inner).ok_or(UNSUPPORTED)?;
                         for item in entries {
                             let mut panel = vec![];
-                            lines(item.panel, depth + 1, &mut panel)?;
+                            lines(item.panel, depth + 1, &mut panel, images)?;
                             let [Line::Paragraph { text }] = panel.as_slice() else {
                                 return Err(UNSUPPORTED);
                             };
@@ -179,7 +200,7 @@ fn lines(nodes: &[Block], depth: usize, output: &mut Vec<Line>) -> Project<()> {
     }
     Ok(())
 }
-fn project(raw: &str) -> Project<(String, Starter)> {
+fn project(raw: &str, images: &mut Option<Inventory<'_>>) -> Project<(String, Starter)> {
     let (preamble, body) = raw
         .trim_start_matches(['\u{feff}', ' ', '\r', '\n', '\t'])
         .strip_prefix("<?php")
@@ -208,9 +229,17 @@ fn project(raw: &str) -> Project<(String, Starter)> {
     if !crate::themes::valid_slug(prefix) || !crate::themes::valid_slug(name) {
         return Err("invalid pattern name");
     }
+    if body.contains(super::image::MARKER) {
+        return Err(UNSUPPORTED);
+    }
     let mut dynamic = false;
     let literal = PHP.replace_all(body, |m: &regex::Captures| {
         if let Some(text) = super::literal::extract(&m[1]) {
+            return text;
+        }
+        if images.is_some()
+            && let Some(text) = super::literal::image(&m[1])
+        {
             return text;
         }
         dynamic = true;
@@ -220,7 +249,24 @@ fn project(raw: &str) -> Project<(String, Starter)> {
         return Err(DYNAMIC);
     }
     let mut blocks = vec![];
-    lines(&tree(&literal).map_err(|_| UNSUPPORTED)?, 0, &mut blocks)?;
+    lines(
+        &tree(&literal).map_err(|_| UNSUPPORTED)?,
+        0,
+        &mut blocks,
+        images,
+    )?;
+    if blocks.iter().any(|line| match line {
+        Line::Heading { text, .. }
+        | Line::Paragraph { text }
+        | Line::Link { text, .. }
+        | Line::Button { text, .. } => text.contains(super::image::MARKER),
+        Line::Details { summary, text, .. } => {
+            summary.contains(super::image::MARKER) || text.contains(super::image::MARKER)
+        }
+        _ => false,
+    }) {
+        return Err(UNSUPPORTED);
+    }
     let item = Starter {
         slug: name.to_owned(),
         title,
@@ -230,7 +276,8 @@ fn project(raw: &str) -> Project<(String, Starter)> {
     Ok((full, item))
 }
 impl Analyzer {
-    pub(super) fn starters(&mut self) -> crate::error::Result<Vec<Starter>> {
+    pub(super) fn starters(&mut self, images_enabled: bool) -> crate::error::Result<Vec<Starter>> {
+        let mut images = images_enabled.then(|| Inventory::new(&self.src));
         let mut accepted = vec![];
         let mut examined = 0;
         let mut budget: usize = 2 * 1024 * 1024;
@@ -255,7 +302,7 @@ impl Analyzer {
                 continue;
             }
             budget -= source.len();
-            let result = project(&source);
+            let result = project(&source, &mut images);
             let reason = match result {
                 Err(reason) => reason,
                 Ok((name, entry)) => {
@@ -265,6 +312,11 @@ impl Analyzer {
                         LIMIT
                     } else {
                         bytes += entry.body().len();
+                        for (file, sha, _) in entry.images() {
+                            self.report
+                                .starter_images
+                                .insert(file.to_owned(), sha.to_owned());
+                        }
                         let placeholders = entry.placeholders();
                         if placeholders != 0 {
                             self.report
@@ -282,6 +334,9 @@ impl Analyzer {
             self.report
                 .excluded_starter_patterns
                 .insert(file.clone(), reason.into());
+        }
+        if !self.report.starter_images.is_empty() {
+            self.limit("Local starter images are references only. Review the files and their licenses, then run theme images on the installed package. Until approval the affected patterns are hidden.");
         }
         if !self.report.starter_placeholders.is_empty() {
             self.limit("Starter links with a missing or # destination remain placeholders. Review starter_placeholders and supply an intended destination before publishing.");

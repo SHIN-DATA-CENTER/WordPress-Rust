@@ -19,6 +19,43 @@ const fixtures=[
   'twentynineteen','twentytwenty','twentytwentyone','twentytwentytwo',
   'twentytwentythree','twentytwentyfour','twentytwentyfive'
 ];
+test('review local image starters on bundled standalone themes in TS and JS',()=>{
+  const temp=mkdtempDisposableSync(join(tmpdir(),'wpr-starter-assets-'));
+  const invoke=(...args)=>execFileSync(program,['theme',...args],{
+    cwd:temp.path, encoding:'utf8', windowsHide:true, timeout:30000,
+    env:{...process.env,WP_DATA_DIR:join(temp.path,'not-installed')}
+  });
+  try {
+    for(const name of ['ipsum','twentytwentyfour','twentytwentyfive']){
+      const source=join(root,'wp-content','themes',name);
+      for(const extension of ['ts','js']){
+        const out=join(temp.path,name+'-'+extension);
+        const report=JSON.parse(invoke('convert',source,out,'--allow-partial',
+            '--starter-patterns','--starter-images',...(extension==='js'?['--js']:[])));
+        assert.ok(Object.keys(report.starter_images).length>0,name);
+        const destination=join(out,'rebuilt.wpr.json');
+        const compiled=JSON.parse(build(join(out,report.slug+'.'+extension),destination));
+        const original=JSON.parse(readFileSync(join(out,report.slug+'.wpr.json'),'utf8'));
+        assert.deepEqual(compiled.patterns,original.patterns);
+        const patterns=JSON.parse(invoke('review',destination)).patterns;
+        const files={};
+        for(const pattern of patterns){
+          if(!pattern.images.length){
+            parseStarter(pattern);
+            continue;
+          }
+          assert.equal(pattern.content,null);
+          for(const image of pattern.images){
+            assert.match(image.file,/^assets\/images\/[a-zA-Z0-9_.-]+$/);
+            assert.match(image.sha256,/^[a-f0-9]{64}$/);
+            files[image.file]=image.sha256;
+          }
+        }
+        assert.deepEqual(files,report.starter_images);
+      }
+    }
+  }finally{temp.remove();}
+});
 for(const name of fixtures) {
   test(name+' converts to TS and JS; offline SDK rebuilds both packages',()=>{
     const temp=mkdtempDisposableSync(join(tmpdir(),'wpr-converter-'));
