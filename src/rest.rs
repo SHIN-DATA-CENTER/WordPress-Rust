@@ -9,6 +9,7 @@ use crate::{
 use axum::{http::HeaderValue, response::Response};
 use serde_json::{Value, json};
 
+mod abilities;
 mod batch;
 mod block_routes;
 mod catalog;
@@ -414,8 +415,12 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
         "/wp-json/wp-block-editor/v1/navigation-fallback" => {
             return navigation_fallback::route(c, r);
         }
+        "/wp-json/wp-abilities/v1" => return discovery::route(c, r, abilities::NS),
         "/wp-json/batch/v1" => return batch::route(c, r),
         _ => {}
+    }
+    if let Some(tail) = path.strip_prefix("/wp-json/wp-abilities/v1/") {
+        return abilities::route(c, r, tail);
     }
     let tail = path
         .strip_prefix("/wp-json/wp/v2/")

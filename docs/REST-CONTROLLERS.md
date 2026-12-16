@@ -1,6 +1,6 @@
 # WordPress 7.2 REST controller probes
 
-**40 of 48 selected controller probes** have a local read path. This is **not** a percentage of WordPress, the REST API, or a compatibility score. It counts exactly one deliberately limited probe per matching controller source file. A collection read can pass with no rows; it says nothing about writes, secondary routes, schema equality or the behavior of third-party software.
+**43 of 48 selected controller probes** have a local read path. This is **not** a percentage of WordPress, the REST API, or a compatibility score. It counts exactly one deliberately limited probe per matching controller source file. A collection read can pass with no rows; it says nothing about writes, secondary routes, schema equality or the behavior of third-party software.
 
 The denominator is the set of `class-wp-rest-*-controller.php` files directly in the [pinned endpoint directory](../wp-includes/rest-api/endpoints/). This includes inherited and conditional controllers, and excludes the base class, unrepresented providers, other directories, theme or plugin registrations, native extensions, and additional routes for the same controller. The [registration code](../wp-includes/rest-api.php) and the pinned controllers are references, **not executed**. Some controllers share route shapes. A route in the PHP source is not evidence it is enabled on every installation.
 
@@ -10,9 +10,9 @@ For **gap** rows the test checks the selected path family is not advertised by t
 
 | Pinned file stem between prefix and suffix | Local probe / reference path | Anonymous HTTP | Shape or gap |
 |---|---|---:|---|
-| `abilities-v1-categories` | `wp-abilities/v1/categories` | gap | No abilities category registry |
-| `abilities-v1-list` | `wp-abilities/v1/abilities` | gap | No general abilities registry |
-| `abilities-v1-run` | `wp-abilities/v1/abilities/{name}/run` | gap | No arbitrary ability execution |
+| `abilities-v1-categories` | `wp-abilities/v1/categories` | 401 | `list` |
+| `abilities-v1-list` | `wp-abilities/v1/abilities` | 401 | `list` |
+| `abilities-v1-run` | `wp-abilities/v1/abilities/core/get-user-info/run` | 401 | `id` |
 | `application-passwords` | `wp/v2/users/me/application-passwords` | 401 | `list` |
 | `attachments` | `wp/v2/media` | 200 | `list` |
 | `autosaves` | `wp/v2/posts/{post}/autosaves` | 401 | `list` |

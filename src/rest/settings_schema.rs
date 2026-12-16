@@ -8,7 +8,7 @@ use crate::{
 use axum::{http::HeaderValue, response::Response};
 use serde_json::{Value, json};
 
-fn fields() -> Value {
+pub(super) fn fields() -> Value {
     let mut p = json!({});
     for name in [
         "description",

@@ -6,7 +6,7 @@ This Rust implementation targets the [WordPress REST API](https://developer.word
 
 ## Root and namespace indexes
 
-The [pinned 7.2 REST server](../wp-includes/rest-api/class-wp-rest-server.php) defines entry points at `/wp-json/`, `/wp-json/wp/v2`, `/wp-json/wp-block-editor/v1` and `/wp-json/oembed/1.0`. Use GET for metadata, HEAD for status and OPTIONS to describe the index itself. Namespace responses include their own route and an `up` link to the root of the same site. For example:
+The [pinned 7.2 REST server](../wp-includes/rest-api/class-wp-rest-server.php) defines entry points at `/wp-json/`, `/wp-json/wp/v2`, `/wp-json/wp-block-editor/v1`, `/wp-json/wp-abilities/v1` and `/wp-json/oembed/1.0`. Use GET for metadata, HEAD for status and OPTIONS to describe the index itself. Namespace responses include their own route and an `up` link to the root of the same site. For example:
 
 ```text
 /wp-json/?_fields=show_on_front,page_on_front,page_for_posts
@@ -17,6 +17,24 @@ The [pinned 7.2 REST server](../wp-includes/rest-api/class-wp-rest-server.php) d
 Assignment IDs are integers. Unlike raw stored options, unresolved or no-longer-published page assignments return zero. A contributor or higher can follow `_links.wp:active-theme` to the current native theme. Anonymous readers and subscribers do not get that link. Logo and icon embeds use only eligible public images in link order, with the same brief field projection as post embeds. No authentication grants, package revisions or private media are included. The index reports native REST handlers, not every core namespace, upload capability or remote authorization screen.
 
 `cargo test --test rest_index --test rest_controls -- --nocapture` exercises literal GET/HEAD collection paths across all six caller contexts, checks access boundaries, and compares OPTIONS for dynamic patterns. Template lookups also exercise the required slug. This does not cover every parameter value, dynamic item, role transition or write.
+
+## Read-only abilities
+
+The `wp-abilities/v1` namespace implements an explicit subset of the [7.2 registry](../wp-includes/abilities.php) and [settings contract](../wp-includes/abilities/class-wp-abilities-settings.php). Discovery and OPTIONS are public, not the resource values. Sign in or use a site-scoped application password over HTTPS for the following reads:
+
+```text
+GET /wp-json/wp-abilities/v1/categories
+GET /wp-json/wp-abilities/v1/categories/user?context=embed
+GET /wp-json/wp-abilities/v1/abilities?namespace=core&has_required_capabilities=true
+GET /wp-json/wp-abilities/v1/abilities/core/get-user-info
+GET /wp-json/wp-abilities/v1/abilities/core/get-user-info/run?input[fields][]=id&input[fields][]=roles
+GET /wp-json/wp-abilities/v1/abilities/core/get-site-info/run?input[fields][]=language
+GET /wp-json/wp-abilities/v1/abilities/core/settings-get/run?input[group]=reading&input[fields][]=posts_per_page
+```
+
+Collections default to 50 per page (maximum 100). Filter the catalog by category, namespace, current capabilities, `meta[public]`, `meta[show_in_rest]` or boolean `meta[annotations][readonly]`, `destructive`, `idempotent`. Metadata links describe the operation, not a grant to execute it. The current user's identity comes from authentication, not an input ID. The two site operations require an administrator. Results are unwrapped JSON objects. Settings use only 19 approved fields across general, reading, writing and discussion, intersecting group and field filters. The native version is identified honestly; both site URLs refer to this site's base.
+
+Inputs use bracket-encoded GET parameters, up to 32 distinct fields. Unsupported fields, group values and input shapes fail rather than broadening the request. HEAD is a bodyless read. The native server advertises GET only and refuses writes to known execution routes with 405. There is no PHP execution, callback registration, environment inspection or general-purpose command runner. The content category exists even when no content query is implemented. No claims of arbitrary plugin, query or metadata compatibility. Test: `cargo test --locked --test rest_abilities`.
 
 ## DataViews entity metadata
 

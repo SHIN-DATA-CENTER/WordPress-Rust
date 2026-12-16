@@ -1,7 +1,9 @@
 //! Root and namespace discovery, following the pinned WP_REST_Server.
 //! Only local links with an available reader are exposed. This describes
 //! native routes, not a promise of compatibility with unimplemented APIs.
-use super::{Ctx, Fault, HeaderValue, Http, Response, Result, Role, Selection, Value, json, ok};
+use super::{
+    Ctx, Fault, HeaderValue, Http, Response, Result, Role, Selection, Value, abilities, json, ok,
+};
 use crate::{media, oembed, posts, themes};
 use axum::http::Method;
 
@@ -20,6 +22,11 @@ fn descriptor(c: &Ctx, ns: &str) -> Value {
 fn namespace(c: &Ctx, ns: &str, help: bool) -> Result<Value> {
     let mut routes = match ns {
         WP => super::wp_routes(c, help)?,
+        abilities::NS => {
+            let mut routes = json!({});
+            abilities::register(&mut routes, help);
+            routes
+        }
         EMBED => json!({(oembed::PATH):oembed::describe()}),
         BLOCK_EDITOR => {
             json!({(super::navigation_fallback::PATH):super::navigation_fallback::describe(help)})
@@ -48,16 +55,17 @@ fn root(c: &Ctx, r: &Http, help: bool) -> Result<Value> {
         "url":c.base,"home":c.base,"gmt_offset":c.clock.zone.hours(),
         "timezone_string":c.clock.zone.name(),"show_on_front":c.opt("show_on_front","posts")?,
         "page_for_posts":public_page(c,"page_for_posts")?,"page_on_front":public_page(c,"page_on_front")?,
-        "namespaces":[WP,EMBED,BLOCK_EDITOR],"authentication":{}
+        "namespaces":[WP,EMBED,BLOCK_EDITOR,abilities::NS],"authentication":{}
     });
     if wants("routes") {
         let mut routes = super::wp_routes(c, help)?;
-        for ns in ["", WP, EMBED, BLOCK_EDITOR] {
+        for ns in ["", WP, EMBED, BLOCK_EDITOR, abilities::NS] {
             routes[format!("/{ns}")] = descriptor(c, ns);
         }
         routes["/batch/v1"] = super::batch::describe();
         routes[oembed::PATH] = oembed::describe();
         routes[super::navigation_fallback::PATH] = super::navigation_fallback::describe(help);
+        abilities::register(&mut routes, help);
         info["routes"] = routes;
     }
     if wants("_links") {

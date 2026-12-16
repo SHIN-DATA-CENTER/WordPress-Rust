@@ -41,9 +41,20 @@ async fn root_and_namespace_self_descriptions_match_actual_options_and_project_l
     }
     assert_eq!(
         root["namespaces"],
-        json!(["wp/v2", "oembed/1.0", "wp-block-editor/v1"])
+        json!([
+            "wp/v2",
+            "oembed/1.0",
+            "wp-block-editor/v1",
+            "wp-abilities/v1"
+        ])
     );
-    for ns in ["", "wp/v2", "oembed/1.0", "wp-block-editor/v1"] {
+    for ns in [
+        "",
+        "wp/v2",
+        "oembed/1.0",
+        "wp-block-editor/v1",
+        "wp-abilities/v1",
+    ] {
         let url = format!("/wp-json/{ns}");
         let key = format!("/{ns}");
         let opts = s.request(&guest, "OPTIONS", &url, &[], vec![]).await;

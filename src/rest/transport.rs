@@ -158,7 +158,9 @@ pub(super) fn pagination(c: &Ctx, r: &Http, response: &mut Response) -> Result<(
         }
         let mut params = form_urlencoded::Serializer::new(String::new());
         for (key, value) in &r.q.0 {
-            if !filter_key(c, key) {
+            let ability_filter = path.trim_end_matches('/') == "wp-abilities/v1/abilities"
+                && super::abilities::link_key(key);
+            if !ability_filter && !filter_key(c, key) {
                 continue;
             }
             match value {
