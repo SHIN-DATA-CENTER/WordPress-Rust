@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import { Script } from 'node:vm';
+import { blocks } from './outline-cases.mjs';
 import { parseDocument } from './pinned-parser.mjs';
 
 const outline = new Script(readFileSync(new URL('../assets/block-focus.js', import.meta.url), 'utf8'));
@@ -31,8 +32,9 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     set innerHTML(value) {this.selectedIndex=Number(/<option value="(\d+)" selected>/.exec(value)[1]);},
     focus(){this.focused=true;}
   };
-  const up={},down={},info={};
+  const up={},down={},info={},label={},apply={},hint={};
   const chooser={hidden:true,querySelector:sel=>({
+    '[data-outline-name]':label,'[data-action="outline-rename"]':apply,'[data-outline-hint]':hint,
     '[data-outline-index]':list,'[data-action="outline-up"]':up,
     '[data-action="outline-down"]':down,'[data-outline-status]':info
   })[sel]};
@@ -94,7 +96,7 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
   }
   let sequence=0;
   const crypto=secure?{randomUUID:()=> '0401556f-71aa-42dd-bd8b-'+String(++sequence).padStart(12,'0')}:undefined;
-  const window=Object.assign(new EventTarget(),{wp:{blockSerializationDefaultParser:{parse:parseDocument}}});
+  const window=Object.assign(new EventTarget(),{wp:{blocks,blockSerializationDefaultParser:{parse:parseDocument}}});
   document.head={append(css,script){
     assert.ok(css.href.endsWith('editor.css'));
     assert.ok(script.src.endsWith('editor.js'));
@@ -115,8 +117,40 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     return event.defaultPrevented;
   };
   const act=async action=>{panel.onclick({target:{closest:()=>({dataset:{action}})}});await flush();};
-  return {form,edit,key,fields,writes,notice,save,panel,previews,act,noteFields,chooser,list,up,down,info};
+  return {form,edit,key,fields,writes,notice,save,panel,previews,act,noteFields,chooser,list,up,down,info,label,apply,hint};
 }
+
+test('block labels can be applied from the keyboard without submitting until an explicit save',async()=>{
+  const ui=await editor();
+  const body='<!-- wp:paragraph --><p>First</p><!-- /wp:paragraph -->';
+  const tail='\n<!-- wp:missing {"originalName":"previous/type"} /-->';
+  ui.fields.content.value=body+tail;
+  await ui.act('outline');
+  assert.equal(ui.apply.disabled,false,ui.notice.textContent);
+  ui.label.value='Intro 📘';
+  ui.apply.click=()=>{ui.pending=ui.act('outline-rename');};
+  let prevented=false;
+  const enter={key:'Enter',preventDefault(){prevented=true;}};
+  ui.label.onkeydown({...enter,isComposing:true});
+  assert.equal(prevented,false);
+  assert.equal(ui.fields.content.value,body+tail);
+  ui.label.onkeydown(enter);
+  await ui.pending;
+  assert.equal(prevented,true);
+  assert.equal(ui.fields.content.value,body.replace('paragraph -->','paragraph {"metadata":{"name":"Intro 📘"}} -->')+tail);
+  assert.equal(ui.label.value,'Intro 📘');
+  assert.equal(ui.list.selectedIndex,0);
+  assert.match(ui.notice.textContent,/Save to keep/);
+  ui.list.selectedIndex=1;
+  ui.list.onchange();
+  assert.equal(ui.label.disabled,true);
+  assert.equal(ui.apply.disabled,true);
+  assert.equal(ui.writes.length,0);
+  assert.equal(ui.form.submits,0);
+  ui.key();
+  await flush();
+  assert.equal(ui.writes[0].body.content,ui.fields.content.value);
+});
 
 test('browse blocks selects the post-move row, announces state and waits for an explicit save',async()=>{
   const ui=await editor();

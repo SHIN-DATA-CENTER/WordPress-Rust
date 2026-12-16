@@ -714,7 +714,7 @@
     let previous=JSON.stringify(snapshot());
     const ask = event => {if(dirty){event.preventDefault();event.returnValue=true;}};
     const changed = event => {
-      if(!event?.target?.matches?.('[data-menu-field]')&&!event?.target?.matches?.('[data-picture-search]')&&!event?.target?.matches?.('[data-outline-index]')) dirty=true;
+      if(!event?.target?.matches?.('[data-menu-field]')&&!event?.target?.matches?.('[data-picture-search]')&&!event?.target?.matches?.('[data-outline-index]')&&!event?.target?.matches?.('[data-outline-name]')) dirty=true;
     };
     form.addEventListener('input',changed);
     form.addEventListener('change',changed);
@@ -969,6 +969,8 @@
       ${menu ? menuTools() : canPublish ? imageTools() : ''}
       ${menu?'':`<div class="card" data-block-outline hidden>
         <label>Document blocks<select data-outline-index></select></label>
+        <div class="actions"><label>List label <input data-outline-name type="text" maxlength="128" autocomplete="off" placeholder="Clear to reset"></label>${button('outline-rename','Apply label')}</div>
+        <small data-outline-hint></small>
         <div class="actions">${button('outline-select','Select in source')}${button('outline-visual','Edit this block visually')}${button('outline-up','Move up')}${button('outline-down','Move down')}</div>
         <small data-outline-status role="status"></small>
         <small>Only supported blocks can open visually. The rest of your source stays intact. Save still saves the whole document.</small>
@@ -1044,8 +1046,20 @@
       outline=window.wprOutline(area);
       const index=chooser.querySelector('[data-outline-index]');
       index.innerHTML=outline.labels.map((label,i)=>option(i,label,selected)).join('');
+      const label=chooser.querySelector('[data-outline-name]');
+      const apply=chooser.querySelector('[data-action="outline-rename"]');
+      label.onkeydown=event=>{
+        if(event.key!=='Enter'||event.isComposing||event.keyCode===229)return;
+        event.preventDefault();
+        if(!event.repeat&&!apply.disabled)apply.click();
+      };
       const update=()=>{
         if(chooser.hidden||!outline)return;
+        label.value=outline.label(index.selectedIndex);
+        label.disabled=apply.disabled=!outline.canRename(index.selectedIndex);
+        chooser.querySelector('[data-outline-hint]').textContent=label.disabled
+          ? 'Name unavailable for this block, context or binding. Source is unchanged.'
+          : 'This label appears only in the editor. Apply it before saving. Clear to reset.';
         const up=chooser.querySelector('[data-action="outline-up"]'),down=chooser.querySelector('[data-action="outline-down"]');
         up.disabled=!outline.canMove(index.selectedIndex,-1);
         down.disabled=!outline.canMove(index.selectedIndex,1);
@@ -1071,6 +1085,14 @@
         await loadEditor();
         if(panel.querySelector('#editor')!==form||form.dataset.busy||unmount)return;
         return showOutline();
+      }
+      if(op==='outline-rename'&&outline&&chooser&&!chooser.hidden){
+        const at=chooser.querySelector('[data-outline-index]').selectedIndex;
+        const label=chooser.querySelector('[data-outline-name]');
+        if(!outline.rename(at,label.value)) {show('Label unchanged.');return;}
+        showOutline(at);
+        show('Updated '+outline.labels[at]+'. Save to keep the change.');
+        return;
       }
       if((op==='outline-up'||op==='outline-down')&&outline&&chooser&&!chooser.hidden){
         const at=chooser.querySelector('[data-outline-index]').selectedIndex;

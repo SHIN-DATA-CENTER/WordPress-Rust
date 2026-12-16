@@ -2,12 +2,13 @@ import test from 'node:test';
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { blocks, outlineCases } from './outline-cases.mjs';
 import { parseDocument } from './pinned-parser.mjs';
 
 const read = file => readFileSync(new URL(file,import.meta.url),'utf8').replaceAll('\r\n','\n');
 const source = read('./fixtures/editor-mixed.html');
 const code = read('../assets/block-focus.js');
-const window = { wp:{blockSerializationDefaultParser:{parse:parseDocument}} };
+const window = { wp:{blocks,blockSerializationDefaultParser:{parse:parseDocument}} };
 runInNewContext(code,{window,Event},{timeout:1500,contextCodeGeneration:{strings:false,wasm:false}});
 function input(value=source) {
   return {
@@ -200,6 +201,72 @@ test('fixed-layout siblings swap within the same parent only',()=>{
     assert.equal(list.canMove(4,-1),false);
     assert.equal(list.move(5,-1),4);
     assert.equal(area.value,boxed(a,b)+boxed(b,a));
+  }
+});
+
+test('each registered block has a distinct saved-source edit; seven flags require the source path',()=>{
+  const cases=outlineCases();
+  assert.equal(cases.length,115);
+  assert.equal(cases.filter(b=>b.mode==='name').length,108);
+  assert.equal(cases.filter(b=>b.mode==='source').length,7);
+});
+
+test('renaming edits one property, never rounds unknown numbers and escapes block delimiters',()=>{
+  const old=String.raw`<!-- wp:group {"metadata" : {"name":"Old", "note":"quoted \\" }, "custom" : [9007199254740993123456789, {"x":"},:"}]} --><div><!-- wp:paragraph --><p>原文</p><!-- /wp:paragraph --></div><!-- /wp:group -->`;
+  const next=String.raw`</script>-->\ " & 本`;
+  const area=input(old);
+  const menu=window.wprOutline(area);
+  assert.equal(menu.canRename(0),true);
+  assert.equal(menu.rename(0,'Old'),false);
+  assert.equal(menu.rename(0,next),true);
+  assert.equal(menu.labels[0],'1. Old · core/group');
+  assert.throws(()=>menu.rename(0,'old copy'),/source changed/);
+  const encoded=String.raw`"\u003c/script\u003e\u002d\u002d\u003e\u005c \u0022 \u0026 本"`;
+  assert.equal(area.value,old.replace('"Old"',encoded));
+  const current=window.wprOutline(area);
+  assert.equal(current.label(0),next);
+  assert.equal(current.rename(0,''),true);
+  assert.equal(area.value,old.replace('"name":"Old",',''));
+  assert.equal(area.events.length,2);
+});
+
+test('bindings, unavailable registrations, content-only contexts and ambiguous keys do not rename',()=>{
+  const normal='<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->';
+  for(const [value,index] of [
+    ['<!-- wp:paragraph {"metadata":{"name":"a","name":"b"}} /-->',0],
+    ['<!-- wp:paragraph {"metadata":{"name":7}} /-->',0],
+    ['<!-- wp:paragraph {"metadata":[],"metadata":{}} /-->',0],
+    ['<!-- wp:paragraph {"metadata":{"bindings":{"__default":{"source":"core/pattern-overrides"}}}} /-->',0],
+    ['<!-- wp:group {"templateLock":"contentOnly"} -->'+normal+'<!-- /wp:group -->',1],
+    ['<!-- wp:other/wrap -->'+normal+'<!-- /wp:other/wrap -->',1],
+    ['<!-- wp:other/thing /-->',0],['<!-- wp:unregistered /-->',0]
+  ]){
+    const area=input(value);
+    const list=window.wprOutline(area);
+    assert.equal(list.canRename(index),false,value);
+    assert.throws(()=>list.rename(index,'test'),/cannot be renamed/);
+    assert.equal(area.value,value);
+    assert.deepEqual(area.events,[]);
+  }
+  const area=input(normal);
+  const list=window.wprOutline(area);
+  for(const value of ['two\nlines','x'.repeat(129),'\ud800',3]){
+    assert.throws(()=>list.rename(0,value),/short name/);
+    assert.equal(area.value,normal);
+  }
+  list.rename(0,' Label 📘 ');
+  assert.equal(window.wprOutline(area).label(0),'Label 📘');
+  window.wprOutline(area).rename(0,'  ');
+  assert.equal(area.value,normal);
+  for(const row of [
+    '<!-- wp:separator /-->',
+    '<!-- wp:separator {"align":"full"} /-->',
+    '<!-- wp:paragraph {"metadata":{"note":"preserve , } : "},"key":false} /-->'
+  ]){
+    const tmp=input(row);
+    window.wprOutline(tmp).rename(0,'X');
+    window.wprOutline(tmp).rename(0,'');
+    assert.equal(tmp.value,row);
   }
 });
 

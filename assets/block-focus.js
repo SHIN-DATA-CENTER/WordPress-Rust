@@ -25,6 +25,91 @@
     }
     return true;
   };
+  // The block parser has already validated this object. Track only direct
+  // property offsets so changes to metadata.name never stringify neighboring
+  // JSON (including third-party values with more precision than JS numbers).
+  const members = raw => {
+    if (!raw.startsWith('{') || !raw.endsWith('}')) fail();
+    const entries = new Map();
+    let start=1, colon=-1, depth=0, quoted=false;
+    for (let i=1;i<raw.length;i++){
+      const ch=raw[i];
+      if (quoted) {
+        if (ch==='\\') i++;
+        else if (ch==='"') quoted=false;
+      } else if (ch==='"') quoted=true;
+      else if (ch==='[' || ch==='{') depth++;
+      else if (depth && (ch===']' || ch==='}')) depth--;
+      else if (!depth && ch===':') colon=i;
+      else if (!depth && (ch===',' || ch==='}')){
+        if (colon===-1) {
+          if (start!==1 || raw.slice(start,i).trim()) fail();
+          break;
+        }
+        const key=JSON.parse(raw.slice(start,colon));
+        if (entries.has(key)) fail();
+        const value=raw.slice(colon+1,i).trim();
+        entries.set(key,{start,end:i,value,offset:raw.indexOf(value,colon+1)});
+        start=i+1;colon=-1;
+      }
+    }
+    if (quoted || depth) fail();
+    return entries;
+  };
+  function replaceKey(raw,fields,key,value) {
+    const p=fields.get(key);
+    if (p && value!==null) return raw.slice(0,p.offset)+value+raw.slice(p.offset+p.value.length);
+    if (p) return p.start===1 && fields.size>1 ? '{'+raw.slice(p.end+1)
+      : raw.slice(0,p.start===1?1:p.start-1)+raw.slice(p.end);
+    if (value===null) return raw;
+    return raw.slice(0,-1)+(fields.size?',':'')+JSON.stringify(key)+':'+value+'}';
+  }
+  const encodedLabel = value => JSON.stringify(value)
+    .replaceAll('\\\\','\\u005c').replaceAll('--','\\u002d\\u002d')
+    .replaceAll('<','\\u003c').replaceAll('>','\\u003e').replaceAll('&','\\u0026')
+    .replaceAll('\\"','\\u0022');
+  function labelOf(item) {
+    const label=item.attrs.metadata?.name;
+    return typeof label==='string' ? label : '';
+  }
+  function renamable(item) {
+    const blocks=window.wp.blocks;
+    if (!item.name.startsWith('core/') || !blocks?.getBlockType?.(item.name) ||
+        !blocks.getBlockSupport?.(item.name,'renaming',true)) return false;
+    // Override binds and content-only templates use names as identities.
+    // Source mode retains the ability to review and change the whole document.
+    for(let p=item;p;p=p.parent){
+      if (!p.name.startsWith('core/') || !blocks.getBlockType(p.name) ||
+          p.attrs.templateLock==='contentOnly' || p.attrs.metadata?.bindings !== undefined) return false;
+    }
+    const metadata=item.attrs.metadata;
+    if (metadata!==undefined && (!metadata || Array.isArray(metadata) || typeof metadata!=='object' ||
+        (Object.hasOwn(metadata,'name') && typeof metadata.name!=='string'))) return false;
+    if (item.raw.length>65536 || labelOf(item).length>128) return false;
+    try {
+      const fields=members(item.raw || '{}');
+      if(fields.has('metadata')) members(fields.get('metadata').value);
+      return true;
+    } catch { return false; }
+  }
+  function relabel(source,item,value){
+    if (!renamable(item)) throw new Error('This block cannot be renamed here. Review its source and bindings.');
+    if (typeof value!=='string' || /[\u0000-\u001f\u007f-\u009f]/u.test(value) ||
+        value.length>128 || /[\ud800-\udfff]/u.test(value)) {
+      throw new Error('Choose a short name of up to 128 characters on one line.');
+    }
+    const label=value.trim();
+    if (label===labelOf(item)) return source;
+    const raw=item.raw||'{}';
+    const fields=members(raw);
+    const existing=fields.get('metadata')?.value||'{}';
+    const edited=replaceKey(existing,members(existing),'name',label?encodedLabel(label):null);
+    const next=replaceKey(raw,fields,'metadata',members(edited).size?edited:null);
+    let from=item.at,to=from+item.raw.length;
+    const empty=!members(next).size;
+    if(empty && source[to]===' ')to++;
+    return source.slice(0,from)+(empty?'':next+(item.raw?'':' '))+source.slice(to);
+  }
   function outline(source) {
     if (source.length > 4 * 1024 * 1024) fail();
     const entries = [], stack = [];
@@ -53,7 +138,8 @@
           catch { fail(); }
         }
         if (entries.length >= 4096 || stack.length >= 64) fail();
-        const item = {name, start, depth:stack.length, end:position, parent:stack.at(-1)};
+        const at=start+4+(attrs ? body.indexOf(attrs,match[0].length) : match[0].length);
+        const item = {name, start, depth:stack.length, end:position, parent:stack.at(-1), raw:attrs, at};
         entries.push(item);
         if (!single) stack.push(item);
       }
@@ -116,7 +202,23 @@
         }
         return moved;
       },
-      labels:entries.map(({name,depth},i) => (i+1)+'. '+('› '.repeat(depth))+name),
+      labels:entries.map((item,i) => {
+        const title=labelOf(item);
+        return (i+1)+'. '+('› '.repeat(item.depth))+(title?title.slice(0,128)+' · ':'')+item.name;
+      }),
+      label:index=>labelOf(region(index)),
+      canRename:index=>renamable(region(index)),
+      rename(index,value) {
+        const item=region(index);
+        const next=relabel(snapshot,item,value);
+        if(next===snapshot)return false;
+        const after=outline(next);
+        if(after.length!==entries.length || after.some((other,i)=>other.name!==entries[i].name ||
+          other.depth!==entries[i].depth || labelOf(other)!==(i===index?value.trim():labelOf(entries[i])))) fail();
+        area.value=next;
+        area.dispatchEvent(new Event('input',{bubbles:true}));
+        return true;
+      },
       select(index) {
         const {start,end} = region(index);
         area.focus();

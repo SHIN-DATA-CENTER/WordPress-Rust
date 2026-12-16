@@ -48,6 +48,8 @@ wordpress-rust site-list          独立サイト一覧
 wordpress-rust check              SQLite 整合性と外部キーの検査
 wordpress-rust cron               期限到来分の予約公開・セッション整理
 wordpress-rust backup PATH        新規ファイルに DB をバックアップし再検査
+wordpress-rust verify-backup PATH [--expect SHA256]
+wordpress-rust restore-backup PATH NEW_DATA_DIR [--dry-run | --apply PLAN_SHA256]
 ```
 
 バックアップには認証情報・セッション・非公開記事・画像も含まれます。Git や公開サーバーへ置かず、厳格にアクセスを制限してください。
@@ -117,9 +119,13 @@ cargo test --locked
 node --check assets/admin.js
 node --test tests/admin-shortcuts.test.mjs tests/admin-locale.test.mjs tests/admin-bulk.test.mjs tests/admin-menus.test.mjs tests/admin-tools.test.mjs tests/admin-media.test.mjs tests/admin-comments.test.mjs tests/admin-sessions.test.mjs tests/admin-themes.test.mjs tests/admin-image-picker.test.mjs tests/admin-patterns.test.mjs
 node --check assets/editor.js
-node --test tests/migration-acceptance.mjs
+node --check assets/block-focus.js
+node --test tests/block-focus.test.mjs tests/public-tabs.test.mjs tests/public-playlist.test.mjs
+node --test tests/migration-acceptance.mjs tests/outline-acceptance.mjs
 ```
 
-[実 CLI による移行受入試験](docs/MIGRATION-ACCEPTANCE.md) は Node 24.4 以上とデバッグビルドを使用します。
+[単一サイトの復元](docs/OPERATIONS.md#single-site-restore-drill) は停止中の信頼済みバックアップから未使用のディレクトリにだけ行います。ハッシュ・表定義・整合性と復元計画を確認し、復元側のセッション、アプリパスワード、一時許可などを無効化します。認証情報を含むため、保管先は非公開にしてください。
+
+[実 CLI による移行受入試験](docs/MIGRATION-ACCEPTANCE.md) と [保存形式別の 115 下書き検証](docs/BLOCK-EDITOR.md#edit-one-part-of-a-mixed-document) は Node 24.4 以上とデバッグビルドを使用します。
 
 `tests/live.rs` は本物の実行ファイルを一時ディレクトリと OS が選んだループバックポートで起動し、初期化・ログイン・公開・再起動・バックアップを検証します。WordPress 本家とのデータ互換性や、サーバー公開の安全性を証明するものではありません。

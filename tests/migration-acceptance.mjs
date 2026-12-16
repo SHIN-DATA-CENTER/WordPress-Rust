@@ -1,15 +1,13 @@
 // Optional black-box acceptance test. Only a prebuilt Rust CLI and Node >= 24.4.
 // All SQL is synthetic. No source site, user credentials or PHP interpreter.
 import { strict as assert } from 'node:assert';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { once } from 'node:events';
+import { withLoopback } from './loopback.mjs';
 import { parseStarter } from './pinned-parser.mjs';
 import { existsSync, copyFileSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
-import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
@@ -64,38 +62,7 @@ function sandbox(t) {
     'SELECT ID, post_name, post_parent, post_status, post_date, post_content FROM wp_posts ORDER BY ID'
   ).all());
 
-  async function serve(dir, inspect) {
-    const server = spawn(binary, ['serve'], {
-      cwd, env: config('', dir), windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'],
-    });
-    const closed = once(server, 'close');
-    const timeout = setTimeout(() => server.kill(), 30_000);
-    try {
-      const lines = createInterface({ input: server.stdout });
-      const first = (await lines[Symbol.asyncIterator]().next()).value || '';
-      const match = first.match(/^Listening on http:\/\/127\.0\.0\.1:(\d+);/);
-      assert.ok(match, 'server did not announce a loopback port');
-      const request = async (path, expected = 200) => {
-        // No external requests, no redirect following and no shared connection pool.
-        const res = await new Promise((ok, fail) => {
-          const req = get({ host: '127.0.0.1', port: Number(match[1]), path, agent: false,
-            headers: { host: new URL(origin).host } }, ok);
-          req.setTimeout(5000, () => req.destroy());
-          req.on('error', fail);
-        });
-        let body = '';
-        res.setEncoding('utf8');
-        for await (const chunk of res) body += chunk;
-        assert.equal(res.statusCode, expected, path + ' returned ' + res.statusCode);
-        return body;
-      };
-      await inspect(request);
-    } finally {
-      clearTimeout(timeout);
-      if (server.exitCode === null && server.signalCode === null) server.kill();
-      await closed;
-    }
-  }
+  const serve = (dir, inspect) => withLoopback(binary, cwd, config('', dir), inspect);
   return { cwd, run, report, fingerprint, rows, serve };
 }
 
