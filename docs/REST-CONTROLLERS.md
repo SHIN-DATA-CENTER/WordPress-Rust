@@ -1,6 +1,6 @@
 # WordPress 7.2 REST controller probes
 
-**33 of 48 selected controller probes** have a local read path. This is **not** a percentage of WordPress, the REST API, or a compatibility score. It counts exactly one deliberately limited probe per matching controller source file. A collection read can pass with no rows; it says nothing about writes, secondary routes, schema equality or the behavior of third-party software.
+**36 of 48 selected controller probes** have a local read path. This is **not** a percentage of WordPress, the REST API, or a compatibility score. It counts exactly one deliberately limited probe per matching controller source file. A collection read can pass with no rows; it says nothing about writes, secondary routes, schema equality or the behavior of third-party software.
 
 The denominator is the set of `class-wp-rest-*-controller.php` files directly in the [pinned endpoint directory](../wp-includes/rest-api/endpoints/). This includes inherited and conditional controllers, and excludes the base class, unrepresented providers, other directories, theme or plugin registrations, native extensions, and additional routes for the same controller. The [registration code](../wp-includes/rest-api.php) and the pinned controllers are references, **not executed**. Some controllers share route shapes. A route in the PHP source is not evidence it is enabled on every installation.
 
@@ -24,8 +24,8 @@ For **gap** rows the test checks the selected path family is not advertised by t
 | `blocks` | `wp/v2/blocks` | 401 | `list` |
 | `comments` | `wp/v2/comments` | 200 | `list` |
 | `edit-site-export` | `wp-block-editor/v1/export` | gap | Native design transfer is not a WordPress ZIP |
-| `entity-actions` | `wp/v2/entity-actions` | gap | No generic action descriptors |
-| `entity-fields` | `wp/v2/entity-fields` | gap | No generic field descriptors |
+| `entity-actions` | `wp/v2/entity-actions?kind=postType&name=page` | 401 | `actions` |
+| `entity-fields` | `wp/v2/entity-fields?kind=postType&name=page` | 401 | `fields` |
 | `font-collections` | `wp/v2/font-collections` | gap | No font collection registry |
 | `font-faces` | `wp/v2/font-families/{font}/font-faces` | gap | No font face installation |
 | `font-families` | `wp/v2/font-families` | gap | No font family resources |
@@ -55,6 +55,6 @@ For **gap** rows the test checks the selected path family is not advertised by t
 | `themes` | `wp/v2/themes` | 401 | `list` |
 | `url-details` | `wp-block-editor/v1/url-details` | gap | No arbitrary remote URL previews |
 | `users` | `wp/v2/users` | 200 | `list` |
-| `view-config` | `wp/v2/view-config` | gap | No generic admin view descriptors |
+| `view-config` | `wp/v2/view-config?kind=postType&name=page` | 401 | `default_view` |
 | `widget-types` | `wp/v2/widget-types` | 401 | `list` |
 | `widgets` | `wp/v2/widgets` | 401 | `list` |

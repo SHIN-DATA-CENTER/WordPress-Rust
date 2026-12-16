@@ -26,6 +26,7 @@ mod term_routes;
 mod theme_routes;
 pub(crate) mod transport;
 mod user_routes;
+pub(crate) mod views;
 pub(crate) mod widgets;
 pub(crate) use selection::{Selection, contextual, embedded};
 pub(crate) const ENDPOINTS: &[&str] = &[
@@ -58,6 +59,7 @@ pub(crate) const ENDPOINTS: &[&str] = &[
 ];
 fn wp_routes(c: &Ctx, help: bool) -> Result<Value> {
     let mut routes = json!({});
+    views::register(c, help, &mut routes);
     widgets::register(c, help, &mut routes);
     if crate::classic::available(c) {
         for ep in crate::classic::ROUTES {
@@ -408,6 +410,9 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     let parts: Vec<_> = tail.split('/').collect();
     let ep = parts[0];
     let rest = &parts[1..];
+    if views::handles(c, ep) {
+        return views::route(c, r, ep, rest);
+    }
     if crate::classic::ROUTES.contains(&ep) && crate::classic::available(c) {
         return crate::classic::route(c, r, ep, rest);
     }

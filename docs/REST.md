@@ -18,6 +18,18 @@ Assignment IDs are integers. Unlike raw stored options, unresolved or no-longer-
 
 `cargo test --test rest_index --test rest_controls -- --nocapture` exercises literal GET/HEAD collection paths across all six caller contexts, checks access boundaries, and compares OPTIONS for dynamic patterns. Template lookups also exercise the required slug. This does not cover every parameter value, dynamic item, role transition or write.
 
+## DataViews entity metadata
+
+Authenticated editor clients can request local lists, forms, fields and action **descriptions**. For example, relative to `/wp-json/wp/v2/`:
+
+- `GET view-config?kind=postType&name=page` returns version 1 defaults, layouts, presets and a form. Pages include the hierarchical list and six locked status presets in addition to “all”. The `isAny` filter contains a scalar status, not an array.
+- `GET entity-fields?kind=postType&name=post` returns field IDs, types, localized labels and a subset of editor/filter hints. `GET entity-actions?kind=postType&name=page` describes eligible *types* of action. Neither lists records or returns passwords. `_fields` can restrict the response. Labels use the current user's language, then the site setting (`ja` or English).
+- `OPTIONS` lists the two required parameters. A caller-specific `Allow: GET` requires a full readable entity key. Missing parameters return 400, unknown/unsupported keys return 404, anonymous callers for valid entities receive 401, and authenticated callers below the role floor receive 403.
+
+Use the entity **name**, not its plural REST base. The native permission floors are Contributor for `post`, Author for `attachment`, Editor for `page`, `wp_block`, `wp_navigation` and active native custom types, Editor for `kind=taxonomy` (category, post_tag or an active registered taxonomy), and Administrator for `kind=root&name=site`. Taxonomies have the generic config and no registered fields/actions. Site identity has a form and four field descriptors; write actual values at `settings`. Active extensions do not inject field data or JS. If a pre-existing extension owns any of the three paths, even while disabled, this whole family is omitted; new registrations cannot take these paths.
+
+Reference: [view defaults](../wp-includes/view-config.php), [field rules](../wp-includes/build/scripts/core-fields/index.php), [action rules](../wp-includes/build/scripts/core-actions/index.php). This is a native subset. `script_modules` stays empty; PHP hooks, remote JS callbacks, the complete forms/filters registry, previews and all Gutenberg UI behavior are not implemented. Field IDs such as `publish_date`, `sync-status` or `attached_to` are presentation keys, not REST write keys. Actions do not run by fetching a descriptor. Map supported actions to the existing record endpoint, recheck eligibility and version there, and handle destructive actions explicitly. `supportsBulk` is a client presentation hint, not permission or an atomic bulk endpoint. Media deletion still requires `force=true` and has no trash/restore action.
+
 ## Type, status, taxonomy and search discovery
 
 The [type](../wp-includes/rest-api/endpoints/class-wp-rest-post-types-controller.php), [status](../wp-includes/rest-api/endpoints/class-wp-rest-post-statuses-controller.php), [taxonomy](../wp-includes/rest-api/endpoints/class-wp-rest-taxonomies-controller.php) and [search](../wp-includes/rest-api/endpoints/class-wp-rest-search-controller.php) routes expose GET and HEAD. OPTIONS reports field contexts and parameters; the namespace and main indexes include schemas with `?context=help`. There is no `search/{id}` endpoint. A schema in OPTIONS is not permission: check the caller's `Allow`, then the actual status.

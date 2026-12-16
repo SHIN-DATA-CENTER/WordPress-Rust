@@ -216,6 +216,13 @@ async fn literal_v2_collection_reads_and_head_requests_match_by_caller() {
                 continue;
             }
             let mut url = format!("/wp-json{route}");
+            if matches!(
+                route.as_str(),
+                "/wp/v2/view-config" | "/wp/v2/entity-fields" | "/wp/v2/entity-actions"
+            ) {
+                s.request(&who, "GET", &url, &[], vec![]).await.expect(400);
+                url.push_str("?kind=postType&name=post");
+            }
             if let Some(slug) = match route.as_str() {
                 "/wp/v2/templates/lookup" => Some("index"),
                 "/wp/v2/template-parts/lookup" => Some("header"),
@@ -250,6 +257,9 @@ async fn literal_v2_collection_reads_and_head_requests_match_by_caller() {
                 | "/wp/v2/icon-collections"
                 | "/wp/v2/block-types"
                 | "/wp/v2/menus"
+                | "/wp/v2/view-config"
+                | "/wp/v2/entity-fields"
+                | "/wp/v2/entity-actions"
                 | "/wp/v2/menu-items" => 2,
                 "/wp/v2/blocks" | "/wp/v2/navigation" => 4,
                 // This is the unfiltered theme list, not the active theme.

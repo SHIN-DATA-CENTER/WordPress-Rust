@@ -573,6 +573,9 @@ pub fn install(db: &Connection, raw: &[u8]) -> Result<()> {
             if crate::classic::ROUTES.contains(&slug.as_str()) {
                 return Err(Fault::conflict("This route is used by classic menus."));
             }
+            if crate::rest::views::ROOTS.contains(&slug.as_str()) {
+                return Err(Fault::conflict("This route is used by DataViews."));
+            }
             if crate::rest::widgets::ROOTS.contains(&slug.as_str()) {
                 return Err(Fault::conflict(
                     "This route is used by the block widget editor.",
