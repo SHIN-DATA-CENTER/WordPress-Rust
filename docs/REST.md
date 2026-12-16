@@ -2,6 +2,20 @@
 
 This Rust implementation targets the [WordPress REST API](https://developer.wordpress.org/rest-api/) and the controllers in the pinned 7.2 snapshot. It does not proxy requests to a PHP server. Start with a disposable installation and the [authentication guide](OPERATIONS.md#http-and-rest). Credentials, passwords and nonces belong in private headers or forms, not URLs.
 
+## Root and namespace indexes
+
+The [pinned 7.2 REST server](../wp-includes/rest-api/class-wp-rest-server.php) defines entry points at `/wp-json/`, `/wp-json/wp/v2` and `/wp-json/oembed/1.0`. Use GET for metadata, HEAD for status and OPTIONS to describe the index itself. Namespace responses include their own route and an `up` link to the root of the same site. For example:
+
+```text
+/wp-json/?_fields=show_on_front,page_on_front,page_for_posts
+/wp-json/?_fields=site_icon,site_logo,_embedded.wp:featuredmedia.source_url&_embed=wp:featuredmedia
+/sites/journal/wp-json/wp/v2?context=help&_fields=namespace,_links.up,routes./wp/v2/posts.methods
+```
+
+Assignment IDs are integers. Unlike raw stored options, unresolved or no-longer-published page assignments return zero. A contributor or higher can follow `_links.wp:active-theme` to the current native theme. Anonymous readers and subscribers do not get that link. Logo and icon embeds use only eligible public images in link order, with the same brief field projection as post embeds. No authentication grants, package revisions or private media are included. The index reports native REST handlers, not every core namespace, upload capability or remote authorization screen.
+
+`cargo test --test rest_index --test rest_controls -- --nocapture` exercises literal GET/HEAD collection paths across all six caller contexts, checks access boundaries, and compares OPTIONS for dynamic patterns. Template lookups also exercise the required slug. This does not cover every parameter value, dynamic item, role transition or write.
+
 ## Type, status, taxonomy and search discovery
 
 The [type](../wp-includes/rest-api/endpoints/class-wp-rest-post-types-controller.php), [status](../wp-includes/rest-api/endpoints/class-wp-rest-post-statuses-controller.php), [taxonomy](../wp-includes/rest-api/endpoints/class-wp-rest-taxonomies-controller.php) and [search](../wp-includes/rest-api/endpoints/class-wp-rest-search-controller.php) routes expose GET and HEAD. OPTIONS reports field contexts and parameters; the namespace and main indexes include schemas with `?context=help`. There is no `search/{id}` endpoint. A schema in OPTIONS is not permission: check the caller's `Allow`, then the actual status.

@@ -15,6 +15,7 @@ mod catalog;
 mod comment_routes;
 mod control_routes;
 mod design_routes;
+mod discovery;
 mod post_routes;
 mod post_schema;
 mod search;
@@ -52,7 +53,7 @@ pub(crate) const ENDPOINTS: &[&str] = &[
     "statuses",
     "search",
 ];
-fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
+fn wp_routes(c: &Ctx, help: bool) -> Result<Value> {
     let mut routes = json!({});
     widgets::register(c, help, &mut routes);
     control_routes::register(c, help, &mut routes)?;
@@ -108,16 +109,7 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
             continue;
         }
     }
-    if namespace {
-        return Ok(json!({"namespace":"wp/v2","routes":routes}));
-    }
-    routes["/batch/v1"] = batch::describe();
-    routes[crate::oembed::PATH] = crate::oembed::describe();
-    let mut info = json!({"name":c.opt("blogname","")?,"description":c.opt("blogdescription","")?,"url":c.base,"home":c.base,
-        "gmt_offset":c.clock.zone.hours(),"timezone_string":c.clock.zone.name(),"namespaces":["wp/v2","oembed/1.0"],"authentication":{},"routes":routes,
-        "_links":{"help":[{"href":"https://developer.wordpress.org/rest-api/"}]}});
-    crate::media::branding::describe(c, &mut info, true)?;
-    Ok(info)
+    Ok(routes)
 }
 pub fn settings(c: &Ctx) -> Result<Value> {
     c.require(Role::Administrator)?;
@@ -373,18 +365,13 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
 }
 fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     let path = r.path.trim_end_matches('/');
-    if matches!(path, "/wp-json/oembed/1.0" | "/wp-json/oembed/1.0/embed") {
-        return crate::oembed::route(c, r, path == "/wp-json/oembed/1.0");
-    }
-    if path == "/wp-json/batch/v1" {
-        return batch::route(c, r);
-    }
-    if matches!(path, "/wp-json" | "/wp-json/wp/v2") && r.read() {
-        return Ok(ok(r.q.project(index(
-            c,
-            path != "/wp-json",
-            r.q.text("context", "view") == "help",
-        )?)?));
+    match path {
+        "/wp-json" => return discovery::route(c, r, ""),
+        "/wp-json/wp/v2" => return discovery::route(c, r, "wp/v2"),
+        "/wp-json/oembed/1.0" => return discovery::route(c, r, "oembed/1.0"),
+        "/wp-json/oembed/1.0/embed" => return crate::oembed::route(c, r),
+        "/wp-json/batch/v1" => return batch::route(c, r),
+        _ => {}
     }
     let tail = path
         .strip_prefix("/wp-json/wp/v2/")

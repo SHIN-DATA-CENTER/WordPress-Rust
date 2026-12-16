@@ -174,6 +174,19 @@ async fn provisioning_archive_restart_and_cron_keep_content_isolated() {
         .await;
     let entry = created.expect(201).json();
     assert_eq!(entry["url"], format!("{BASE}/sites/journal/"));
+    let local = s
+        .visit("/sites/journal/wp-json/wp/v2/?_fields=namespace,_links.up,routes./wp/v2")
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(
+        local["_links"]["up"][0]["href"],
+        format!("{BASE}/sites/journal/wp-json/")
+    );
+    assert_eq!(
+        local["routes"]["/wp/v2"]["_links"]["self"][0]["href"],
+        format!("{BASE}/sites/journal/wp-json/wp/v2")
+    );
     assert_eq!(entry["version"], 1);
     assert_eq!(entry["users"], 1);
     assert_eq!(entry["published_posts"], 0);

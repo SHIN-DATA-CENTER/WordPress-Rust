@@ -8,6 +8,9 @@ use std::collections::BTreeSet;
 use wordpress_rust::extensions;
 
 fn sample(pattern: &str) -> String {
+    if pattern == "/wp/v2" {
+        return String::new();
+    }
     let template = if pattern.starts_with("/wp/v2/template-parts/") {
         "header"
     } else {
@@ -92,9 +95,9 @@ async fn catalogue(s: &Site, who: &Client, min: usize) -> usize {
 #[tokio::test]
 async fn every_advertised_pattern_matches_an_options_handler_for_the_same_caller() {
     let s = Site::new(true);
-    let public = catalogue(&s, &Client::default(), 70).await;
+    let public = catalogue(&s, &Client::default(), 71).await;
     let a = s.admin().await;
-    let admin = catalogue(&s, &a, 109).await;
+    let admin = catalogue(&s, &a, 110).await;
     let mut roles = json!({});
     for role in ["subscriber", "contributor", "author", "editor"] {
         let password = wordpress_rust::auth::random();

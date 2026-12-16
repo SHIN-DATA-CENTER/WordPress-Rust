@@ -194,14 +194,9 @@ fn xml(data: &Value) -> Response {
     body.push_str("</oembed>\n");
     content("text/xml; charset=utf-8", body)
 }
-pub(crate) fn route(c: &Ctx, r: &Http, namespace: bool) -> Result<Response> {
+pub(crate) fn route(c: &Ctx, r: &Http) -> Result<Response> {
     if !r.read() {
         return Err(Fault::not_found());
-    }
-    if namespace {
-        return Ok(ok(r
-            .q
-            .project(json!({"namespace":NS,"routes":{(PATH):describe()}}))?));
     }
     let mut response = if r.method == Method::OPTIONS {
         ok(describe())

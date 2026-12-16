@@ -64,6 +64,28 @@ async fn settings_generate_real_icon_sizes_once_and_clear_after_media_deletion()
     assert_eq!(index["site_logo"], logo["id"]);
     assert_eq!(index["site_icon_url"], icon["source_url"]);
     assert_eq!(index["site_icon"], icon["id"]);
+    assert!(index.get("_embedded").is_none());
+    let joined=s.visit("/wp-json/?_embed=wp:featuredmedia&_fields=_embedded.wp:featuredmedia.id,_embedded.wp:featuredmedia.source_url").await.expect(200).json();
+    assert_eq!(
+        joined,
+        json!({"_embedded":{"wp:featuredmedia":[{"id":logo["id"],"source_url":logo["source_url"]},{"id":icon["id"],"source_url":icon["source_url"]}]}})
+    );
+    let compact = s
+        .visit("/wp-json/?_embed=https://api.w.org/featuredmedia&_fields=_embedded")
+        .await
+        .expect(200)
+        .json();
+    for media in compact["_embedded"]["wp:featuredmedia"].as_array().unwrap() {
+        assert!(media["title"].get("raw").is_none());
+        assert!(media.get("version").is_none());
+        assert!(media.get("post").is_none());
+    }
+    let none = s
+        .visit("/wp-json/?_embed=author&_fields=_embedded")
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(none, json!({}));
     let links = &index["_links"]["wp:featuredmedia"];
     for (index, field) in ["site_logo", "site_icon"].iter().enumerate() {
         assert_eq!(links[index]["type"], *field);
