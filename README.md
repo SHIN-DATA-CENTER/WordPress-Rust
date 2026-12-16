@@ -70,6 +70,8 @@ wordpress-rust restore-backup PATH NEW_DATA_DIR [--dry-run | --apply PLAN_SHA256
 
 **Patterns** では、同期パターン・一部上書き・挿入時に独立するコピーを選べます。[WordPress 標準のパターン JSON](docs/BLOCK-EDITOR.md#exchange-standalone-pattern-json) は管理画面・CLI のどちらからも受け渡せます。インポートは内容を確認してから下書きを作成し、他サイトの ID を含むパターンはそのまま取り込みません。
 
+投稿編集の[カテゴリー・タグ・登録済み分類](docs/REST-TERMS.md#editing-assignments)は、検索や100件単位のページ移動をしても選択が残ります。「選択中」で見直してから記事を保存してください。
+
 [カテゴリ・分類アーカイブ](docs/OPERATIONS.md#hierarchical-archive-links) では親子の階層を URL に反映し、親の一覧やフィードにも子の投稿が出ます。旧形式の単一スラッグ URL も利用できます。
 
 [クエリーループ](docs/BLOCK-EDITOR.md#paginated-query-loops) は記事本文や同期パターンに配置できます。複数のループごとにページ番号を保持し、件数・範囲・前後リンクを Rust で描画します。アーカイブ全体の継承や JavaScript による部分更新は未対応です。
@@ -127,7 +129,7 @@ node --check assets/private-drafts.js
 node --check assets/editor.js
 node --check assets/block-focus.js
 node --check assets/theme-runtime.js
-node --test tests/private-drafts.test.mjs tests/admin-shortcuts.test.mjs tests/admin-locale.test.mjs tests/admin-bulk.test.mjs tests/admin-menus.test.mjs tests/admin-tools.test.mjs tests/admin-media.test.mjs tests/admin-comments.test.mjs tests/admin-sessions.test.mjs tests/admin-themes.test.mjs tests/admin-image-picker.test.mjs tests/admin-patterns.test.mjs tests/admin-design.test.mjs tests/admin-widgets.test.mjs tests/admin-plugins.test.mjs tests/admin-retirement.test.mjs tests/public-tabs.test.mjs tests/public-playlist.test.mjs tests/block-focus.test.mjs
+node --test tests/private-drafts.test.mjs tests/admin-shortcuts.test.mjs tests/admin-taxonomy.test.mjs tests/admin-locale.test.mjs tests/admin-bulk.test.mjs tests/admin-menus.test.mjs tests/admin-tools.test.mjs tests/admin-media.test.mjs tests/admin-comments.test.mjs tests/admin-sessions.test.mjs tests/admin-themes.test.mjs tests/admin-image-picker.test.mjs tests/admin-patterns.test.mjs tests/admin-design.test.mjs tests/admin-widgets.test.mjs tests/admin-plugins.test.mjs tests/admin-retirement.test.mjs tests/public-tabs.test.mjs tests/public-playlist.test.mjs tests/block-focus.test.mjs
 node --test tests/migration-acceptance.mjs tests/outline-acceptance.mjs tests/draft-recovery-acceptance.mjs
 npm --prefix themes test
 npm --prefix themes run test:conversion

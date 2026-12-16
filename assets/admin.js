@@ -714,7 +714,7 @@
     let previous=JSON.stringify(snapshot());
     const ask = event => {if(dirty){event.preventDefault();event.returnValue=true;}};
     const changed = event => {
-      if(!event?.target?.matches?.('[data-menu-field]')&&!event?.target?.matches?.('[data-picture-search]')&&!event?.target?.matches?.('[data-outline-index]')&&!event?.target?.matches?.('[data-outline-name]')) dirty=true;
+      if(!event?.target?.matches?.('[data-menu-field]')&&!event?.target?.matches?.('[data-picture-search]')&&!event?.target?.matches?.('[data-term-filter]')&&!event?.target?.matches?.('[data-outline-index]')&&!event?.target?.matches?.('[data-outline-name]')) dirty=true;
     };
     form.addEventListener('input',changed);
     form.addEventListener('change',changed);
@@ -938,6 +938,114 @@
   }
   const postFormats=['standard','aside','gallery','link','image','quote','status','video','audio','chat'];
   const formatChoices=defaults=>postFormats.map(value=>[defaults&&value==='standard'?'0':value,t(value[0].toUpperCase()+value.slice(1))]);
+  // A visible page of checkboxes is not an assignment list. The server
+  // preserves order; omit unmodified lists, including imported lists >100.
+  function termGroup(key,base,label,initial,original){
+    const L=(en,ja)=>document.documentElement?.lang==='ja'?ja:en;
+    const valid=id=>Number.isSafeInteger(id)&&id>0;
+    if(!Array.isArray(original)||!original.every(valid)||new Set(original).size!==original.length){
+      throw new Error('Cannot safely edit the assignments for '+label+'.');
+    }
+    const old=new Set(original),selected=new Set(original);
+    const values=()=>[...original.filter(id=>selected.has(id)),...[...selected].filter(id=>!old.has(id))];
+    function collect(d){
+      const ids=values();
+      delete d[key];
+      if(ids.length===original.length&&ids.every((n,i)=>n===original[i]))return;
+      if(ids.length>100)throw new Error(label+L(': use at most 100 items to change this selection.',' は変更後の選択数を100件以下にしてください。'));
+      d[key]=ids;
+    }
+    const attrs='data-term-';
+    const control=(op,label)=>`<button type="button" class="outline" data-term-${op}>${e(label)}</button>`;
+    function markup(index){
+      const lang=L('en','ja');
+      return `<fieldset data-term-group="${index}" lang="${lang}"><legend>${e(label)}</legend>
+        <div class="actions"><label>${L('Name or slug','名前またはスラッグ')}<input type="search" maxlength="128" data-term-filter></label>
+        ${control('find',L('Search','検索'))}${control('reset',L('All','すべて'))}
+        ${control('assigned',L('Selected','選択中'))}</div>
+        <p role="status" data-term-status></p><div data-term-items></div>
+        <div class="actions">${control('prev',L('Previous','前へ'))}${control('next',L('Next','次へ'))}</div>
+      </fieldset>`;
+    }
+    function bind(form,index){
+      const box=form.querySelector('[data-term-group="'+index+'"]');
+      const q=key=>box.querySelector('['+attrs+key+']');
+      const previous=q('prev'),next=q('next'),chosen=q('assigned'),filter=q('filter'),items=q('items'),status=q('status');
+      let query='',view=null,page=1,pages=1,sequence=0,waiting=false;
+      function indicator(){
+        previous.disabled=waiting||page<=1;
+        next.disabled=waiting||page>=pages;
+        chosen.disabled=!selected.size;
+        const count=selected.size;
+        const mode=view?L('Selection at last review','確認時の選択一覧'):query?'“'+query+'”':L('All','すべて');
+        status.textContent=waiting?L('Loading terms…','読み込み中…'):
+          mode+' · '+page+' / '+pages+' · '+L(count+' selected',count+'件を選択中');
+        box.setAttribute('aria-busy',String(waiting));
+      }
+      function display(rows){
+        if(rows.length>100||rows.some(x=>!valid(x.id)||typeof x.name!=='string')||new Set(rows.map(r=>r.id)).size!==rows.length){
+          throw new Error('Invalid or repeated terms for '+label+'.');
+        }
+        items.innerHTML=rows.map(row=>{
+          const summary=[row.slug,'#'+row.id,row.parent?L('parent #','親 #')+row.parent:''].filter(Boolean).join(' · ');
+          return `<label class="check"><input type="checkbox" data-term-id="${row.id}" ${selected.has(row.id)?'checked':''}>${e(row.name)} <small>${e(summary)}</small></label>`;
+        }).join('')||`<small>${L('No matches.','該当なし。')}</small>`;
+        for(const checkbox of items.querySelectorAll('[data-term-id]')){
+          const id=Number(checkbox.dataset.termId);
+          checkbox.addEventListener('change',()=>{
+            if(form.dataset.busy){checkbox.checked=selected.has(id);return;}
+            if(checkbox.checked)selected.add(id);
+            else selected.delete(id);
+            indicator();
+          });
+        }
+      }
+      async function load(n,search,subset){
+        if(form.dataset.busy)return;
+        const ticket=++sequence;
+        waiting=true;indicator();
+        const ids=subset?.slice((n-1)*100,n*100);
+        const args={per_page:100,_fields:'id,name,slug,parent'};
+        if(ids){args.include=ids.join(',');args.orderby='include';}
+        else{args.page=n;if(search)args.search=search;}
+        try{
+          if(ids&&!ids.length)throw new Error('Select at least one term first.');
+          const result=await call(url(base,args));
+          if(ticket!==sequence||panel.querySelector('#editor')!==form||form.dataset.busy)return;
+          let rows=result.data;
+          if(!Array.isArray(rows))throw new Error('Cannot read assignments for '+label+'.');
+          if(ids){
+            const found=new Map(rows.map(r=>[r.id,r]));
+            rows=ids.map(id=>found.get(id)||{id,name:L('Unavailable','現在取得不可')});
+          }
+          display(rows);
+          view=subset;
+          query=search;
+          page=n;
+          pages=subset?Math.ceil(subset.length/100):Math.max(1,result.pages||0);
+        }catch(error){
+          if(ticket===sequence&&panel.querySelector('#editor')===form)throw error;
+        }finally{
+          if(ticket===sequence){waiting=false;indicator();}
+        }
+      }
+      const find=()=>act(()=>load(1,filter.value.trim(),null));
+      q('find').onclick=find;
+      q('reset').onclick=()=>{filter.value='';return find();};
+      filter.onkeydown=event=>{
+        if(event.key!=='Enter'||event.isComposing||event.keyCode===229)return;
+        event.preventDefault();
+        if(!event.repeat)find();
+      };
+      chosen.onclick=()=>act(()=>load(1,'',values()));
+      previous.onclick=()=>act(()=>load(page-1,query,view));
+      next.onclick=()=>act(()=>load(page+1,query,view));
+      display(initial.data);
+      pages=Math.max(1,initial.pages||0);
+      indicator();
+    }
+    return {markup,bind,collect};
+  }
   async function editor() {
     stopEditor?.();sourceMode();
     const type=params.get('post_type') || 'post';
@@ -951,8 +1059,8 @@
     const id = Number(params.get('post')) || 0;
     const [p,categories,allTags,revisions,images,copies,patterns,targets,library] = await Promise.all([
       id ? get(endpoint+'/'+id+'?context=edit') : {},
-      type === 'post' ? get('categories?per_page=100') : [],
-      type === 'post' ? get('tags?per_page=100') : [],
+      type === 'post' ? call('categories?per_page=100') : null,
+      type === 'post' ? call('tags?per_page=100') : null,
       id ? get(endpoint+'/'+id+'/revisions?per_page=20&_fields=id,date,title') : [],
       canPublish && !menu ? get('media?per_page=100&status=inherit&media_type=image&_fields='+imageFields) : [],
       id ? get(endpoint+'/'+id+'/autosaves') : [],
@@ -964,8 +1072,8 @@
     const currentImage=Number(p.featured_media)||0;
     const extraTaxes=await Promise.all(taxKeys.map(async key=>{
       const tax=await get('taxonomies/'+encodeURIComponent(key));
-      const terms=await get(tax.rest_base+'?per_page=100');
-      return {key,tax,terms};
+      const terms=await call(tax.rest_base+'?per_page=100');
+      return [key,tax.rest_base,tax.name,terms];
     }));
     const choices = definition.wpr_templates || [];
     const assigned = p.template === 'default' ? '' : p.template || '';
@@ -973,8 +1081,12 @@
     if (assigned && !choices.some(t=>t.name===assigned)) templates.push([assigned,'Not available in this theme (keep current)']);
     const status = [['draft','Draft'],['pending','Pending review']];
     if (canPublish) status.push(['publish','Published'],['future','Scheduled'],['private','Private']);
-    const checks = (key,label,list,chosen) => list.length ? `<fieldset><legend>${e(label)}</legend>${list.map(t =>
-      `<label class="check"><input type="checkbox" name="${key}" value="${t.id}" ${chosen.includes(t.id)?'checked':''}>${e(t.name)}</label>`).join('')}</fieldset>` : '';
+    const localized=document.documentElement?.lang==='ja';
+    const groups=[
+      ...(type==='post'?[['categories','categories',localized?'カテゴリー':'Categories',categories],
+        ['tags','tags',localized?'タグ':'Tags',allTags]]:[]),...extraTaxes
+    ].filter(([key,,,result])=>result.data.length||p[key]?.length)
+      .map(([key,base,label,result])=>termGroup(key,base,label,result,p[key]||[]));
     const insert = (list,label,action) => list.length ? `<label>${label}<select id="insert-source">${list.map(t=>option(t.id,decode(t.title.rendered)||'#'+t.id,'')).join('')}</select></label>${button(action,'Insert')}` : '';
     const extensionBlocks=story?(definition.wpr_blocks||[]).filter(b=>
       typeof b?.name==='string'&&/^[a-z][a-z0-9-]{0,63}\/[a-z][a-z0-9-]{0,63}$/.test(b.name)&&!b.name.includes('--')&&b.title):[];
@@ -1027,8 +1139,7 @@
       ${story ? select('comment_status','Comments',[['open','Open'],['closed','Closed']],p.comment_status || (type === 'page'?'closed':'open')):''}
       ${type === 'page' ? input('parent','Parent page ID',p.parent || 0,'number','min="0"') + input('menu_order','Menu order',p.menu_order || 0,'number'):''}
       ${canPublish && story ? featuredChoices(photos,currentImage) : ''}
-      ${checks('categories','Categories',categories,p.categories || [])}${checks('tags','Tags',allTags,p.tags || [])}
-      ${extraTaxes.map(({key,tax,terms})=>checks(key,tax.name,terms,p[key]||[])).join('')}
+      ${groups.map((group,i)=>group.markup(i)).join('')}
       ${customFields(definition,p)}
       ${id ? button('autosave','Save working copy') : ''}<small role="status" data-copy-status>${id ? 'Text and supported footnotes autosave every 30 seconds after changes.' : 'Save a draft once to start autosaving.'}</small>
       </div></div></form>
@@ -1036,6 +1147,7 @@
       ${revisions.length ? '<h2>Revisions</h2>'+table(['Title','Saved',''],revisions.map(v=>row([e(v.title.raw),e(shortDate(v.date)),button('compare:'+v.id,'Compare')+' '+button('restore:'+v.id,'Restore')]))) : ''}
       <section id="comparison" tabindex="-1" hidden></section>`;
     const form=panel.querySelector('#editor');
+    groups.forEach((group,i)=>group.bind(form,i));
     const pictures=canPublish&&!menu?imagePicker(form,story):null;
     const notes=supportsNotes&&!p.wpr_footnotes_unavailable?footnoteEditor(form,p):null;
     const copiesApi=workingCopies(form,endpoint,p,copies[0],notes);
@@ -1055,14 +1167,7 @@
         delete d.pattern_sync;
       }
       notes?.collect(d);
-      for (const key of ['categories','tags',...taxKeys]) {
-        const choices=[...form.querySelectorAll('input[name="'+key+'"]')];
-        if (choices.length) {
-          const shown=new Set(choices.map(entry=>Number(entry.value)));
-          const keep=(p[key]||[]).filter(id=>!shown.has(id));
-          d[key]=[...new FormData(form).getAll(key).map(Number),...keep];
-        }
-      }
+      for(const group of groups)group.collect(d);
       if (d.date?.length === 16) d.date += ':00';
       // Do not reinterpret unchanged timestamps during a DST fold.
       if (!d.date || d.date === p.date) delete d.date;

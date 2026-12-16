@@ -173,3 +173,117 @@ async fn actions_match_methods_project_write_receipts_and_keep_the_default_categ
     assert!(options.expect(200).headers.get("allow").is_none());
     s.api(&a, "GET", &item, Value::Null).await.expect(404);
 }
+
+#[tokio::test]
+async fn paged_checks_preserve_the_imported_order_and_unmodified_oversize_lists() {
+    use wordpress_rust::terms;
+    let site = Site::new(true);
+    let author = site.admin().await;
+    let post = site
+        .api(
+            &author,
+            "POST",
+            "posts",
+            json!({"title":"Large import","status":"draft"}),
+        )
+        .await
+        .expect(201)
+        .json();
+    let id = post["id"].as_i64().unwrap();
+    let mut db = site.db();
+    let tx = db.transaction().unwrap();
+    let mut ids = (1..=110)
+        .map(|n| {
+            terms::insert(
+                &tx,
+                "post_tag",
+                &format!("Group {n:03}"),
+                &format!("group-{n:03}"),
+                "",
+                0,
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    ids.reverse();
+    terms::assign(&tx, id, "post_tag", &ids).unwrap();
+    tx.commit().unwrap();
+    let full = site
+        .api(
+            &author,
+            "GET",
+            "tags?per_page=100&page=2&_fields=id,name,slug,parent",
+            Value::Null,
+        )
+        .await;
+    assert_eq!(full.expect(200).headers["x-wp-totalpages"], "2");
+    let remaining = full.json();
+    assert_eq!(remaining.as_array().unwrap().len(), 10);
+    assert_eq!(remaining[9]["id"], ids[0]);
+    let subset = ids[..100]
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("%2C");
+    let ordered = site
+        .api(
+            &author,
+            "GET",
+            &format!(
+                "tags?per_page=100&include={subset}&orderby=include&_fields=id,name,slug,parent"
+            ),
+            Value::Null,
+        )
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(ordered.as_array().unwrap().len(), 100);
+    for (record, expected) in ordered.as_array().unwrap().iter().zip(&ids) {
+        assert_eq!(record["id"], *expected);
+    }
+    let filtered = site
+        .api(
+            &author,
+            "GET",
+            "tags?per_page=100&search=group-110&_fields=id,name,slug,parent",
+            Value::Null,
+        )
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(filtered.as_array().unwrap().len(), 1);
+    assert_eq!(filtered[0]["id"], ids[0]);
+    let resource = format!("posts/{id}");
+    let edited = site
+        .api(
+            &author,
+            "POST",
+            &resource,
+            json!({"title":"Text only","version":post["version"]}),
+        )
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(edited["tags"], json!(ids));
+    site.api(
+        &author,
+        "POST",
+        &resource,
+        json!({"title":"Invalid selection","tags":ids,"version":edited["version"]}),
+    )
+    .await
+    .expect(400);
+    assert_eq!(terms::relationships(&db, id, "post_tag").unwrap(), ids);
+    let reduced = site
+        .api(
+            &author,
+            "POST",
+            &resource,
+            json!({"tags":&ids[..100],"version":edited["version"]}),
+        )
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(reduced["tags"], json!(&ids[..100]));
+    assert_eq!(reduced["title"]["raw"], "Text only");
+}

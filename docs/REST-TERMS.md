@@ -1,5 +1,13 @@
 # REST term collections
 
+## Editing assignments
+
+In the post editor use **Name or slug** → **Search**, then **Next** / **Previous** for pages of 100. The **Selected** view lists the choices captured when you open it. Uncheck and recheck within that view, then choose **Selected** again to refresh; **All** returns to the full list. Search does not submit your post. The same controls work for active custom taxonomies.
+
+Only a deliberate post save applies changed relationships. The editor keeps the recorded order of retained IDs and appends new choices in selection order. A title-only edit does not rewrite an untouched taxonomy, including a migrated record with more than 100 existing choices. To change such a list, reduce it to at most 100 first. An ID that no longer resolves is marked **Unavailable** in the selected view, not quietly discarded. Clearing all categories selects the configured default category on save; clearing all tags removes the assignments. Neither relationship changes nor search terms are included in text-only automatic or local copies.
+
+## Reading terms
+
 Read categories, tags and **active** registered [custom taxonomies](EXTENSIONS.md) at `/wp-json/wp/v2/{rest_base}`. Resolve the REST base and associated post types via `/wp-json/wp/v2/taxonomies`: core `category` uses `categories`, `post_tag` uses `tags`, and a native taxonomy uses its registered identifier. Prefix paths with `/sites/SLUG` for a subsite. Examples (replace sample IDs):
 
 ```text
