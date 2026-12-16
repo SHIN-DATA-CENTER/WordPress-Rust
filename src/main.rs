@@ -19,6 +19,7 @@ Recovery: verify-backup FILE [--expect SHA256] | restore-backup FILE NEW_DATA_DI
 Themes: theme convert SOURCE [NEW_DIRECTORY] [--starter-patterns] [--starter-images] [--dry-run] | theme images SLUG SOURCE --author ADMIN_ID [--dry-run | --apply PLAN_SHA256] | theme review FILE | theme install FILE [--expect-revision SHA256] [--replace] | theme activate SLUG [--expect-revision SHA256] | theme history SLUG | theme rollback SLUG [--expect-revision SHA256 --restore-revision SHA256]
 Native plugins: plugin list | plugin install FILE.json | plugin activate ID | plugin deactivate ID | plugin history ID | plugin update ID FILE.json [--dry-run | --apply PLAN_SHA256] | plugin rollback ID [--dry-run | --apply PLAN_SHA256]
 Authors: user imported-authors SOURCE_URL | user reassign-import SOURCE_URL FROM_ID TO_ID [--include-nonpublic] [--dry-run | --apply PLAN_SHA256]
+WXR split export: join-wxr NEW.xml PART1 PART2 [PART...] [--dry-run | --apply PLAN_SHA256]
 Inventory: plugin-inventory wxr FILE [--check-blocks MANIFEST.json] | plugin-inventory mysql FILE [--prefix wp_] [--check-blocks MANIFEST.json]
 Compare: audit-import wxr FILE [--uploads DIR] [--public-paths [--old-slugs]] [--strict] | audit-import mysql FILE [--prefix wp_] [--source-url URL | --blog-id N] [--source-permalinks] [--settings] [--uploads DIR] [--public-paths [--old-slugs]] [--strict]
 Later replies: import-comments wxr|mysql FILE [--prefix wp_] [--source-url URL | --blog-id N] [--dry-run | --apply PLAN_SHA256]
@@ -95,6 +96,9 @@ async fn execute() -> Result<()> {
     }
     if matches!(command.as_str(), "verify-backup" | "restore-backup") {
         return wordpress_rust::snapshot::offline(&command, &args.collect::<Vec<_>>());
+    }
+    if command == "join-wxr" {
+        return wordpress_rust::wxr::join::command(&args.collect::<Vec<_>>());
     }
     if command == "plugin-inventory" {
         return wordpress_rust::plugin_inventory::command(&args.collect::<Vec<_>>());

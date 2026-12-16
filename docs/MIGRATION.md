@@ -11,6 +11,24 @@ wordpress-rust import-mysql backup.sql.gz --prefix wp_ --dry-run
 
 This does **not** add support for ZIPs, compressed web uploads, compressed media files or altered bundle members. Use a direct local path without symlinks or directory traversal. Regression: `cargo test --locked --offline --lib --test import_audit`.
 
+## Split WXR exports
+
+[WP-CLI export](https://developer.wordpress.org/cli/commands/export/) can emit multiple WXR parts and may include some catalog sections only once. Importing the parts independently can leave a child with an unknown parent, or miss a link to a later attachment. For one consistent offline export, assemble the parts **before** the ordinary transaction. Use a restricted working directory outside the server and repository. Both parts and output may contain sensitive comment, author, metadata and password fields.
+
+```sh
+wordpress-rust join-wxr combined.xml batch-1.xml batch-2.xml.gz --dry-run
+wordpress-rust join-wxr combined.xml batch-1.xml batch-2.xml.gz --apply PLAN_SHA256
+wordpress-rust import combined.xml --dry-run
+# After checking the report and taking a verified backup:
+wordpress-rust import combined.xml
+wordpress-rust audit-import wxr combined.xml --strict
+```
+
+- Pass 2–32 explicit files, in export order. No section probing, fetching, server credentials or database is required to join. Each input can be plain XML or one gzip member. The aggregate decoded XML and final output are each limited to 64 MiB. Each encoded file must fit the remaining input budget. Total XML nodes are capped at 1,000,000 and unique items, replies, terms and authors at 200,000 combined.
+- The command checks one RSS 2.0 channel per document, WXR 1.2, source blog, channel namespace declarations and exact direct metadata bytes/order except export dates. The first channel's dates are used. Catalog rows can occur once or repeat with identical XML. Authors and terms require positive, consistent IDs and labels. Repeated post IDs, repeated comment IDs, same-login/different-ID authors and conflicting taxonomies or slugs are rejected. Ambiguous or independently generated exports need review rather than automatic merging. Ordinary channel comments and inter-record whitespace are not data.
+- Output remains WXR, preserving item markup and CDATA. The report lists counts and fingerprints, not source values. Dry run is the default. Its digest covers the ordered decoded files and the absolute new output path. A changed file, order or destination requires new approval. No existing file is replaced. Use the resulting XML with the same uploads directory and follow-up audit, byline, plugin inventory and redirect workflows as a normal WXR input. Joining cannot supply missing originals, prove all parts were included, or reconcile an already partial import.
+- Run `cargo test --test join_wxr` for a cross-part parent/link and ID-collision drill with gzip, repeated authors, once-only terms, dry-run, restart-safe reimport and comparison. The fixture is synthetic; it does not run WP-CLI or PHP.
+
 ## Migration workflow
 
 After importing a local WXR or MySQL export, [compare the source with a read-only snapshot of the chosen site](IMPORT-AUDIT.md).

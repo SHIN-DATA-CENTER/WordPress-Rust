@@ -5,6 +5,7 @@ mod bundle;
 mod compression;
 pub(crate) use compression::read_dump;
 pub mod discussion;
+pub mod join;
 mod links;
 pub(crate) use links::Links as ImportedLinks;
 mod menus;
