@@ -87,17 +87,22 @@ export function structuralCases(){
   const title='<!-- wp:heading --><h2>Headlines</h2><!-- /wp:heading -->';
   const list='<!-- wp:list-item --><li>Entry</li><!-- /wp:list-item -->';
   const tested=[];
-  for(const [name,source,index,op,want] of [
+  for(const [name,source,index,op,want,args=[],rendered] of [
     ['duplicate nested paragraph',marker+'<!-- wp:group --><div>'+para+title+'</div><!-- /wp:group -->',2,'duplicate',para+para],
     ['remove heading',marker+title+para,1,'remove',marker+para],
-    ['duplicate list item','<!-- wp:list --><ul>'+list+'</ul><!-- /wp:list -->'+marker,1,'duplicate',list+list]
+    ['duplicate list item','<!-- wp:list --><ul>'+list+'</ul><!-- /wp:list -->'+marker,1,'duplicate',list+list],
+    ['insert heading before',marker+para,1,'insertText','<h3 class="wp-block-heading">Welcome 🌲 &amp; news</h3>',['before','h3','Welcome 🌲 & news'],'Welcome 🌲 &amp; news'],
+    ['insert nested paragraph after',marker+'<!-- wp:group --><div>'+para+'</div><!-- /wp:group -->',2,'insertText','<p>Rust &lt;HTML&gt;</p>',['after','paragraph','Rust <HTML>'],'Rust &lt;HTML&gt;'],
+    ['insert list item','<!-- wp:list --><ul>'+list+'</ul><!-- /wp:list -->'+marker,1,'insertText','<li>Apple</li>',['before','list-item','Apple'],'<li>Apple</li>'],
+    ['switch to heading',marker+para,1,'transform','<h2 class="wp-block-heading">Evening dispatch</h2>',['h2'],'Evening dispatch</h2>'],
+    ['switch to paragraph',marker+title,1,'transform','<p>Headlines</p>',['paragraph'],'<p>Headlines</p>']
   ]){
     const area={value:source,dispatchEvent(event){assert.equal(event.type,'input');}};
     const outline=window.wprOutline(area);
-    const at=outline[op](index);
+    const at=outline[op](index,...args);
     assert.ok(area.value.includes(want),name);assert.ok(area.value.includes(marker));
     assert.ok(window.wprOutline(area).labels[at]);
-    tested.push({name,source,edited:area.value});
+    tested.push({name,source,edited:area.value,rendered});
   }
   return tested;
 }

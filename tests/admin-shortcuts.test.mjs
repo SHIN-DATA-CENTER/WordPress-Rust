@@ -32,8 +32,12 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     set innerHTML(value) {this.selectedIndex=Number(/<option value="(\d+)" selected>/.exec(value)[1]);},
     focus(){this.focused=true;}
   };
+  const kind={set innerHTML(html){this.value=/<option value="([^"]+)" selected>/.exec(html)?.[1]??'';}};
+  const transform={},newText={value:''},before={},after={};
   const up={},down={},info={},label={},apply={},hint={},copy={},remove={},undo={};
   const chooser={hidden:true,querySelector:sel=>({
+    '[data-outline-type]':kind,'[data-outline-text]':newText,'[data-action="outline-transform"]':transform,
+    '[data-action="outline-before"]':before,'[data-action="outline-after"]':after,
     '[data-outline-name]':label,'[data-action="outline-rename"]':apply,'[data-outline-hint]':hint,
     '[data-action="outline-copy"]':copy,'[data-action="outline-remove"]':remove,'[data-action="outline-undo"]':undo,
     '[data-outline-index]':list,'[data-action="outline-up"]':up,
@@ -118,7 +122,7 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     return event.defaultPrevented;
   };
   const act=async action=>{panel.onclick({target:{closest:()=>({dataset:{action}})}});await flush();};
-  return {form,edit,key,fields,writes,notice,save,panel,previews,act,noteFields,chooser,list,up,down,info,label,apply,hint,copy,remove,undo};
+  return {form,edit,key,fields,writes,notice,save,panel,previews,act,noteFields,chooser,list,up,down,info,label,apply,hint,copy,remove,undo,kind,transform,newText,before,after};
 }
 
 test('block labels can be applied from the keyboard without submitting until an explicit save',async()=>{
@@ -481,5 +485,52 @@ test('confirmation can cancel removal and a changed source cannot be undone from
   await ui.act('outline-undo');
   assert.equal(ui.fields.content.value,'Later source');
   assert.match(ui.notice.textContent,/Undo is unavailable/);
+  assert.equal(ui.writes.length,0);
+});
+
+test('outline type switching, insertion and undo avoid saving field helpers as post data',async()=>{
+  const ui=await editor();
+  const p='<!-- wp:paragraph --><p>Page</p><!-- /wp:paragraph -->';
+  const h='<!-- wp:heading {"level":4} --><h4 class="wp-block-heading">Page</h4><!-- /wp:heading -->';
+  ui.fields.content.value=p;
+  await ui.act('outline');
+  assert.equal(ui.kind.value,'paragraph');assert.equal(ui.transform.disabled,true);
+  assert.equal(ui.before.disabled,false);assert.equal(ui.after.disabled,false);
+  ui.kind.value='h4';await ui.kind.onchange();assert.equal(ui.transform.disabled,false);
+  await ui.act('outline-transform');assert.equal(ui.fields.content.value,h);
+  await ui.act('outline-undo');assert.equal(ui.fields.content.value,p);
+  ui.kind.value='h2';ui.newText.value='New & <title>';await ui.newText.oninput();
+  assert.equal(ui.transform.disabled,true);
+  await ui.act('outline-before');
+  const added='<!-- wp:heading -->\n<h2 class="wp-block-heading">New &amp; &lt;title&gt;</h2>\n<!-- /wp:heading -->';
+  assert.equal(ui.fields.content.value,added+p);
+  assert.equal(ui.list.selectedIndex,0);assert.equal(ui.newText.value,'');assert.equal(ui.writes.length,0);
+  ui.kind.value='paragraph';ui.newText.value='Plain.';
+  ui.after.click=()=>{ui.pending=ui.act('outline-after');};
+  let cancelled=false;
+  const event={key:'Enter',preventDefault(){cancelled=true;}};
+  ui.newText.onkeydown({...event,isComposing:true});assert.equal(cancelled,false);
+  ui.newText.onkeydown(event);await ui.pending;
+  assert.equal(cancelled,true);assert.equal(ui.list.selectedIndex,1);
+  const expected=added+'<!-- wp:paragraph -->\n<p>Plain.</p>\n<!-- /wp:paragraph -->'+p;
+  assert.equal(ui.fields.content.value,expected);
+  ui.key();await flush();
+  assert.equal(ui.writes.length,1);assert.equal(ui.writes[0].body.content,expected);
+  assert.equal(ui.writes[0].body.kind,undefined);assert.equal(ui.writes[0].body.newText,undefined);
+});
+
+test('a pending line can cancel save; a stale outline cannot insert into a changed draft',async()=>{
+  const ui=await editor({accept:false});
+  const p='<!-- wp:paragraph --><p>Page</p><!-- /wp:paragraph -->';
+  ui.fields.content.value=p;
+  await ui.act('outline');
+  ui.newText.value='Not yet inserted';
+  ui.key();await flush();
+  assert.equal(ui.writes.length,0);assert.equal(ui.newText.value,'Not yet inserted');
+  ui.fields.content.value=p+p;
+  await ui.act('outline-after');
+  assert.match(ui.notice.textContent,/source changed/);
+  assert.equal(ui.fields.content.value,p+p);
+  assert.equal(ui.newText.value,'Not yet inserted');
   assert.equal(ui.writes.length,0);
 });

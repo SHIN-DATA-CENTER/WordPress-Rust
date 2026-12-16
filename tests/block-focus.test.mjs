@@ -366,3 +366,100 @@ test('list items duplicate next to the original, never outside their owning list
   assert.equal(window.wprOutline(area).remove(2),1);
   assert.equal(area.value,source);
 });
+
+test('insert a plain sibling at either boundary without serializing its neighbors or pasted markup',()=>{
+  const unknown='<!-- wp:example/custom {"n":9876543210998765} /-->';
+  const area=input(unknown+group(article+title)+unknown);
+  const helper=window.wprOutline(area);
+  assert.deepEqual([...helper.textTypes(0)],[]);
+  assert.ok(helper.canInsert(2));
+  const value='🍵 新着 <em>note</em> & &amp; <!-- wp:separator /-->';
+  const content='🍵 新着 &lt;em&gt;note&lt;/em&gt; &amp; &amp;amp; &lt;!-- wp:separator /--&gt;';
+  const added='<!-- wp:heading {"level":3} -->\n<h3 class="wp-block-heading">'+content+'</h3>\n<!-- /wp:heading -->';
+  assert.equal(helper.insertText(2,'before','h3',value),2);
+  assert.equal(area.value,unknown+group(added+article+title)+unknown);
+  assert.equal(area.events.length,1);
+  assert.throws(()=>helper.insertText(2,'before','h3','stale'),/changed/);
+  const root=window.wprOutline(area);
+  assert.equal(root.insertText(1,'after','paragraph','Just text'),5);
+  const p='<!-- wp:paragraph -->\n<p>Just text</p>\n<!-- /wp:paragraph -->';
+  assert.equal(area.value,unknown+group(added+article+title)+p+unknown);
+  assert.equal(area.events.length,2);
+  assert.equal(parseDocument(area.value).filter(item=>item.blockName).length,4);
+});
+
+test('list items stay in the list; locks, opaque selections, unsupported parents and bad text reject insertion',()=>{
+  const item='<!-- wp:list-item --><li>Entry</li><!-- /wp:list-item -->';
+  const list=body=>'<!-- wp:list --><ol>'+body+'</ol><!-- /wp:list -->';
+  const area=input(list(item));
+  const helper=window.wprOutline(area);
+  assert.deepEqual([...helper.textTypes(1)],['list-item']);
+  assert.throws(()=>helper.insertText(1,'before','paragraph','X'),/unavailable/);
+  assert.equal(helper.insertText(1,'after','list-item','葉'),2);
+  assert.equal(area.value,list(item+'<!-- wp:list-item -->\n<li>葉</li>\n<!-- /wp:list-item -->'));
+  for(const [raw,at] of [
+    [group(article,{templateLock:'insert'}),1],
+    [group(article,{metadata:{bindings:{title:{source:'unknown'}}}}),1],
+    ['<!-- wp:buttons --><div><!-- wp:button --><a>Click</a><!-- /wp:button --></div><!-- /wp:buttons -->',1],
+    [article.replace('paragraph -->','paragraph {"lock":{"move":true}} -->'),0],
+    ['<!-- wp:example/future /-->',0]
+  ]){
+    const area=input(raw),outline=window.wprOutline(area);
+    assert.equal(outline.canInsert(at),false);
+    assert.throws(()=>outline.insertText(at,'after','paragraph','X'));
+    assert.equal(area.value,raw);assert.equal(area.events.length,0);
+  }
+  const base=input(article),plain=window.wprOutline(base);
+  for(const value of ['',null,'\n','x\nb','a\tb','a'.repeat(2049),'\ud800']){
+    assert.throws(()=>plain.insertText(0,'before','paragraph',value));
+  }
+  for(const kind of ['h0','h7','p','h2 onclick','image','list-item']){
+    assert.throws(()=>plain.insertText(0,'before',kind,'OK'));
+  }
+  assert.throws(()=>plain.insertText(0,'transform','h2','bad'));
+  assert.equal(base.value,article);assert.equal(base.events.length,0);
+  const huge=input('あ'.repeat(1400000)+article);
+  assert.throws(()=>window.wprOutline(huge).insertText(0,'before','paragraph','X'));
+  assert.equal(huge.events.length,0);
+  const max=input(article.repeat(4096));
+  const outline=window.wprOutline(max);
+  assert.equal(outline.canInsert(0),false);
+  assert.throws(()=>outline.insertText(0,'after','paragraph','X'));
+  assert.equal(max.events.length,0);
+});
+
+test('simple paragraph and heading transforms preserve entities and source boundaries in both directions',()=>{
+  const p='<!-- wp:paragraph -->\n<p>Forest &amp; 山 &#127795;</p>\n<!-- /wp:paragraph -->';
+  const area=input('Raw.'+group(p+title)+' trailing');
+  const first=window.wprOutline(area);
+  assert.equal(first.canTransform(1,'paragraph'),false);
+  assert.equal(first.canTransform(1,'h2'),true);
+  assert.equal(first.transform(1,'h2'),1);
+  assert.equal(area.value,'Raw.'+group('<!-- wp:heading -->\n<h2 class="wp-block-heading">Forest &amp; 山 &#127795;</h2>\n<!-- /wp:heading -->'+title)+' trailing');
+  assert.throws(()=>first.transform(1,'h5'),/changed/);
+  for(const tag of ['h1','h3','h4','h5','h6']){
+    assert.equal(window.wprOutline(area).transform(1,tag),1);
+    assert.ok(area.value.includes('{"level":'+tag[1]+'} -->\n<'+tag+' class="wp-block-heading">'));
+  }
+  window.wprOutline(area).transform(1,'paragraph');
+  assert.equal(area.value,'Raw.'+group(p+title)+' trailing');
+  assert.equal(area.events.length,7);
+});
+
+test('transforms decline formatted, ambiguous or identified text rather than strip properties',()=>{
+  const examples=[
+    article.replace('Forest','<b>Forest</b>'),article.replace('<p>','<p id="story">'),
+    article.replace('paragraph -->','paragraph {"dropCap":true} -->'),
+    article.replace('paragraph -->','paragraph {"metadata":{"name":"Opener"}} -->'),
+    title.replace('heading -->','heading {"level":3} -->'),
+    title.replace('heading -->','heading {"level":3,"level":2} -->'),
+    title.replace('Trail','<a href="/trail/">Trail</a>'),
+    '<!-- wp:heading /-->',group(article)
+  ];
+  for(const raw of examples){
+    const area=input(raw),outline=window.wprOutline(area);
+    assert.equal(outline.canTransform(0,'h4'),false,raw);
+    assert.throws(()=>outline.transform(0,'h4'));
+    assert.equal(area.value,raw);assert.equal(area.events.length,0);
+  }
+});

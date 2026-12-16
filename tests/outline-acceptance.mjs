@@ -11,7 +11,7 @@ import { outlineCases, structuralCases } from './outline-cases.mjs';
 import { withLoopback } from './loopback.mjs';
 import { parseDocument } from './pinned-parser.mjs';
 
-test('115 saved shapes and three list operations: edit → working copy → save → process restart → revision restore',async t=>{
+test('115 saved shapes and eight list operations: edit → working copy → save → process restart → revision restore',async t=>{
   const binary=resolve(process.env.WPR_BIN||join(import.meta.dirname,'..','target','debug',
     process.platform==='win32'?'wordpress-rust.exe':'wordpress-rust'));
   const temp=mkdtempDisposableSync(join(tmpdir(),'wpr-outline-'));
@@ -37,7 +37,9 @@ test('115 saved shapes and three list operations: edit → working copy → save
     const api=await login(loginName,password);
     const found=await api('block-types/core?_fields=name');
     assert.deepEqual(new Set(found.map(b=>b.name)),new Set(cases.map(b=>b.name)));
-    for(const {name,source,edited} of [...cases,...structuralCases()]){
+    const edits=structuralCases();
+    assert.equal(edits.length,8);
+    for(const {name,source,edited,rendered} of [...cases,...edits]){
       const draft=await api('posts',{status:'draft',title:'Probe '+name,content:source},201);
       const item='posts/'+draft.id;
       assert.equal(draft.content.raw,source,name);
@@ -50,16 +52,27 @@ test('115 saved shapes and three list operations: edit → working copy → save
       assert.equal(saved.status,'draft',name);
       assert.equal(typeof saved.content.rendered,'string',name);
       await guest('/wp-json/wp/v2/'+item,404);
-      items.push({name,item,source,edited,version:saved.version});
+      if(rendered)assert.ok(saved.content.rendered.includes(rendered),name+': '+saved.content.rendered);
+      items.push({name,item,source,edited,rendered,version:saved.version});
     }
   });
   await withLoopback(binary,cwd,env,async(guest,login)=>{
     const api=await login(loginName,password);
-    for(const {name,item,source,edited,version} of items){
+    for(const {name,item,source,edited,rendered,version} of items){
       const current=await api(item+'?context=edit');
       assert.equal(current.content.raw,edited,name);
       assert.deepEqual(parseDocument(current.content.raw),parseDocument(edited),name);
       assert.equal(current.version,version,name);
+      if(rendered){
+        assert.ok(current.content.rendered.includes(rendered),name);
+        // Publish only a separate synthetic clone on the loopback test fixture;
+        // the original working draft must remain private and restorable.
+        const pub=await api('posts',{status:'publish',title:'Rendered '+name,content:edited},201);
+        const body=await guest(new URL(pub.link).pathname+new URL(pub.link).search,200);
+        assert.ok(body.includes(rendered),name+': public rendering');
+        const publicItem=JSON.parse(await guest('/wp-json/wp/v2/posts/'+pub.id,200));
+        assert.ok(publicItem.content.rendered.includes(rendered),name+': public REST');
+      }
       assert.deepEqual(await api(item+'/autosaves'),[],name);
       const [revision]=await api(item+'/revisions');
       assert.equal(revision.content.raw,source,name);
@@ -69,5 +82,5 @@ test('115 saved shapes and three list operations: edit → working copy → save
       await guest('/wp-json/wp/v2/'+item,404);
     }
   });
-  t.diagnostic('108 metadata.name edits, 7 explicit source edits and 3 list edits. No PHP or visual browser comparison.');
+  t.diagnostic('108 metadata.name edits, 7 explicit source edits and 8 list edits. Five new shapes also tested in public HTML and REST using loopback clones. No PHP or visual browser comparison.');
 });

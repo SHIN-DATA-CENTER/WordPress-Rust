@@ -973,6 +973,12 @@
         <small data-outline-hint></small>
         <div class="actions">${button('outline-select','Select in source')}${button('outline-visual','Edit this block visually')}${button('outline-up','Move up')}${button('outline-down','Move down')}</div>
         <div class="actions">${button('outline-copy','Duplicate') }${button('outline-remove','Remove','danger')}${button('outline-undo','Undo list edit')}</div>
+        <div class="actions">
+          <label>Block type <select data-outline-type></select></label>${button('outline-transform','Switch type')}
+          <label>New block text <input data-outline-text type="text" maxlength="2048" autocomplete="off"></label>
+          ${button('outline-before','Insert before')}${button('outline-after','Insert after')}
+        </div>
+        <small>Insert one line of plain text. Switch type changes only an existing plain paragraph or heading, without losing formatting on other blocks.</small>
         <small data-outline-status role="status"></small>
         <small>Only supported blocks can open visually. The rest of your source stays intact. Save still saves the whole document.</small>
       </div>`}
@@ -1004,6 +1010,7 @@
     const notes=supportsNotes&&!p.wpr_footnotes_unavailable?footnoteEditor(form,p):null;
     const copiesApi=workingCopies(form,endpoint,p,copies[0],notes);
     submit('#editor',async (d,form) => {
+      if(chooser?.querySelector?.('[data-outline-text]')?.value&&!confirm('New block text was not inserted. Save without it and discard that line?'))return;
       await copiesApi.prepare(d);
       if(d.remove_password) {
         if(d.password)throw new Error('Change or remove the password, not both.');
@@ -1064,6 +1071,27 @@
         const up=chooser.querySelector('[data-action="outline-up"]'),down=chooser.querySelector('[data-action="outline-down"]');
         up.disabled=!outline.canMove(index.selectedIndex,-1);
         down.disabled=!outline.canMove(index.selectedIndex,1);
+        const kind=chooser.querySelector('[data-outline-type]');
+        const types=outline.textTypes(index.selectedIndex);
+        const selected=types.includes(kind.value)?kind.value:types[0];
+        const title=type=>type==='paragraph'?'Paragraph':type==='list-item'?'List item':'Heading '+type[1];
+        kind.innerHTML=types.map(type=>option(type,title(type),selected)).join('');
+        kind.disabled=!types.length;
+        const transform=chooser.querySelector('[data-action="outline-transform"]');
+        const text=chooser.querySelector('[data-outline-text]');
+        const refreshType=()=>{
+          transform.disabled=!!text.value||!outline.canTransform(index.selectedIndex,kind.value);
+        };
+        kind.onchange=text.oninput=()=>act(refreshType);
+        refreshType();
+        const unavailable=chooser.querySelector('[data-action="outline-before"]').disabled=
+          chooser.querySelector('[data-action="outline-after"]').disabled=!outline.canInsert(index.selectedIndex);
+        text.disabled=unavailable&&!text.value;
+        text.onkeydown=event=>{
+          if(event.key!=='Enter'||event.isComposing||event.keyCode===229)return;
+          event.preventDefault();
+          if(!event.repeat&&!unavailable)chooser.querySelector('[data-action="outline-after"]').click();
+        };
         chooser.querySelector('[data-action="outline-copy"]').disabled=!outline.canDuplicate(index.selectedIndex);
         chooser.querySelector('[data-action="outline-remove"]').disabled=!outline.canRemove(index.selectedIndex);
         chooser.querySelector('[data-action="outline-undo"]').disabled=!undoList||area.value!==undoList.after;
@@ -1097,6 +1125,20 @@
         area.value=before;
         area.dispatchEvent(new Event('input',{bubbles:true}));
         showOutline(at);show('Restored the previous list edit in source. Save to keep it.');
+        return;
+      }
+      if(['outline-before','outline-after','outline-transform'].includes(op)&&outline&&chooser&&!chooser.hidden){
+        const at=chooser.querySelector('[data-outline-index]').selectedIndex;
+        const kind=chooser.querySelector('[data-outline-type]').value;
+        const text=chooser.querySelector('[data-outline-text]');
+        const before=area.value,transform=op==='outline-transform';
+        if(transform&&text.value)throw new Error('Clear new block text before changing an existing block.');
+        const selected=transform?outline.transform(at,kind)
+          :outline.insertText(at,op==='outline-before'?'before':'after',kind,text.value);
+        undoList={before,after:area.value,at};
+        text.value='';
+        showOutline(selected);
+        show((transform?'Changed ':'Inserted ')+outline.labels[selected]+'. Save to keep the change.');
         return;
       }
       if((op==='outline-copy'||op==='outline-remove')&&outline&&chooser&&!chooser.hidden){

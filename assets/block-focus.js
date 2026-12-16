@@ -249,7 +249,79 @@
       area.dispatchEvent(new Event('input',{bubbles:true}));
       return selection;
     }
+    // The plain-text path never evaluates or reparses an HTML fragment in a
+    // live DOM. The heading class and level follow the bundled save shape.
+    function textTypes(index){
+      const from=region(index);
+      if(!safeContainer(from.parent)||!resizable(from))return [];
+      const available=kind=>window.wp.blocks.getBlockType('core/'+kind)&&
+        window.wp.blocks.getBlockSupport?.('core/'+kind,'multiple',true);
+      const fixedChild=fixed.get(from.parent?.name);
+      if (fixedChild)return fixedChild==='core/list-item'&&available('list-item')?['list-item']:[];
+      return [...(available('paragraph')?['paragraph']:[]),
+        ...(available('heading')?['h1','h2','h3','h4','h5','h6']:[])];
+    }
+    function plain(index){
+      const from=region(index);
+      if(!textTypes(index).length||from.end-from.start>65536)return null;
+      const heading=from.name==='core/heading';
+      if(!heading&&from.name!=='core/paragraph')return null;
+      if(Object.keys(from.attrs).some(key=>!heading||key!=='level'))return null;
+      const level=Object.hasOwn(from.attrs,'level')?from.attrs.level:2;
+      if(!Number.isInteger(level)||level<1||level>6)return null;
+      const raw=snapshot.slice(from.start,from.end);
+      const body=raw.slice(raw.indexOf('-->')+3,raw.lastIndexOf('<!--'));
+      const match=/^(\s*)<(p|h[1-6])( class="wp-block-heading")?>([^<>]+)<\/\2>(\s*)$/u.exec(body);
+      if(!match||match[2]!== (heading?'h'+level:'p') || (!heading&&match[3]) || !match[4].trim())return null;
+      return {kind:heading?match[2]:'paragraph',before:match[1],html:match[4],after:match[5]};
+    }
+    function editText(index,position,type,text){
+      const from=region(index),transform=position==='transform';
+      if(!textTypes(index).includes(type))throw new Error('That block is unavailable in this position.');
+      let html,before='',after='';
+      if(transform){
+        const existing=plain(index);
+        if(!existing||existing.kind===type)throw new Error('Only simple text can switch to a different paragraph or heading style.');
+        ({html,before,after}=existing);
+      }else{
+        if(position!=='before'&&position!=='after')fail();
+        if(entries.length>=4096)fail();
+        if(typeof text!=='string'||!text.trim()||text.length>2048||/[\u0000-\u001f\u007f-\u009f\ud800-\udfff]/u.test(text))
+          throw new Error('Enter one line of plain text, up to 2048 characters.');
+        html=text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+        before=after='\n';
+      }
+      const name=type==='paragraph'||type==='list-item'?type:'heading';
+      const tag=name==='paragraph'?'p':name==='list-item'?'li':type;
+      const attrs=name==='heading'&&tag!=='h2'?'{"level":'+tag[1]+'}':'';
+      const classes=name==='heading'?' class="wp-block-heading"':'';
+      const raw='<!-- wp:'+name+(attrs?' '+attrs:'')+' -->'+before+'<'+tag+classes+'>'+html+'</'+tag+'>'+after+'<!-- /wp:'+name+' -->';
+      const at=position==='after'?from.end:from.start;
+      const next=snapshot.slice(0,at)+raw+snapshot.slice(transform?from.end:at);
+      if(new TextEncoder().encode(next).length>4*1024*1024)fail();
+      const rows=outline(next);
+      const selected=rows.findIndex(row=>row.start===at);
+      if(selected<0||rows[selected].depth!==from.depth||rows[selected].name!=='core/'+name||
+          rows[selected].raw!==attrs||rows.length!==entries.length+(transform?0:1))fail();
+      const other=rows.filter((_,i)=>i!==selected);
+      const previous=entries.filter((_,i)=>!transform||i!==index);
+      if(other.some((row,i)=>row.depth!==previous[i].depth||row.name!==previous[i].name||row.raw!==previous[i].raw))fail();
+      area.value=next;
+      area.dispatchEvent(new Event('input',{bubbles:true}));
+      return selected;
+    }
     return {
+      textTypes,
+      canInsert:index=>entries.length<4096&&textTypes(index).length>0,
+      canTransform(index,type){
+        const existing=plain(index);
+        return !!existing&&existing.kind!==type&&textTypes(index).includes(type);
+      },
+      insertText(index,position,type,text){
+        if(position==='transform')fail();
+        return editText(index,position,type,text);
+      },
+      transform:(index,type)=>editText(index,'transform',type),
       canDuplicate:index=>!!splicePlan(index,true),
       canRemove:index=>!!splicePlan(index,false),
       duplicate:index=>resize(index,true),
