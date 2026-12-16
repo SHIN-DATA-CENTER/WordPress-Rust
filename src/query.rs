@@ -1,9 +1,11 @@
 //! Values always travel as SQLite parameters; clauses are selected by the code.
+mod search;
 use crate::{
     data::{Data, Page},
     error::{Fault, Result},
 };
 use rusqlite::{Connection, Row, params_from_iter, types::Value};
+pub(crate) use search::register as register_search;
 
 #[derive(Default)]
 pub struct Filter {
@@ -69,10 +71,11 @@ impl Filter {
         Ok(format!("{sort} END ASC,{col} ASC"))
     }
     pub(crate) fn relevance(&mut self, text: &str, dir: &str) -> String {
+        let key = search::key(text);
         self.order_args
-            .extend([Value::Text(text.into()), Value::Text(text.into())]);
+            .extend([Value::Text(key.clone()), Value::Text(key)]);
         format!(
-            "CASE WHEN instr(lower(post_title),lower(?))>0 THEN 2 WHEN instr(lower(post_excerpt),lower(?))>0 THEN 1 ELSE 0 END {dir},post_date DESC,ID DESC"
+            "CASE WHEN instr(wpr_search_key(post_title),?)>0 THEN 2 WHEN instr(wpr_search_key(post_excerpt),?)>0 THEN 1 ELSE 0 END {dir},post_date DESC,ID DESC"
         )
     }
     pub fn ids(&mut self, q: &Data, col: &str) -> Result<()> {
@@ -87,9 +90,10 @@ impl Filter {
         if needle.is_empty() {
             return Ok(());
         }
+        let needle = search::key(needle);
         let parts: Vec<_> = columns
             .iter()
-            .map(|c| format!("instr(lower({c}),lower(?))>0"))
+            .map(|c| format!("instr(wpr_search_key({c}),?)>0"))
             .collect();
         self.clause(format!("({})", parts.join(" OR ")));
         self.args

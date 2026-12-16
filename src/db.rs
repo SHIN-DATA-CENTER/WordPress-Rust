@@ -61,6 +61,7 @@ fn connect(path: &Path, create: bool) -> Result<Connection> {
         },
     )?;
     db.busy_timeout(Duration::from_secs(5))?;
+    crate::query::register_search(&db)?;
     db.execute_batch("PRAGMA foreign_keys=ON;PRAGMA trusted_schema=OFF;")?;
     if create {
         db.pragma_update(None, "journal_mode", "WAL")?

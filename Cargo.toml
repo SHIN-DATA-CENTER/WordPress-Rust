@@ -17,6 +17,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 futures-util = { version = "0.3", default-features = false }
 hex = "0.4"
 html5ever = "0.40"
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 multer = "3"
 percent-encoding = "2"
