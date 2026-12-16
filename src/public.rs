@@ -1,3 +1,4 @@
+mod archives;
 mod dates;
 mod feeds;
 pub(crate) mod preview;
@@ -13,7 +14,6 @@ use crate::{
     web::{Ctx, Http, content, html},
 };
 use axum::{http::HeaderValue, response::Response};
-use rusqlite::OptionalExtension;
 use std::fmt::Write as _;
 
 // This is a presentation choice only. The caller must still enforce
@@ -624,21 +624,7 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
             "archive",
             None,
         ),
-        ["author", slug] => {
-            let (id, name): (i64, String) =
-                c.db.query_row(
-                    "SELECT ID,display_name FROM wp_users u WHERE user_nicename=?",
-                    [slug],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?
-                .ok_or_else(Fault::not_found)?;
-            q.set("author", id);
-            if posts::listing(c, "any", &q)?.0 == 0 {
-                return Err(Fault::not_found());
-            }
-            archive(c, &q, &name, "any", &r.path, "author", None)
-        }
+        ["author", slug] => archives::author(c, &mut q, slug),
         _ => {
             let Some((p, redirect)) = crate::permalink::resolve(c, path)? else {
                 if let Some((post, number)) = posts::sections::suffix(c, path)? {
@@ -647,7 +633,7 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
                 if let Some(url) = crate::legacy_links::resolve(c, path)? {
                     return moved(&url);
                 }
-                return date_archive(c, &mut q, &parts, &r.path);
+                return archives::fallback(c, r, &mut q, path);
             };
             if redirect {
                 return moved(&p.link(c)?);
@@ -660,8 +646,4 @@ fn moved(url: &str) -> Result<Response> {
     let mut resp = crate::web::redirect(url)?;
     *resp.status_mut() = axum::http::StatusCode::MOVED_PERMANENTLY;
     Ok(resp)
-}
-fn date_archive(c: &Ctx, q: &mut Data, parts: &[&str], path: &str) -> Result<Response> {
-    dates::range(c, q, parts)?;
-    archive(c, q, &parts.join("/"), "post", path, "date", None)
 }

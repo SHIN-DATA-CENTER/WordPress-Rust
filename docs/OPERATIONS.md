@@ -268,6 +268,12 @@ Choose the permalink format in **Settings** (the REST field is `permalink_struct
 
 Additional whole-segment tags: `%author%`, `%category%`, `%hour%`, `%minute%`, `%second%`. The final segment must be the post name or ID; the configured trailing slash is retained. Generated links are shared across JSON responses, HTML, feeds and sitemap. Nested pages, numeric date archives, author, tag, category, search and basic query-string forms are supported. When a published slug changes, the historical path redirects to a new local URL while the item stays public. Global setting changes do not generate a redirect catalogue. URLs inside imported HTML and arbitrary plugin data are not rewritten wholesale. This is not an unrestricted WordPress rewrite engine.
 
+### Search and archive aliases
+
+In addition to `/?s=blue+city` the public router recognizes `/search/blue+city/`, `/search/blue+city/page/2/`, `/author/admin/page/2/`, `/2025/01/page/2/` and `/book/page/2/` (when `book` is registered). Paged archive aliases work with a trailing `/feed/` too. Search links generated inside the result use the query form and keep the selected public type and supported sort options. In path searches `+` represents a space and interior slashes are text, following [the pinned search link builder](../wp-includes/link-template.php). Use the query form for ambiguous reserved suffixes such as `/feed/` and `/page/2/`.
+
+The additional aliases resolve after exact content, existing pagination inside an article and historical links; a published post using `/search/%postname%/` keeps its address. Unknown authors, malformed dates and unavailable pages give 404. No general rewrite-rule interpreter is implied. See `tests/archive_aliases.rs`.
+
 A page path is resolved one public parent at a time. `/map/north/` and `/atlas/north/` can coexist with `/north/`. A second sibling receives a suffix such as `north-2`. `/?pagename=atlas/north` uses the full path; a bare ambiguous child name never picks a random record. Root pages and posts still share the native unprefixed namespace. Moving or renaming a published parent records redirects for its published descendants. Permanently deleting a parent moves children up and resolves sibling collisions. When an ancestor is not public, a still-published child's canonical URL uses its numeric ID instead of exposing the ancestor or shadowing a root URL.
 
 ## Hierarchical archive links

@@ -11,7 +11,6 @@ use crate::{
     wxr::xml,
 };
 use axum::response::Response;
-use rusqlite::OptionalExtension;
 use std::fmt::Write as _;
 
 const MAX_FEED: usize = 16 * 1024 * 1024;
@@ -122,27 +121,35 @@ impl Scope {
                     scope.kind = kind.to_string();
                     scope.title = c.registry.types[*kind].clone();
                 }
-                ["author", slug] => {
-                    let id: i64 =
-                        c.db.query_row(
-                            "SELECT ID FROM wp_users WHERE user_nicename=?",
-                            [slug],
-                            |row| row.get(0),
-                        )
-                        .optional()?
-                        .ok_or_else(Fault::not_found)?;
-                    scope.author(c, id)?;
-                }
-                ["search", text] => {
-                    scope.query.set("search", *text);
-                    scope.title = format!("Search: {text}");
-                }
+                ["author", slug] => scope.author(c, super::archives::author_info(c, slug)?.0)?,
                 _ => {
                     if let Some((post, _)) = permalink::resolve(c, root)? {
                         scope.replies(c, post)?;
                     } else {
-                        super::dates::range(c, &mut scope.query, &parts)?;
-                        scope.title = root.to_owned();
+                        let base = super::archives::split_paging(root, &mut scope.query)?;
+                        if let Some(text) = super::archives::search(base)? {
+                            if r.q.has("post_type") {
+                                let kind = r.q.text("post_type", "");
+                                if !c.registry.public(kind) {
+                                    return Err(Fault::not_found());
+                                }
+                                scope.kind = kind.to_owned();
+                            }
+                            scope.query.set("search", text.as_str());
+                            scope.title = format!("Search: {text}");
+                        } else if let Some(kind) = c.registry.types.get(base) {
+                            scope.kind = base.to_owned();
+                            scope.title = kind.clone();
+                        } else if let Some(slug) =
+                            base.strip_prefix("author/").filter(|s| !s.contains('/'))
+                        {
+                            let (id, _) = super::archives::author_info(c, slug)?;
+                            scope.author(c, id)?;
+                        } else {
+                            let parts = base.split('/').collect::<Vec<_>>();
+                            super::dates::range(c, &mut scope.query, &parts)?;
+                            scope.title = base.to_owned();
+                        }
                     }
                 }
             }
