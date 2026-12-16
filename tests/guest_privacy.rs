@@ -1,5 +1,7 @@
 //! Trusted local-only privacy operations; no external users or mailbox.
 mod common;
+#[path = "common/private_archive.rs"]
+mod private_archive;
 use common::{BASE, Site};
 use serde_json::{Value, json};
 use std::{
@@ -84,6 +86,61 @@ fn cli(s: &Site, cwd: &Path, args: &[&str], input: &str, ok: bool) -> Value {
 
 fn affected(s: &Site) -> i64 {
     s.db().query_row("SELECT count(*) FROM wp_comments WHERE comment_author_email='' AND comment_ID IN(10,11,12,13)",[],|r|r.get(0)).unwrap()
+}
+
+#[test]
+fn guest_zip_requires_separate_approval_and_retains_the_scoped_report() {
+    let s = site();
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path();
+    let zip = &[EXPORT, &["--zip"]].concat();
+    let plan = cli(&s, cwd, zip, PERSON, true);
+    let other = cli(&s, cwd, EXPORT, PERSON, true);
+    assert_ne!(plan["plan_sha256"], other["plan_sha256"]);
+    assert_eq!(plan["files_written"], 0);
+    let digest = plan["plan_sha256"].as_str().unwrap();
+    let confirmation = &["--verified", "--apply", digest];
+    cli(
+        &s,
+        cwd,
+        &[zip.as_slice(), &["--apply", digest]].concat(),
+        PERSON,
+        false,
+    );
+    cli(&s, cwd, &[EXPORT, confirmation].concat(), PERSON, false);
+    cli(&s, cwd, &[REMOVE, &["--zip"]].concat(), "", false);
+    assert!(!cwd.join("review").exists());
+    let loose: &[&str] = &["export-guest", "--operator", "1", "plain"];
+    let regular = cli(&s, cwd, loose, PERSON, true);
+    cli(
+        &s,
+        cwd,
+        &[
+            loose,
+            &[
+                "--verified",
+                "--apply",
+                regular["plan_sha256"].as_str().unwrap(),
+            ],
+        ]
+        .concat(),
+        PERSON,
+        true,
+    );
+    let apply = [zip.as_slice(), confirmation].concat();
+    let done = cli(&s, cwd, &apply, SAME, true);
+    assert_eq!(done["files_written"], 2);
+    assert_eq!(done["changed"], 0);
+    let archive = private_archive::verify(&cwd.join("review"), &cwd.join("plain"));
+    let present = |needle: &str| {
+        archive
+            .windows(needle.len())
+            .any(|chunk| chunk == needle.as_bytes())
+    };
+    assert!(present("Held question"));
+    assert!(!present("Same address") && !present("Moderation marker"));
+    assert_eq!(affected(&s), 0);
+    cli(&s, cwd, &apply, PERSON, false);
 }
 
 #[test]

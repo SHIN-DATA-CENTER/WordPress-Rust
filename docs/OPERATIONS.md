@@ -112,12 +112,39 @@ wordpress-rust privacy export 42 --operator 1 /private/review-42 --apply PLAN_SH
 
 Choose a fresh directory under an existing, access-controlled, non-web-served parent outside `WP_DATA_DIR`. Keep both the plan digest and the report private. The preview reports only the selected ID, counts, skipped counts and a digest. Nothing is written by default. Application rechecks the site, operator, subject, destination and visible data from a read-only snapshot. A stale approval or existing target fails. No account records are changed. Unix directories and files are created with owner-only permissions; on Windows use a private parent with appropriate inherited ACLs.
 
-Review **report.json**, the escaped and non-interactive **report.html**, and both hashes in **SHA256SUMS**. Treat missing files or a mismatch as incomplete. A local I/O error can leave partial files in that directory. No archive, public download URL, email, erasure, scheduled retention or third-party transmission is created.
+Review **report.json**, the escaped and non-interactive **report.html**, and both hashes in **SHA256SUMS**. Treat missing files or a mismatch as incomplete. A local I/O error can leave partial files in that directory. The default is loose files. No public download URL, email, erasure, scheduled retention or third-party transmission is created.
 
 - Profile: core account fields, native profile names and language. No credential material, reset links, sessions, application passwords, arbitrary plugin metadata or replacement of imported bylines with active users.
 - Comments: approved or held records attributed to this local ID, with a matching or absent recorded email. Other accounts and guest comments are never selected by email alone. Mismatched attributions, spam and trash are withheld. Review comments and any user-authored text before handoff.
 - Media: original URLs for public uploads attributed to that ID only. No bytes, private media or pending originals. Unattributed, guest, historic, reassigned, plugin and out-of-band records require a separate authorized review.
 - Limit: 10,000 grouped entries including summary/profile or 4 MiB of field values; larger reports fail without a partial export. Each `WP_SITE` is separate.
+
+### Private ZIP reports
+
+For either account or guest export, put `--zip` **after the new directory name**
+in both preview and apply commands. It is not available for anonymization.
+A ZIP preview cannot approve loose files or vice versa.
+
+```sh
+wordpress-rust privacy export 42 --operator 1 /private/account-review --zip --dry-run
+wordpress-rust privacy export 42 --operator 1 /private/account-review --zip --apply PLAN_SHA256
+wordpress-rust privacy export-guest --operator 1 /private/guest-review --zip --dry-run < /private/review.json
+wordpress-rust privacy export-guest --operator 1 /private/guest-review --zip --verified --apply GUEST_PLAN_SHA256 < /private/review.json
+```
+
+This writes two files inside a **new private directory**: `export.zip` and a
+detached `SHA256SUMS` written last. Check the hash before use. The ZIP holds
+only `export.json` and `index.html`, following the
+[upstream entry names](https://developer.wordpress.org/reference/functions/wp_privacy_generate_personal_data_export_file/).
+Their contents match the native loose files, with the same exclusions, escaped
+HTML, row and field limits. The additional archive size limit is 32 MiB.
+The file names and archive metadata do not identify a person.
+
+The ZIP uses STORE, **not encryption**. Keep the directory outside the website,
+protect access and verify the requester and each guest record before any
+release. No web endpoint, public link, delivery, contact lookup or automatic
+deletion is added. The CLI never prints the report. A failed write can leave
+an incomplete private directory: do not send its contents.
 
 ## Reviewed guest comments
 
@@ -139,7 +166,7 @@ wordpress-rust privacy anonymize-guest --operator 1 --verified --apply SEPARATE_
 * Choose **one** operation according to the verified scope. The shell syntax above uses POSIX input redirection. Keep this file, digests, operator records, reports and backups private. `--verified` is the operator's attestation, not a built-in email challenge, identity proof or a grant of authorization.
 * Supply one ASCII address (case-insensitive) and 1–256 distinct positive IDs, in up to 8 KiB. Every ID must be an unlinked ordinary approved or held comment with the same nonempty address, and no current local account may own that address. Ambiguity, a missing row, an account link, another address, a protected site or a non-administrator rejects the **whole** request. No inference is made about other comments. A reused address not listed in the request is not touched.
 * The preview reports counts and a scoped digest only. It is bound to the operation, site, local operator, exact records, related comment metadata, language-dependent anonymous label and (for export) the new destination. Reordering the same IDs does not expand the scope. A fresh review is required after changes.
-* Export writes the same three private, integrity-marked files as account export. It includes a site summary and only the selected guest's recorded author, address, website, date and comment text. It excludes profiles, attachments, discussion neighbors, parent posts and comment metadata. Review the actual text and audience before sharing; no delivery is performed.
+* Export uses the same three private files by default, or the [optional ZIP](#private-zip-reports) and detached checksum. It includes a site summary and only the selected guest's recorded author, address, website, date and comment text. It excludes profiles, attachments, discussion neighbors, parent posts and comment metadata. Review the actual text and audience before sharing; no delivery is performed.
 * Identity removal is not full erasure. It clears the email and website and changes the author to Anonymous/匿名. It **retains** comment text, time, reply structure, visibility, annotations, older exports and backup history, which may still contain identifying details. The transaction records a scoped digest and completion count, never a request email in the receipt. The receipt remains pseudonymous, not anonymous. Reapplying the same approved request is a no-op. No rollback copy is generated: rehearse on a disposable copy and maintain a private pre-change backup. Run `cargo test --test guest_privacy --test privacy` with synthetic data to check the boundaries.
 
 ## Anonymize linked comment identities

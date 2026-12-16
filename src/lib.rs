@@ -1,5 +1,6 @@
 pub mod accounts;
 pub mod admin;
+mod archive;
 pub mod attachment_recovery;
 pub mod auth;
 pub mod blocks;

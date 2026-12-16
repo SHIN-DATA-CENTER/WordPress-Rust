@@ -2,7 +2,7 @@
 //! unauthenticated visitor does not establish ownership. The trusted operator
 //! must verify the person and *each* named row before applying a request.
 use super::{
-    Files, MAX_ITEMS, Report,
+    Files, Format, MAX_ITEMS, Report,
     anonymize::{anonymous_name, receipt, record, save_receipt},
     destination, eligible, field, get, hash,
 };
@@ -24,7 +24,7 @@ use std::{
 };
 
 const VERSION: &str = "wpr-private-guest-comments-v1";
-const USAGE: &str = "Use privacy export-guest --operator ADMIN_ID NEW_DIRECTORY or privacy anonymize-guest --operator ADMIN_ID, followed by [--dry-run | --verified --apply PLAN_SHA256], with private guest JSON on stdin.";
+const USAGE: &str = "Use privacy export-guest --operator ADMIN_ID NEW_DIRECTORY [--zip] or privacy anonymize-guest --operator ADMIN_ID, followed by [--dry-run | --verified --apply PLAN_SHA256], with private guest JSON on stdin.";
 const MAX_INPUT: u64 = 8192;
 const MAX_ROWS: usize = 256;
 
@@ -83,7 +83,7 @@ fn review(
     binding: &str,
     base: &str,
     label: &str,
-    export: bool,
+    export: Option<Format>,
 ) -> Result<Review> {
     // User-linked records require the account workflow. Do not silently
     // fold a guest row into that workflow, even if its email happens to match.
@@ -96,7 +96,7 @@ fn review(
     let mut digest = Sha256::new();
     record(&mut digest, (VERSION, binding, label))?;
     let mut report = Report::default();
-    if export {
+    if export.is_some() {
         report.add("about","About","Single-site guest comment report.","about-1".into(),vec![
             field("Website URL",base),
             field("Website name",db::opt(db,"blogname","")?),
@@ -126,7 +126,7 @@ fn review(
             return Err(ambiguous());
         }
         record(&mut digest, (id, post, parent, &values))?;
-        if export {
+        if export.is_some() {
             report.add(
                 "comments",
                 "Comments",
@@ -158,8 +158,8 @@ fn review(
             )?;
         }
     }
-    let files = if export {
-        let files = report.files()?;
+    let files = if let Some(format) = export {
+        let files = report.files(format)?;
         record(&mut digest, &files.checks)?;
         Some(files)
     } else {
@@ -179,6 +179,12 @@ pub(super) fn command(mut db: Connection, base: &str, root: &Path, args: &[&str]
         }
         ["anonymize-guest", "--operator", operator, rest @ ..] => (positive(operator)?, None, rest),
         _ => return Err(Fault::bad(USAGE)),
+    };
+    let (export, rest) = if target.is_some() {
+        let (format, rest) = Format::parse(rest);
+        (Some(format), rest)
+    } else {
+        (None, rest)
     };
     let approved = match rest {
         [] | ["--dry-run"] => None,
@@ -232,7 +238,7 @@ pub(super) fn command(mut db: Connection, base: &str, root: &Path, args: &[&str]
         return Ok(());
     }
     let label = anonymous_name(&tx)?;
-    let preview = review(&tx, &request, &binding, base, label, target.is_some())?;
+    let preview = review(&tx, &request, &binding, base, label, export)?;
     let mut changed = 0_i64;
     let mut files_written = 0;
     if let Some(proof) = approved.as_deref() {
@@ -243,8 +249,7 @@ pub(super) fn command(mut db: Connection, base: &str, root: &Path, args: &[&str]
         }
         if let (Some(files), Some(target)) = (&preview.files, &target) {
             tx.rollback()?;
-            files.write(target)?;
-            files_written = 3;
+            files_written = files.write(target)?;
         } else if target.is_none() && preview.files.is_none() {
             {
                 let mut update=tx.prepare("UPDATE wp_comments SET comment_author=?,comment_author_email='',comment_author_url=''

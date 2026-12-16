@@ -1,4 +1,6 @@
 mod common;
+#[path = "common/private_archive.rs"]
+mod private_archive;
 use common::{BASE, Site};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -204,6 +206,61 @@ fn actor_scope_rechecks_metadata_and_rolls_back_a_partial_identity_update() {
     db.execute("DROP TRIGGER synthetic_interruption", [])
         .unwrap();
     assert_eq!(anonymize(&site, &action, true)["changed"], 2);
+}
+
+#[test]
+fn account_archives_match_reviewed_files_and_bind_format_destination_and_content() {
+    let s = fixture();
+    let root = tempdir().unwrap();
+    let cwd = root.path();
+    let base: &[&str] = &["2", "--operator", "1"];
+    let preview = |name: &str, zip: bool| {
+        let mut args = base.to_owned();
+        args.push(name);
+        if zip {
+            args.push("--zip");
+        }
+        let report = run(&s, cwd, &args, true);
+        assert_eq!(report["files_written"], 0);
+        report["plan_sha256"].as_str().unwrap().to_owned()
+    };
+    let normal = preview("subject", false);
+    let zipped = preview("subject", true);
+    assert_ne!(normal, zipped);
+    let wrong = |args: &[&str]| run(&s, cwd, &[base, args].concat(), false);
+    wrong(&["subject", "--zip", "--apply", &normal]);
+    wrong(&["subject", "--apply", &zipped]);
+    wrong(&["another", "--zip", "--apply", &zipped]);
+    wrong(&["subject", "--zip", "--zip"]);
+    assert!(!cwd.join("subject").exists() && !cwd.join("another").exists());
+    let loose = preview("loose", false);
+    run(
+        &s,
+        cwd,
+        &[base, &["loose", "--apply", &loose]].concat(),
+        true,
+    );
+    let apply = |name: &str, code: &str, ok: bool| {
+        run(
+            &s,
+            cwd,
+            &[base, &[name, "--zip", "--apply", code]].concat(),
+            ok,
+        )
+    };
+    let done = apply("subject", &zipped, true);
+    assert_eq!(done["files_written"], 2);
+    let verify = |name: &str| private_archive::verify(&cwd.join(name), &cwd.join("loose"));
+    let bytes = verify("subject");
+    apply("subject", &zipped, false);
+    apply("second", &preview("second", true), true);
+    assert!(bytes == verify("second"));
+    let stale = preview("updated", true);
+    s.db()
+        .execute("UPDATE wp_users SET display_name='Changed' WHERE ID=2", [])
+        .unwrap();
+    apply("updated", &stale, false);
+    assert!(!cwd.join("updated").exists());
 }
 
 #[test]

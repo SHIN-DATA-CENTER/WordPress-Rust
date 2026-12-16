@@ -57,35 +57,64 @@ struct Report {
     withheld_media: usize,
 }
 
+#[derive(Clone, Copy)]
+enum Format {
+    Directory,
+    Zip,
+}
+
+impl Format {
+    fn parse<'a>(args: &'a [&'a str]) -> (Self, &'a [&'a str]) {
+        match args {
+            ["--zip", rest @ ..] => (Self::Zip, rest),
+            _ => (Self::Directory, args),
+        }
+    }
+}
+
 struct Files {
-    data: Vec<u8>,
-    html: String,
+    entries: Vec<(&'static str, Vec<u8>)>,
     checks: String,
 }
 
 impl Files {
-    fn write(&self, target: &Path) -> Result<()> {
+    fn write(&self, target: &Path) -> Result<usize> {
         let folder = paths::output_dir(target)?;
-        paths::write_new(&folder.join("report.json"), &self.data)?;
-        paths::write_new(&folder.join("report.html"), self.html.as_bytes())?;
-        // A partially written report is never marked ready.
+        for (name, bytes) in &self.entries {
+            paths::write_new(&folder.join(name), bytes)?;
+        }
+        // Never mark a partially written report as ready. ZIPs are private,
+        // not encrypted; create the same restricted directory in either mode.
         paths::write_new(&folder.join("SHA256SUMS"), self.checks.as_bytes())?;
-
-        Ok(())
+        Ok(self.entries.len() + 1)
     }
 }
 
 impl Report {
-    fn files(&self) -> Result<Files> {
+    fn files(&self, format: Format) -> Result<Files> {
         let data = serde_json::to_vec_pretty(self).map_err(Fault::internal)?;
         let html = self.html();
-        let checks = format!(
-            "{}  report.json\n{}  report.html\n",
-            hash(&data),
-            hash(html.as_bytes())
-        );
-
-        Ok(Files { data, html, checks })
+        let entries = match format {
+            Format::Directory => vec![("report.json", data), ("report.html", html.into_bytes())],
+            Format::Zip => {
+                let bytes = crate::archive::store(
+                    [
+                        ("export.json".to_owned(), data.as_slice()),
+                        ("index.html".to_owned(), html.as_bytes()),
+                    ]
+                    .into_iter(),
+                    32 * 1024 * 1024,
+                )?;
+                vec![("export.zip", bytes)]
+            }
+        };
+        // Binding both names and bytes keeps old directory plans stable and
+        // prevents authorizing either representation with the other's token.
+        let mut checks = String::new();
+        for (name, bytes) in &entries {
+            writeln!(checks, "{}  {name}", hash(bytes)).unwrap();
+        }
+        Ok(Files { entries, checks })
     }
 
     fn add(
@@ -313,9 +342,10 @@ pub fn command(db: Connection, base: &str, root: &Path, args: &[String]) -> Resu
     }
     let ["export", subject, "--operator", operator, path, rest @ ..] = raw.as_slice() else {
         return Err(Fault::bad(
-            "Use privacy export USER_ID --operator ADMIN_ID NEW_DIRECTORY [--dry-run | --apply PLAN_SHA256].",
+            "Use privacy export USER_ID --operator ADMIN_ID NEW_DIRECTORY [--zip] [--dry-run | --apply PLAN_SHA256].",
         ));
     };
+    let (format, rest) = Format::parse(rest);
     let approval = match rest {
         [] | ["--dry-run"] => None,
         ["--apply", digest] => Some(*digest),
@@ -326,7 +356,7 @@ pub fn command(db: Connection, base: &str, root: &Path, args: &[String]) -> Resu
     let target = destination(root, path)?;
     db.pragma_update(None, "query_only", true)?;
     let report = collect(&db, base, operator, subject)?;
-    let files = report.files()?;
+    let files = report.files(format)?;
     let code = serde_json::to_vec(&(
         "wpr-personal-export-v1",
         base,
@@ -339,20 +369,22 @@ pub fn command(db: Connection, base: &str, root: &Path, args: &[String]) -> Resu
     ))
     .map_err(Fault::internal)?;
     let plan = hash(&code);
-    if let Some(proof) = approval {
+    let files_written = if let Some(proof) = approval {
         if proof != plan {
             return Err(Fault::conflict(
                 "Plan does not match. Verify the account and review a fresh preview.",
             ));
         }
-        files.write(&target)?;
-    }
+        files.write(&target)?
+    } else {
+        0
+    };
     println!(
         "{}",
         json!({"dry_run":approval.is_none(),"plan_sha256":plan,
         "account_id":subject,"profiles":report.items("user"),"comments":report.items("comments"),
         "media_urls":report.items("media"),"withheld_comments":report.withheld_comments,
-        "withheld_media":report.withheld_media,"files_written":if approval.is_some(){3}else{0}})
+        "withheld_media":report.withheld_media,"files_written":files_written})
     );
     Ok(())
 }
