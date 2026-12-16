@@ -401,6 +401,18 @@ async fn taxonomy_groups_child_expansion_ordering_and_visibility_are_composable(
         create(&s, &a, "posts", input).await;
     }
     assert_eq!(ids(&s, "posts?categories=2&tags=4").await, [2]);
+    for operator in ["OR", "IN"] {
+        let q = format!(
+            "posts?categories[terms][]=2&categories[terms][]=3&categories[operator]={operator}&orderby=id&order=asc"
+        );
+        assert_eq!(ids(&s, &q).await, [1, 2, 3]);
+    }
+    let page=s.visit(&format!("{API}/posts?categories[terms]=2,3&categories[operator]=OR&per_page=1&orderby=id&order=asc")).await;
+    let link = page.expect(200).headers["link"].to_str().unwrap();
+    assert!(
+        link.contains("categories%5Boperator%5D=OR")
+            && link.contains("categories%5Bterms%5D=2%2C3")
+    );
     assert_eq!(
         ids(
             &s,
@@ -455,6 +467,12 @@ async fn taxonomy_groups_child_expansion_ordering_and_visibility_are_composable(
         "orderby=include",
         "categories=2&categories[terms]=3",
         "tags[terms]=4&tags[include_children]=1",
+        "tags[terms]=4&tags[include_children]=false",
+        "categories[terms]=2&categories[operator]=XOR",
+        "categories[terms]=2&categories[operator][]=AND",
+        "categories_exclude[terms]=3&categories_exclude[operator]=OR",
+        "categories[term]=2",
+        "categories[terms]=2&categories[terms][bad]=3",
         "tax_relation=XOR",
     ] {
         s.visit(&format!("{API}/posts?{query}")).await.expect(400);

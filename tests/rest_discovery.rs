@@ -85,6 +85,65 @@ async fn index_and_options_identify_collection_item_and_history_separately() {
 }
 
 #[tokio::test]
+async fn taxonomy_filters_explain_both_forms_without_widening_writes() {
+    let site = Site::new(true);
+    let guest = Client::default();
+    let options = site
+        .api(&guest, "OPTIONS", "posts", Value::Null)
+        .await
+        .expect(200)
+        .json();
+    let index = site.visit("/wp-json/").await.expect(200).json();
+    let args = &options["endpoints"][0]["args"];
+    for (key, hierarchical) in [("categories", true), ("tags", false)] {
+        for exclude in [false, true] {
+            let filter = if exclude {
+                format!("{key}_exclude")
+            } else {
+                key.to_string()
+            };
+            let schema = &args[&filter];
+            assert_eq!(
+                schema,
+                &index["routes"]["/wp/v2/posts"]["endpoints"][0]["args"][&filter]
+            );
+            assert_eq!(schema["type"], json!(["object", "array"]));
+            assert_eq!(schema["oneOf"][0]["items"]["type"], "integer");
+            let object = &schema["oneOf"][1];
+            assert_eq!(object["type"], "object");
+            assert_eq!(object["additionalProperties"], false);
+            let props = &object["properties"];
+            assert_eq!(props["terms"]["default"], json!([]));
+            assert_eq!(props["terms"]["items"]["type"], "integer");
+            assert_eq!(props.get("include_children").is_some(), hierarchical);
+            if hierarchical {
+                assert_eq!(props["include_children"]["default"], false)
+            }
+            if exclude {
+                assert!(props.get("operator").is_none());
+            } else {
+                assert_eq!(props["operator"]["enum"], json!(["AND", "OR"]));
+                assert_eq!(props["operator"]["default"], "OR");
+            }
+        }
+        for write in [
+            &options["endpoints"][1]["args"],
+            &options["schema"]["properties"],
+        ] {
+            assert_eq!(write[key]["type"], "array");
+            assert!(write[key].get("oneOf").is_none());
+            assert!(write.get(format!("{key}_exclude")).is_none());
+        }
+    }
+    let pages = site
+        .api(&guest, "OPTIONS", "pages", Value::Null)
+        .await
+        .expect(200)
+        .json();
+    assert!(pages["endpoints"][0]["args"].get("categories").is_none());
+}
+
+#[tokio::test]
 async fn allow_reflects_real_user_context_not_an_unconditional_method_list() {
     let s = Site::new(true);
     let admin = s.admin().await;

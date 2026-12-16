@@ -12,6 +12,26 @@ fn ids() -> Value {
     json!({"type":"array","items":{"type":"integer"}})
 }
 
+/// Only read filters take the structured alternate form. Keep the
+/// post payload and assignable taxonomy fields as simple ID arrays.
+fn term_query(args: &mut Value, base: &str, hierarchical: bool) {
+    let mut properties = json!({"terms":{"type":"array","items":{"type":"integer"},"default":[]}});
+    if hierarchical {
+        properties["include_children"] = json!({"type":"boolean","default":false});
+    }
+    let mut query = json!({
+        "type":["object","array"],
+        "oneOf":[
+            {"title":"Term ID List","type":"array","items":{"type":"integer"}},
+            {"title":"Term ID Taxonomy Query","type":"object","properties":properties,"additionalProperties":false}
+        ]
+    });
+    args[format!("{base}_exclude")] = query.clone();
+    query["oneOf"][1]["properties"]["operator"] =
+        json!({"type":"string","enum":["AND","OR"],"default":"OR"});
+    args[base] = query;
+}
+
 fn paging(args: &mut Value) {
     args["page"] = json!({"type":"integer","default":1,"minimum":1,"maximum":1000000});
     args["per_page"] = json!({"type":"integer","default":10,"minimum":1,"maximum":100});
@@ -39,9 +59,8 @@ fn filters(kind: &str, args: &mut Value) {
         args["parent"] = ids();
         args["parent_exclude"] = ids();
     } else if kind == "post" {
-        for key in ["categories", "categories_exclude", "tags", "tags_exclude"] {
-            args[key] = ids();
-        }
+        term_query(args, "categories", true);
+        term_query(args, "tags", false);
         args["sticky"] = json!({"type":"boolean"});
         args["tax_relation"] = json!({"type":"string","enum":["AND","OR"]});
         args["format"] = json!({"type":"array","items":{"type":"string","enum":FORMATS}});
@@ -185,8 +204,7 @@ pub(super) fn details(c: &Ctx, kind: &str, resource: Resource, route: &mut Value
     for tax in c.registry.taxes(kind) {
         if collection {
             let filters = &mut route["endpoints"][0]["args"];
-            filters[tax] = ids();
-            filters[format!("{tax}_exclude")] = ids();
+            term_query(filters, tax, c.registry.hierarchical(tax));
             filters["tax_relation"] = json!({"type":"string","enum":["AND","OR"]});
         }
         route["endpoints"][1]["args"][tax] = ids();

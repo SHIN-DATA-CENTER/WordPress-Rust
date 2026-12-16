@@ -45,15 +45,30 @@ fn taxonomy(c: &Ctx, q: &Data, tax: &str, exclude: bool) -> Result<Option<Filter
         ));
     }
     let mut ids = q.ids(if q.has(&nested) { &nested } else { &key })?;
-    let require_all = q.only(&op, if exclude { &["IN"] } else { &["IN", "AND"] }, "IN")? == "AND";
+    // Don't silently widen a malformed query. The earlier Rust client
+    // spelling IN remains an alias for the WordPress include operator OR.
+    let prefix = format!("{key}[");
+    if q.0.keys().any(|name| {
+        name.starts_with(&prefix)
+            && name != &nested
+            && (name != &op || exclude)
+            && (name != &children || !c.registry.hierarchical(tax))
+    }) {
+        return Err(Fault::bad("Unsupported taxonomy query field."));
+    }
+    let require_all = match q.0.get(&op) {
+        None => false,
+        Some(value) => match value.as_str() {
+            Some("AND") => true,
+            Some("OR" | "IN") => false,
+            _ => return Err(Fault::bad("Invalid taxonomy inclusion operator.")),
+        },
+    };
     let expand = q.flag(&children, false)?;
     if ids.is_empty() {
         return Ok(None);
     }
     if expand {
-        if !c.registry.hierarchical(tax) {
-            return Err(Fault::bad("This taxonomy has no children."));
-        }
         ids = descendants(c.db, tax, ids)?;
     }
     let mut clause = Filter::default();

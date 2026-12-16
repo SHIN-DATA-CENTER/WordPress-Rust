@@ -291,9 +291,25 @@ async fn an_existing_native_taxonomy_keeps_its_argument_and_filter() {
         .await
         .expect(200)
         .json();
+    let read = &option["endpoints"][0]["args"]["ignore_sticky"];
+    assert_eq!(read["type"], json!(["object", "array"]));
+    assert_eq!(read["oneOf"][0]["items"]["type"], "integer");
+    assert!(
+        read["oneOf"][1]["properties"]
+            .get("include_children")
+            .is_none()
+    );
     assert_eq!(
-        option["endpoints"][0]["args"]["ignore_sticky"]["type"],
+        option["endpoints"][1]["args"]["ignore_sticky"]["type"],
         "array"
+    );
+    assert_eq!(
+        ids(&site
+            .visit(&format!(
+                "{API}&ignore_sticky[terms][]={term}&ignore_sticky[operator]=OR"
+            ))
+            .await),
+        [6]
     );
     assert_eq!(
         ids(&site.visit(&format!("{API}&ignore_sticky={term}")).await),

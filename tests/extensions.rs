@@ -138,6 +138,10 @@ async fn declarative_types_fields_taxonomy_and_visibility_are_persistent() {
     assert_eq!(public["_links"]["wp:term"][0]["taxonomy"], "genre");
     for (route, id) in [
         (format!("book?genre={genre}"), 1),
+        (
+            format!("book?genre[terms][]={genre}&genre[include_children]=true&genre[operator]=OR"),
+            1,
+        ),
         (format!("book?genre_exclude={genre}"), 3),
         ("search?subtype=book&search=Orbiting".into(), 1),
     ] {
@@ -435,10 +439,13 @@ async fn extension_rest_discovery_matches_active_public_fields_and_assigned_taxo
         info["schema"]["properties"]["meta"]["properties"]["year"]["type"],
         "integer"
     );
-    assert_eq!(
-        info["endpoints"][0]["args"]["genre_exclude"]["type"],
-        "array"
-    );
+    let read = &info["endpoints"][0]["args"];
+    for key in ["genre", "genre_exclude"] {
+        assert_eq!(read[key]["type"], json!(["object", "array"]));
+        let fields = &read[key]["oneOf"][1]["properties"];
+        assert_eq!(fields["include_children"]["default"], false);
+        assert_eq!(fields.get("operator").is_some(), key == "genre");
+    }
     assert_eq!(info["endpoints"][1]["args"]["genre"]["type"], "array");
     assert_eq!(
         info["endpoints"][1]["args"]["meta"]["properties"]["isbn"]["type"],
