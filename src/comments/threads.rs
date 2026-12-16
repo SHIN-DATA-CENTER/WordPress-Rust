@@ -212,7 +212,7 @@ fn list(
         }
         level = depth;
         write!(out,r#"<li class="comment depth-{depth}"><article class="comment-body" id="comment-{}"><strong>{}</strong> <a href="{}#comment-{}"><time datetime="{}Z">{}</time></a>{}"#,
-            row.id,esc(&row.name),esc(url),row.id,esc(&iso(&row.date)),esc(&c.clock.datetime(&row.date)?),posts::render(&row.body)).unwrap();
+            row.id,esc(&row.name),esc(url),row.id,esc(&iso(&row.date)),esc(&c.clock.datetime(&row.date)?),crate::smilies::display(c,posts::render(&row.body))?).unwrap();
         if open && row.depth < limit {
             let reply = with_arg(url, &format!("replytocom={}", row.id));
             write!(out,r#"<a rel="nofollow" class="comment-reply-link" href="{}#respond" aria-label="{}">{}</a>"#,

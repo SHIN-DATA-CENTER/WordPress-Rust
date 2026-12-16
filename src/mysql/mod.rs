@@ -476,7 +476,11 @@ fn settings(
                 Some(val.into())
             }
             "start_of_week" if val.parse::<usize>().is_ok_and(|i| i <= 6) => Some(val.into()),
-            "blog_public" | "rss_use_excerpt" if matches!(val, "0" | "1") => Some(val.into()),
+            "blog_public" | "rss_use_excerpt" | "use_smilies" if matches!(val, "0" | "1") => {
+                Some(val.into())
+            }
+            "default_post_format" if matches!(val, "0" | "standard") => Some("0".into()),
+            "default_post_format" if crate::posts::FORMATS.contains(&val) => Some(val.into()),
             "site_logo" | "site_icon" if val == "0" => Some(val.into()),
             "site_logo" | "site_icon" => {
                 if let Some(id) = mapped(db, source, "post", val)?

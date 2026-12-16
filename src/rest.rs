@@ -15,6 +15,7 @@ mod post_routes;
 mod post_schema;
 mod search;
 mod selection;
+mod settings_schema;
 mod theme_routes;
 pub(crate) mod transport;
 mod user_routes;
@@ -83,6 +84,10 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
             .chain(c.registry.taxonomies.keys())
             .map(String::as_str),
     ) {
+        if ep == "settings" {
+            routes["/wp/v2/settings"] = settings_schema::descriptor(c, help);
+            continue;
+        }
         if ep == "block-patterns" {
             crate::blocks::patterns::register(help, &mut routes);
             crate::pattern_files::register(c, &mut routes);
@@ -195,6 +200,13 @@ pub fn settings(c: &Ctx) -> Result<Value> {
     ] {
         result[name] = json!(c.opt(option, "")?)
     }
+    result["use_smilies"] = json!(c.opt("use_smilies", "1")? == "1");
+    let format = posts::formats::default(c)?;
+    result["default_post_format"] = json!(if format == "standard" {
+        "0"
+    } else {
+        format.as_str()
+    });
     result["page_for_privacy_policy"] = json!(
         c.opt("wp_page_for_privacy_policy", "0")?
             .parse::<i64>()
@@ -346,7 +358,13 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
                     }
                     db::set(c.db, key, &id.to_string())?
                 }
-                "thread_comments"
+                "default_post_format"
+                    if raw.is_string() && (text == "0" || posts::FORMATS.contains(&text)) =>
+                {
+                    db::set(c.db, key, if text == "standard" { "0" } else { text })?;
+                }
+                "use_smilies"
+                | "thread_comments"
                 | "page_comments"
                 | "comment_moderation"
                 | "blog_public"
@@ -401,7 +419,7 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
         if c.opt("show_on_front", "posts")? == "page" && (front == "0" || front == blog) {
             return Err(Fault::bad("Select a distinct published front page."));
         }
-        Ok(ok(settings(c)?))
+        Ok(ok(r.q.project(settings(c)?)?))
     })
 }
 fn dictionary(c: &Ctx, ep: &str) -> Result<Value> {
@@ -461,6 +479,9 @@ fn dictionary(c: &Ctx, ep: &str) -> Result<Value> {
                     };
                     info["meta_fields"] = c.registry.schema(id, edit);
                     if edit && let Some(theme) = &active {
+                        if id == "post" {
+                            info["wpr_default_post_format"] = json!(posts::formats::default(c)?);
+                        }
                         info["wpr_templates"] = theme.choices(id);
                         info["wpr_footnotes"] = json!(c.registry.core_notes(id));
                     }
@@ -502,6 +523,14 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     let rest = &parts[1..];
     if ep == "blocks" && crate::pattern_files::handles(rest) {
         return crate::pattern_files::route(c, r, rest);
+    }
+    if ep == "settings" {
+        if !rest.is_empty() {
+            return Err(Fault::not_found());
+        }
+        if r.method == axum::http::Method::OPTIONS {
+            return Ok(settings_schema::options(c));
+        }
     }
     if ep == "block-patterns" {
         return crate::blocks::patterns::route(c, r, rest);

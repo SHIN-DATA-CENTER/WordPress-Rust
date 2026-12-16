@@ -650,10 +650,13 @@ impl<'a> Import<'a> {
             if !ids.contains(&term) {
                 ids.push(term)
             }
-            if tax == "post_format" && raw.starts_with("post-format-") {
+            if tax == "post_format"
+                && kind == "post"
+                && let Some(format) = crate::posts::formats::slug_type(raw)
+            {
                 self.db.execute(
                     "UPDATE wp_posts SET post_format=? WHERE ID=?",
-                    params![raw.trim_start_matches("post-format-"), id],
+                    params![format, id],
                 )?;
             }
         }
@@ -1313,7 +1316,17 @@ pub(crate) fn export_body(db: &Connection, base: &str) -> Result<String> {
             }
             let mut tq=db.prepare("SELECT x.taxonomy,t.slug,t.name FROM wp_term_relationships r JOIN wp_term_taxonomy x USING(term_taxonomy_id) JOIN wp_terms t USING(term_id) WHERE r.object_id=? ORDER BY r.term_order,t.term_id")?;
             let mut tr = tq.query([id])?;
+            let mut emitted = false;
             while let Some(t) = tr.next()? {
+                if p.kind == "post"
+                    && t.get::<_, String>(0)? == "post_format"
+                    && let Some(format) = crate::posts::formats::slug_type(&t.get::<_, String>(1)?)
+                {
+                    if emitted || format == "standard" || format != p.format {
+                        continue;
+                    }
+                    emitted = true;
+                }
                 writeln!(
                     out,
                     "<category domain=\"{}\" nicename=\"{}\">{}</category>",
@@ -1322,6 +1335,20 @@ pub(crate) fn export_body(db: &Connection, base: &str) -> Result<String> {
                     xml(&t.get::<_, String>(2)?)
                 )
                 .unwrap()
+            }
+            // Older native releases stored the scalar alone. Export a core
+            // category even when such a site has no corresponding term row.
+            if p.kind == "post"
+                && !emitted
+                && p.format != "standard"
+                && crate::posts::FORMATS.contains(&p.format.as_str())
+            {
+                writeln!(
+                    out,
+                    r#"<category domain="post_format" nicename="post-format-{0}">{0}</category>"#,
+                    p.format
+                )
+                .unwrap();
             }
             if p.featured > 0 {
                 pairs(

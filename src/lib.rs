@@ -30,6 +30,7 @@ pub mod query;
 pub mod rest;
 pub mod runtime;
 pub mod shortcodes;
+mod smilies;
 pub mod styles;
 pub mod terms;
 pub mod theme_convert;

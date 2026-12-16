@@ -312,7 +312,7 @@ pub fn add_fields(c: &Ctx, p: &Post, v: &mut Value, edit: bool) -> Result<()> {
     } else {
         Value::Null
     };
-    v["caption"] = json!({"rendered":posts::render(&p.excerpt)});
+    v["caption"] = json!({"rendered":crate::smilies::display(c,posts::render(&p.excerpt))?});
     v["description"] = json!({"rendered":posts::render(&p.content)});
     if edit {
         v["caption"]["raw"] = json!(p.excerpt);

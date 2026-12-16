@@ -905,6 +905,8 @@
     document.body.append(preview);
     try{preview.submit();}finally{preview.remove();}
   }
+  const postFormats=['standard','aside','gallery','link','image','quote','status','video','audio','chat'];
+  const formatChoices=defaults=>postFormats.map(value=>[defaults&&value==='standard'?'0':value,t(value[0].toUpperCase()+value.slice(1))]);
   async function editor() {
     stopEditor?.();sourceMode();
     const type=params.get('post_type') || 'post';
@@ -966,6 +968,7 @@
       ${story ? textarea('excerpt','Excerpt',p.excerpt?.raw,3) : textarea('excerpt','Description',p.excerpt?.raw,2)}</div>
       <div class="card">${select('status','Visibility',status,p.status || 'draft')}
       ${input('slug','Permalink slug',p.slug)}
+      ${type==='post'?select('format','Post format',formatChoices(false),p.format||definition.wpr_default_post_format||'standard'):''}
       ${mode}
       ${story && templates.length > 1 ? select('template','Template',templates,assigned) : ''}
       ${story ? `${input('password',p.content?.protected?'Change post password':'Post password (optional)','','password','minlength="12" maxlength="1024" autocomplete="new-password"')}
@@ -1013,6 +1016,7 @@
       // Do not reinterpret unchanged timestamps during a DST fold.
       if (!d.date || d.date === p.date) delete d.date;
       if (d.template === assigned) delete d.template;
+      if (id && d.format===p.format) delete d.format;
       if (Number(d.featured_media)===currentImage) delete d.featured_media;
       const saved=(await call(endpoint+(id?'/'+id:''),d)).data;
       copiesApi.stop();
@@ -1457,6 +1461,8 @@
       <p>${e(t('Use local paths like library/topics. Blank restores the default.'))}</p>
       ${input('posts_per_page',t('Posts per page'),s.posts_per_page,'number','min="1" max="100" required')}
       ${input('posts_per_rss',t('Items per feed'),s.posts_per_rss,'number','min="1" max="100" required')}
+      ${select('default_post_format',t('Default post format'),formatChoices(true),s.default_post_format||'0')}
+      ${select('use_smilies',t('Emoticons'),[[true,t('Convert on display')],[false,t('Leave as text')]],s.use_smilies!==false)}
       ${select('rss_use_excerpt',t('Feed content'),[[false,t('Full articles')],[true,t('Excerpts only')]],s.rss_use_excerpt)}
       ${select('primary_navigation',t('Header menu'),[[0,t('Automatic page list')],...menus.map(menu=>[menu.id,decode(menu.title.rendered)])],s.primary_navigation)}
       ${input('sidebar_pattern',t('Sidebar pattern ID'),s.sidebar_pattern??0,'number','min="0" step="1" required list="sidebar-patterns" aria-describedby="sidebar-help"')}

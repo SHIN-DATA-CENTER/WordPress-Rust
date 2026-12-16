@@ -330,7 +330,7 @@ fn archive(c: &Ctx, q: &Data, label: &str, kind: &str, path: &str, view: &str) -
             continue;
         }
         let (anchor, label) = posts::sections::archive_link(&p, japanese);
-        write!(markup,r#"<article class="story">{}<div><div class="tags">{}</div><h2><a href="{href}">{}</a></h2>{}<div class="summary">{}</div><a class="more" href="{href}{anchor}">{label} <span aria-hidden="true">↗</span></a></div></article>"#,media::featured(c,p.featured)?,tags(c,&p)?,esc(&p.title),byline(c,&p)?,p.summary()).unwrap();
+        write!(markup,r#"<article class="story">{}<div><div class="tags">{}</div><h2><a href="{href}">{}</a></h2>{}<div class="summary">{}</div><a class="more" href="{href}{anchor}">{label} <span aria-hidden="true">↗</span></a></div></article>"#,media::featured(c,p.featured)?,tags(c,&p)?,esc(&p.title),byline(c,&p)?,crate::smilies::display(c,p.summary())?).unwrap();
     }
     markup.push_str("</div><nav class=\"pagination\" aria-label=\"Pagination\">");
     for (n, text) in [(page.n - 1, "← Newer"), (page.n + 1, "Older →")] {
@@ -549,7 +549,7 @@ fn page_route(c: &Ctx, r: &Http) -> Result<Response> {
                     "<article class=\"single\"><h1>{}</h1>{}{}</article>",
                     esc(&p.title),
                     media::display(c, &p)?,
-                    posts::render(&p.excerpt)
+                    crate::smilies::display(c, posts::render(&p.excerpt))?
                 ),
             );
         }

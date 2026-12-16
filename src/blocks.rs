@@ -647,6 +647,14 @@ pub(crate) fn requested_content(
     input: &Data,
     placements: Option<&mut conversation::Slots>,
 ) -> Result<String> {
+    crate::smilies::display(c, raw_content(c, p, input, placements)?)
+}
+fn raw_content(
+    c: &Ctx,
+    p: &Post,
+    input: &Data,
+    placements: Option<&mut conversation::Slots>,
+) -> Result<String> {
     if !p.content.contains("wp:") {
         let mut remaining = crate::extensions::shortcode::LIMIT;
         let source = crate::extensions::shortcode::expand(c, p, &p.content, &mut remaining)?;
@@ -719,7 +727,7 @@ pub fn route(c: &Ctx, r: &Http, endpoint: &str, parts: &[&str]) -> Result<Respon
             let mut render = Renderer::new(c);
             render.dynamic(kind, &attributes, &[], &post, None, 0)?;
             Ok(ok(
-                json!({"rendered":render.forms.finish(posts::render(&render.out))}),
+                json!({"rendered":crate::smilies::display(c,render.forms.finish(posts::render(&render.out)))?}),
             ))
         }
         _ => Err(Fault::not_found()),

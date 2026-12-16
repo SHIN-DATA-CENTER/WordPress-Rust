@@ -336,6 +336,10 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
         }
         "/wp-login.php" => crate::accounts::login(&c, &r),
         "/favicon.ico" if r.read() => media::branding::favicon(&c),
+        "/wp-includes/images/smilies/mrgreen.png" if r.read() => Ok(content(
+            "image/png",
+            include_bytes!("../wp-includes/images/smilies/mrgreen.png").as_slice(),
+        )),
         "/wp-includes/images/w-logo-gray-white-bg.png" if r.read() => Ok(content(
             "image/png",
             include_bytes!("../wp-includes/images/w-logo-gray-white-bg.png").as_slice(),

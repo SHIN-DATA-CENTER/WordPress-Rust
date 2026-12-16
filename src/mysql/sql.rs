@@ -100,6 +100,8 @@ const OPTIONS: &[&str] = &[
     "posts_per_page",
     "posts_per_rss",
     "rss_use_excerpt",
+    "use_smilies",
+    "default_post_format",
     "default_category",
     "show_on_front",
     "page_on_front",

@@ -1,4 +1,5 @@
 mod filters;
+pub(crate) mod formats;
 mod hierarchy;
 pub(crate) mod sections;
 use crate::{
@@ -214,7 +215,7 @@ impl Post {
         let summary = if locked || !select.field("excerpt") {
             String::new()
         } else {
-            self.summary()
+            crate::smilies::display(c, self.summary())?
         };
         let route = endpoint(&self.kind);
         let api = format!("{}/wp-json/wp/v2", c.base);
@@ -726,7 +727,9 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
             actor.require(Role::Editor)?;
         }
         p.sticky = sticky;
-        p.format = d.only("format", FORMATS, &p.format)?;
+        if d.has("format") {
+            p.format = d.only("format", FORMATS, &p.format)?;
+        }
     }
     if matches!(kind, "page" | "attachment") {
         p.parent = d.number(
@@ -825,6 +828,9 @@ pub fn save(c: &Ctx, kind: &str, id: Option<i64>, d: &Data) -> Result<Post> {
     c.db.execute("UPDATE wp_posts SET post_author=?,post_name=?,post_status=?,post_title=?,post_content=?,post_excerpt=?,post_date=?,post_modified=CURRENT_TIMESTAMP,post_parent=?,menu_order=?,comment_status=?,ping_status=?,featured_media=?,sticky=?,template=?,post_format=?,guid=?,version=?,before_trash=NULL WHERE ID=?",
         params![p.author,p.slug,p.status,p.title,p.content,p.excerpt,p.date,p.parent,p.menu_order,p.comments,p.pings,p.featured,p.sticky,p.template,p.format,p.guid,p.version+1,p.id])?;
     if kind == "post" {
+        if d.has("format") && !c.registry.taxonomies.contains_key("post_format") {
+            formats::assign(c.db, p.id, &p.format)?;
+        }
         for (key, tax) in [("categories", "category"), ("tags", "post_tag")] {
             if d.has(key) || id.is_none() {
                 let mut ids = d.ids(key)?;

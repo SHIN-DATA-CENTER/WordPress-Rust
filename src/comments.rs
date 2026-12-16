@@ -97,7 +97,7 @@ impl Comment {
             "id":self.id,"post":self.post,"parent":parent,
             "author":self.user,"author_name":self.name,"author_url":self.url,
             "date":c.clock.zone.local_iso(&self.date)?,"date_gmt":iso(&self.date),
-            "content":{"rendered":posts::render(&self.content)},
+            "content":{"rendered":crate::smilies::display(c,posts::render(&self.content))?},
             "link":url,"status":self.status,"type":self.kind,"meta":{},
             "_links":{"self":[{"href":format!("{root}/{}",self.id)}],"collection":[{"href":root}]}
         });

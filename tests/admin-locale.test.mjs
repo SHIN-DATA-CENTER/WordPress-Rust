@@ -6,6 +6,7 @@ import { Script } from 'node:vm';
 
 const script = new Script(readFileSync(new URL('../assets/admin.js', import.meta.url),'utf8'));
 const catalog = {
+  'Default post format':'既定の投稿フォーマット','Emoticons':'顔文字',
   Settings:'一般設定', 'Site language':'サイトの言語', 'Settings saved.':'設定を保存しました。',
   'Who may comment':'コメントできるユーザー','Logged-in users only':'ログイン済みのユーザーのみ',
   'Save changes':'変更を保存', 'Sidebar pattern ID':'サイドバーのパターン ID', 'No sidebar':'サイドバーなし'
@@ -48,6 +49,8 @@ async function settings(lang, next, ok=true) {
 test('renders selected language aside from untranslated fallback and saved field values',async()=>{
   const {panel,notice,writes,save,location}=await settings('ja','ja');
   assert.match(panel.innerHTML,/<h1>一般設定<\/h1>/);
+  assert.match(panel.innerHTML,/<label>既定の投稿フォーマット<select name="default_post_format">/);
+  assert.match(panel.innerHTML,/<label>顔文字<select name="use_smilies">/);
   assert.match(panel.innerHTML,/<label>サイトの言語<select name="language">/);
   assert.match(panel.innerHTML,/<option value="ja" selected>日本語/);
   assert.match(panel.innerHTML,/<label>Site title<input/);

@@ -81,6 +81,14 @@ Review **report.json**, the escaped and non-interactive **report.html**, and bot
 - Media: original URLs for public uploads attributed to that ID only. No bytes, private media or pending originals. Unattributed, guest, historic, reassigned, plugin and out-of-band records require a separate authorized review.
 - Limit: 10,000 grouped entries including summary/profile or 4 MiB of field values; larger reports fail without a partial export. Each `WP_SITE` is separate.
 
+## Writing settings
+
+**Settings** → **Default post format** preselects one of the ten [core post formats](../wp-includes/post-formats.php) in **new** editor posts. Editing existing posts retains the saved choice. Direct REST creation without a `format` remains standard. The settings field is `default_post_format`, where `"0"` means standard. Explicit changes maintain the `post_format` term relationship as well as the scalar, including a reset to standard. WXR export reconstructs a missing relation from the previous native scalar. Unknown imported format terms are not interpreted as native controls.
+
+**Emoticons** is the `use_smilies` boolean, enabled by default. Rendered article text, excerpts, comments, feeds and attachment captions honor the [bundled core map](../wp-includes/functions.php) of 43 tokens. Boundaries are spaces, tabs, newlines, nonbreaking spaces or tag boundaries; normal words, HTML attributes, code, preformatted text and raw editor content are unchanged. The `:mrgreen:` image comes from this site; at most 4,096 such images are expanded in one pass. No emoji CDN, PHP filters or arbitrary images are loaded. SQL `--settings` recognizes both options.
+
+`OPTIONS /wp-json/wp/v2/settings` describes fields and write arguments without exposing site values. The same schema appears in the route index with `context=help`. Reading and updating values still requires an administrator. `_fields` works on both reads and updates.
+
 ## HTTP and REST
 
 See [REST client examples](REST.md) for discovery, filters, paging, linked resources, search, envelopes and method overrides.

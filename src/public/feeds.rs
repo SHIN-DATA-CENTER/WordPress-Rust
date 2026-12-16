@@ -206,7 +206,7 @@ impl Item {
             url: xml(&url),
             guid: xml(if p.guid.is_empty() { &url } else { &p.guid }),
             author: xml(&author),
-            summary: xml(&p.summary()),
+            summary: xml(&crate::smilies::display(c, p.summary())?),
             body,
             published: p.date,
             modified: p.modified,
@@ -224,7 +224,7 @@ impl Item {
             return Err(Fault::not_found());
         }
         let url = xml(&format!("{}#comment-{}", parent.link(c)?, row.id));
-        let rendered = xml(&posts::render(&row.content));
+        let rendered = xml(&crate::smilies::display(c, posts::render(&row.content))?);
         Ok(Self {
             title: xml(&format!("Comment on {} by {}", parent.title, row.name)),
             author: xml(&row.name),
