@@ -1,6 +1,7 @@
 //! WordPress eXtended RSS 1.2 interchange.
 //! Read-only inputs, explicit transactions, no PHP evaluation or network fetching.
 mod bundle;
+pub mod discussion;
 mod links;
 mod menus;
 use crate::{
@@ -207,7 +208,29 @@ struct Import<'a> {
     new_posts: Vec<i64>,
     links: links::Links,
 }
-impl Import<'_> {
+impl<'a> Import<'a> {
+    fn from_source(
+        db: &'a Connection,
+        base: &'a str,
+        source: String,
+        source_zone: crate::clock::Zone,
+    ) -> Result<Self> {
+        let links = links::Links::new(&source)?;
+        Ok(Self {
+            db,
+            base,
+            source,
+            source_zone,
+            links,
+            registry: crate::extensions::Registry::load(db)?,
+            uploads: None,
+            manifest: None,
+            report: Report::default(),
+            authors: HashMap::new(),
+            by_author_id: HashMap::new(),
+            new_posts: vec![],
+        })
+    }
     fn mapped(&self, kind: &str, external: &str) -> Result<Option<i64>> {
         let map = self
             .db
@@ -904,9 +927,15 @@ pub(crate) fn redirect_input(text: &str) -> Result<crate::legacy_links::Input> {
             return Err(Fault::bad("Missing, oversized or repeated WXR post ID."));
         }
         if children(item, None, "link").count() > 1
-            || ["post_id", "post_type", "status", "post_password"]
-                .iter()
-                .any(|key| children(item, Some(WP), key).count() > 1)
+            || [
+                "post_id",
+                "post_type",
+                "post_name",
+                "status",
+                "post_password",
+            ]
+            .iter()
+            .any(|key| children(item, Some(WP), key).count() > 1)
         {
             return Err(Fault::bad("Ambiguous WXR fields in redirect input."));
         }
@@ -920,6 +949,10 @@ pub(crate) fn redirect_input(text: &str) -> Result<crate::legacy_links::Input> {
             kind,
             public,
             link: value(item, None, "link"),
+            slug: field(item, "post_name"),
+            old_slugs: raw_meta(item, "postmeta")
+                .filter_map(|(key, value)| (key == "_wp_old_slug").then_some(value))
+                .collect(),
         });
     }
     Ok(Input { source, items })
@@ -971,23 +1004,14 @@ pub(crate) fn import_in_transaction(
     if local.as_ref().is_some_and(|p| !p.is_dir()) {
         return Err(Fault::bad("Expected a directory for local media."));
     }
-    let links = links::Links::new(&source)?;
     let mut state = Import {
-        db,
-        source_zone,
-        registry: crate::extensions::Registry::load(db)?,
-        base,
-        source,
         uploads: local.as_deref(),
         manifest,
         report: Report {
             dry_run,
             ..Default::default()
         },
-        authors: HashMap::new(),
-        by_author_id: HashMap::new(),
-        new_posts: vec![],
-        links,
+        ..Import::from_source(db, base, source, source_zone)?
     };
     state.begin(channel)?;
     let mut seen = HashSet::new();

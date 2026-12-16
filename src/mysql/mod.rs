@@ -620,6 +620,27 @@ fn source_options<'a>(
     }
     Ok((opts, source))
 }
+pub(crate) fn discussion_input(
+    sql: &str,
+    prefix: &str,
+    source_url: Option<&str>,
+) -> Result<(String, Option<crate::clock::Zone>)> {
+    let dump = sql::read(sql, prefix)?;
+    let (opts, source) = source_options(&dump, source_url)?;
+    let posts = keyed(dump.rows("posts"), "id")?;
+    for row in dump.rows("comments") {
+        let post = posts
+            .get(&row.id("comment_post_id")?)
+            .filter(|p| p.text("post_type") != "revision" && !transient(p));
+        if post.is_none() {
+            return Err(Fault::bad(
+                "Include matching non-transient source posts for every SQL comment.",
+            ));
+        }
+    }
+    let xml = to_wxr(&dump, source, &opts, &mut Report::default(), false)?;
+    Ok((xml, source_zone(&opts)?))
+}
 pub(crate) fn redirect_input(
     sql: &str,
     prefix: &str,

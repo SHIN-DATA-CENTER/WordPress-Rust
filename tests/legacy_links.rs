@@ -286,3 +286,96 @@ async fn existing_pages_paginated_posts_and_new_canonical_paths_win() {
     assert!(!run(&s, &malformed, &[]).status.success());
     assert!(!run(&s, &xml, &["--source-url", OLD]).status.success());
 }
+
+fn prior(id: i64, slug: &str, path: &str, history: &[&str]) -> String {
+    let fields=history.iter().map(|old|format!("<wp:postmeta><wp:meta_key>_wp_old_slug</wp:meta_key><wp:meta_value>{old}</wp:meta_value></wp:postmeta>")).collect::<String>();
+    item(id, slug, path).replace("</item>", &(fields + "</item>"))
+}
+#[tokio::test]
+async fn historic_names_are_a_separate_checked_plan_and_ordinary_redirects_survive_removal() {
+    let s = Site::new(false);
+    let xml = doc(&prior(
+        1,
+        "current",
+        "2022/05/current/",
+        &["former", "%E6%97%A7%E5%90%8D", "former", "current"],
+    ));
+    import(&s, &xml);
+    let normal = ok(&s, &xml, &[]);
+    assert_eq!(normal["paths"].as_array().unwrap().len(), 1);
+    let older = ok(&s, &xml, &["--old-slugs"]);
+    assert_eq!(older["old_slugs"], true);
+    assert_eq!(older["paths"].as_array().unwrap().len(), 2, "{older}");
+    assert_eq!(older["paths"][0]["path"], "2022/05/former");
+    assert_eq!(older["paths"][1]["path"], "2022/05/旧名");
+    assert_eq!(older["skipped"]["repeated_slug"], 2);
+    assert!(!run(&s, &xml, &["--apply", digest(&older)]).status.success());
+    assert!(
+        !run(&s, &xml, &["--old-slugs", "--apply", digest(&normal)])
+            .status
+            .success()
+    );
+    s.visit("/2022/05/former/").await.expect(404);
+    assert_eq!(
+        ok(&s, &xml, &["--old-slugs", "--apply", digest(&older)])["changed"],
+        2
+    );
+    for path in ["/2022/05/former/", "/2022/05/%E6%97%A7%E5%90%8D/"] {
+        assert_eq!(
+            s.visit(path).await.expect(301).headers["location"],
+            format!("{BASE}/current/")
+        );
+    }
+    s.visit("/2022/05/current/").await.expect(404);
+    ok(&s, &xml, &["--apply", digest(&normal)]);
+    let remove = ok(&s, &xml, &["--old-slugs", "--remove"]);
+    ok(
+        &s,
+        &xml,
+        &["--old-slugs", "--remove", "--apply", digest(&remove)],
+    );
+    s.visit("/2022/05/former/").await.expect(404);
+    s.visit("/2022/05/current/").await.expect(301);
+}
+#[test]
+fn imported_history_must_match_and_cannot_claim_nested_or_nonpublic_source_paths() {
+    let s = Site::new(false);
+    let xml = doc(&(prior(
+        5,
+        "story",
+        "story/",
+        &["common", "taken", "wp-admin", "safe", "bad%2Fpart"],
+    ) + &prior(6, "other", "other/", &["common"])
+        + &prior(7, "another", "taken/", &["not-the-slug"])
+        + &prior(8, "page", "page/", &["excluded-page"]).replace(">post<", ">page<")
+        + &prior(9, "hidden", "hidden/", &["secret-name"]).replace(">publish<", ">private<")));
+    import(&s, &xml);
+    let plan = ok(&s, &xml, &["--old-slugs"]);
+    assert_eq!(plan["paths"].as_array().unwrap().len(), 1, "{plan}");
+    assert_eq!(plan["paths"][0]["path"], "safe");
+    assert_eq!(plan["skipped"]["ambiguous"], 2);
+    assert_eq!(plan["skipped"]["collision"], 1);
+    assert_eq!(plan["skipped"]["reserved"], 1);
+    assert_eq!(plan["skipped"]["non_slug_link"], 1);
+    assert_eq!(plan["skipped"]["outside_or_invalid"], 1);
+    assert_eq!(plan["skipped"]["nonpublic_or_unsupported"], 2);
+    assert!(!plan.to_string().contains("secret-name"));
+    let mismatch = ok(
+        &s,
+        &xml.replace(">safe<", ">not-imported<"),
+        &["--old-slugs"],
+    );
+    assert_eq!(mismatch["skipped"]["missing_history"], 1);
+    assert!(mismatch["paths"].as_array().unwrap().is_empty());
+    s.db()
+        .execute(
+            "DELETE FROM wp_postmeta WHERE meta_key='_wp_old_slug' AND meta_value='safe'",
+            [],
+        )
+        .unwrap();
+    assert!(
+        !run(&s, &xml, &["--old-slugs", "--apply", digest(&plan)])
+            .status
+            .success()
+    );
+}

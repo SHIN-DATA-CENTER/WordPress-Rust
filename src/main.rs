@@ -17,7 +17,8 @@ Offline: version | package-runtime NEW_DIR | verify-runtime DIR
 Themes: theme convert SOURCE [NEW_DIRECTORY] [--starter-patterns] [--starter-images] [--dry-run] | theme images SLUG SOURCE --author ADMIN_ID [--dry-run | --apply PLAN_SHA256] | theme review FILE | theme install FILE [--expect-revision SHA256] [--replace] | theme activate SLUG [--expect-revision SHA256] | theme history SLUG | theme rollback SLUG [--expect-revision SHA256 --restore-revision SHA256]
 Authors: user imported-authors SOURCE_URL | user reassign-import SOURCE_URL FROM_ID TO_ID [--include-nonpublic] [--dry-run | --apply PLAN_SHA256]
 Inventory: plugin-inventory wxr FILE | plugin-inventory mysql FILE [--prefix wp_]
-Old paths: import-redirects wxr|mysql FILE [--prefix wp_] [--source-url URL] [--remove] [--dry-run | --apply PLAN_SHA256]
+Later replies: import-comments wxr|mysql FILE [--prefix wp_] [--source-url URL] [--dry-run | --apply PLAN_SHA256]
+Old paths: import-redirects wxr|mysql FILE [--prefix wp_] [--source-url URL] [--old-slugs] [--remove] [--dry-run | --apply PLAN_SHA256]
 Widget drafts: import-widgets FILE --author ADMIN_ID [--prefix wp_] [--dry-run | --apply SHA256 [--allow-partial]]
 wordpress-rust reconcile-attachments DIR [--prepare SOURCE_URL | --dry-run | --apply MANIFEST_SHA256]
 Configuration: WP_DATA_DIR (var), WP_LISTEN (127.0.0.1:8787), WP_ORIGIN (http://127.0.0.1:8787).
@@ -252,6 +253,11 @@ async fn execute() -> Result<()> {
             wordpress_rust::wxr::export_file(&db::open(&path, false)?, &url, Path::new(&out))?;
             println!("WXR 1.2 exported (content only, not a database backup).");
         }
+        "import-comments" => wordpress_rust::wxr::discussion::command(
+            &db::open(&path, false)?,
+            &url,
+            &args.collect::<Vec<_>>(),
+        )?,
         "import-redirects" => wordpress_rust::legacy_links::command(
             &db::open(&path, false)?,
             &url,

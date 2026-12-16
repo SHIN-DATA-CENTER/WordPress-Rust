@@ -23,6 +23,8 @@ pub(crate) struct Entry {
     pub kind: String,
     pub link: String,
     pub public: bool,
+    pub slug: String,
+    pub old_slugs: Vec<String>,
 }
 pub(crate) struct Input {
     pub source: String,
@@ -40,6 +42,9 @@ struct Skipped {
     already_served: usize,
     collision: usize,
     not_registered: usize,
+    non_slug_link: usize,
+    repeated_slug: usize,
+    missing_history: usize,
 }
 #[derive(Serialize)]
 struct Alias {
@@ -57,6 +62,7 @@ struct Plan<'a> {
     site: &'a str,
     format: &'a str,
     input_sha256: String,
+    old_slugs: bool,
     skipped: Skipped,
     paths: Vec<Alias>,
 }
@@ -182,12 +188,89 @@ pub(crate) fn resolve(c: &Ctx, path: &str) -> Result<Option<String>> {
     destination(c, &p)
 }
 
+/// Historical slugs are untrusted source data, never free-form routes. The
+/// source link must already terminate in this exact current post_name. A
+/// historical post_name may replace only that one validated path component.
+fn leaf(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.len() > 768 {
+        return None;
+    }
+    let part = percent_decode_str(raw).decode_utf8().ok()?;
+    part.chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+        .then(|| part.into_owned())
+}
+type Groups<'a> = BTreeMap<String, Vec<(&'a Entry, Option<&'a str>)>>;
+fn historical<'a>(input: &'a Input, skipped: &mut Skipped) -> Result<Groups<'a>> {
+    let mut groups = Groups::new();
+    // Never steal a path that the same export assigns to another item,
+    // including one withheld from the public redirects report.
+    let claimed: std::collections::BTreeSet<_> = input
+        .items
+        .iter()
+        .filter_map(|item| path_under(&input.source, &item.link))
+        .collect();
+    let mut total = 0usize;
+    for entry in &input.items {
+        let count = entry.old_slugs.len();
+        if count == 0 {
+            continue;
+        }
+        total += count;
+        if count > 64 || total > 5000 {
+            return Err(Fault::bad(
+                "Review at most 64 old slugs per post, 5,000 per file.",
+            ));
+        }
+        if !entry.public || entry.kind != "post" {
+            skipped.nonpublic_or_unsupported += count;
+            continue;
+        }
+        let Some(current) = path_under(&input.source, &entry.link) else {
+            skipped.outside_or_invalid += count;
+            continue;
+        };
+        let (prefix, name) = current.rsplit_once('/').unwrap_or(("", &current));
+        if leaf(&entry.slug).as_deref() != Some(name) || name.chars().all(|c| c.is_ascii_digit()) {
+            skipped.non_slug_link += count;
+            continue;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for prior in &entry.old_slugs {
+            let Some(old) = leaf(prior) else {
+                skipped.outside_or_invalid += 1;
+                continue;
+            };
+            if old == name || !seen.insert(old.clone()) {
+                skipped.repeated_slug += 1;
+                continue;
+            }
+            let path = if prefix.is_empty() {
+                old
+            } else {
+                format!("{prefix}/{old}")
+            };
+            if path.len() > 4096 {
+                skipped.outside_or_invalid += 1;
+                continue;
+            }
+            if claimed.contains(&path) {
+                skipped.collision += 1;
+                continue;
+            }
+            groups.entry(path).or_default().push((entry, Some(prior)));
+        }
+    }
+    Ok(groups)
+}
+
 fn plan<'a>(
     c: &'a Ctx,
     input: &'a Input,
     format: &'a str,
     input_sha256: String,
     remove: bool,
+    old_slugs: bool,
 ) -> Result<Plan<'a>> {
     if !has_table(c.db, "wxr_objects")?
         || !c.db.query_row(
@@ -206,19 +289,25 @@ fn plan<'a>(
         site: &c.base,
         format,
         input_sha256,
+        old_slugs,
         skipped: Skipped::default(),
         paths: vec![],
     };
     let bases = terms::bases::reserved_roots(c.db)?;
     let known = has_table(c.db, "migration_redirects")?;
-    let mut groups = BTreeMap::<String, Vec<&Entry>>::new();
-    for entry in &input.items {
-        match path_under(&input.source, &entry.link) {
-            Some(path) => groups.entry(path).or_default().push(entry),
-            None if !entry.public => plan.skipped.nonpublic_or_unsupported += 1,
-            None => plan.skipped.outside_or_invalid += 1,
+    let groups = if old_slugs {
+        historical(input, &mut plan.skipped)?
+    } else {
+        let mut groups = Groups::new();
+        for entry in &input.items {
+            match path_under(&input.source, &entry.link) {
+                Some(path) => groups.entry(path).or_default().push((entry, None)),
+                None if !entry.public => plan.skipped.nonpublic_or_unsupported += 1,
+                None => plan.skipped.outside_or_invalid += 1,
+            }
         }
-    }
+        groups
+    };
     let mut mapping = c.db.prepare(
         "SELECT local_id FROM wxr_objects WHERE source=? AND kind='post' AND external_id=?",
     )?;
@@ -227,7 +316,7 @@ fn plan<'a>(
             plan.skipped.ambiguous += group.len();
             continue;
         }
-        let entry = group[0];
+        let (entry, history) = group[0];
         if !entry.public {
             plan.skipped.nonpublic_or_unsupported += 1;
             continue;
@@ -269,6 +358,12 @@ fn plan<'a>(
         )? {
             plan.skipped.unavailable += 1;
             continue;
+        }
+        if !remove && let Some(old)=history && !c.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM wp_postmeta WHERE post_id=? AND meta_key='_wp_old_slug' AND meta_value=?)",
+            params![local_id,old],|r|r.get::<_,bool>(0))?{
+            plan.skipped.missing_history+=1;
+            continue
         }
         let post = posts::link_preview(c.db, local_id)?;
         let current_url = if remove {
@@ -344,13 +439,13 @@ fn apply(c: &Ctx, plan: &Plan, remove: bool) -> Result<usize> {
 }
 
 pub fn command(db: &Connection, base: &str, root: &Path, args: &[String]) -> Result<()> {
-    let usage = "Use import-redirects wxr|mysql FILE [--prefix wp_] [--source-url URL] [--remove] [--dry-run | --apply PLAN_SHA256].";
+    let usage = "Use import-redirects wxr|mysql FILE [--prefix wp_] [--source-url URL] [--old-slugs] [--remove] [--dry-run | --apply PLAN_SHA256].";
     let [format, input_file, flags @ ..] = args else {
         return Err(Fault::bad(usage));
     };
     let mut iter = flags.iter().map(String::as_str);
     let (mut prefix, mut source_url, mut approved) = (None, None, None);
-    let (mut remove, mut dry) = (false, false);
+    let (mut remove, mut dry, mut old_slugs) = (false, false, false);
     while let Some(flag) = iter.next() {
         match flag {
             "--prefix" if format == "mysql" && prefix.is_none() => {
@@ -364,6 +459,7 @@ pub fn command(db: &Connection, base: &str, root: &Path, args: &[String]) -> Res
             }
             "--dry-run" if !dry && approved.is_none() => dry = true,
             "--remove" if !remove => remove = true,
+            "--old-slugs" if !old_slugs => old_slugs = true,
             _ => return Err(Fault::bad(usage)),
         }
     }
@@ -414,7 +510,7 @@ pub fn command(db: &Connection, base: &str, root: &Path, args: &[String]) -> Res
         registry: Registry::load(&tx)?,
         clock: Clock::load(&tx)?,
     };
-    let plan = plan(&c, &input, format, input_sha256, remove)?;
+    let plan = plan(&c, &input, format, input_sha256, remove, old_slugs)?;
     let plan_sha256 = auth::digest(&serde_json::to_string(&plan).map_err(Fault::internal)?);
     let changed = match approved {
         Some(approval) if approval == plan_sha256 => apply(&c, &plan, remove)?,

@@ -61,6 +61,12 @@ and [the pinned source](../wp-includes/link-template.php).
   ID collisions, local/GMT date boundaries, conflicting targets, public
   HTTP rendering with synthetic rows.
 
+A repeated normal import intentionally leaves already mapped posts alone. To bring over
+later comments without replacing posts or moderation decisions, use a new export
+including the corresponding post rows, and the [reviewed comments pass](MIGRATION.md#later-comments).
+Use the original prefix and source URL. For local times this pass prefers the source
+SQL time zone. A missing post row, revision-only parent or transient parent is rejected.
+
 ## Procedure
 
 1. Choose a protected, empty `WP_DATA_DIR`, initialize with `WP_EMPTY=1` and your own admin credentials. Set `WP_ORIGIN` to the intended local review URL. Stop other writers, and make a separately protected backup.

@@ -22,7 +22,7 @@ wordpress-rust check
 wordpress-rust export new-site.xml
 ```
 
-- `--uploads` is optional. It is the **local copy of wp-content/uploads**, not its parent. Use the same files in the dry run and actual import. Check every counter in the report before applying the import. Dry run performs the work in a transaction and explicitly rolls it back. Errors abort the transaction. Re-importing an existing source URL + post ID skips that record deliberately; it does not refresh old content or backfill an attachment skipped earlier. To retry with different media, restart from the clean backup or a fresh site.
+- `--uploads` is optional. It is the **local copy of wp-content/uploads**, not its parent. Use the same files in the dry run and actual import. Check every counter in the report before applying the import. Dry run performs the work in a transaction and explicitly rolls it back. Errors abort the transaction. Re-importing an existing source URL + post ID skips that record deliberately; it does not refresh old content or backfill an attachment skipped earlier. For missing originals, review [attachment reconciliation](#recover-missing-originals). To import later replies, review [the comments pass](#later-comments). For a different full import, restart from the clean backup or a fresh site.
 - Posts retain the original numeric ID if free; relationships, comment parent IDs, featured images and taxonomy links are remapped. The source GUID and UTC timestamps are retained when available. Pages are assigned their final slugs only after parent IDs have been mapped, even for out-of-order items. Identical child names in different branches keep their URLs; see the [acceptance tests](MIGRATION-ACCEPTANCE.md). Slugs may change for sibling collisions, shared root names, reserved routes, or normalization; aliases and links inside arbitrary metadata are not automatically rewritten. Complete serialized values are preserved as opaque strings, not executable PHP objects.
 - Authors become non-signing-in subscriber identities, never merged with existing logins. WXR does not carry authentication credentials. Link accounts only after verifying identity. Unknown post types, password-protected posts and incomplete attachments are quarantined as **private**. Original cleartext post passwords are not imported.
 - Attached local JPEG, PNG, WebP and GIF files are decoded and re-encoded. Selected audio, video and PDF files are copied after signature checks; see [public media handling](OPERATIONS.md). See [which URLs are updated](#which-urls-are-updated) for the supported references. The importer does not fetch external media or PHP resources. Check responsive image sizes, links, non-image attachments, permissions and local paths separately. No media bytes are included in WXR export; it is **not** a database or media backup.
@@ -43,6 +43,22 @@ These PHP-free screens mirror the workflow of WordPress's [Tools > Import](https
 4. **Tools → Export** (`/wp-admin/export.php`) downloads `wordpress-export.xml` only after acknowledgement and fresh password confirmation. It uses the same [all-content WXR subset](https://developer.wordpress.org/reference/functions/export_wp/) as the CLI, not upstream category/date/author filters. Treat it as **private**: content, custom fields, author and comment data may be sensitive. It is not a site or media backup; use `export-bundle` for supported public originals.
 
 The two POST operations require an interactive administrator cookie, the header nonce and JSON; application passwords are not supported. Only a temporary handle and digests are kept in a bounded process-local review queue (128 previews total). The XML is resubmitted for apply, not saved in a staging file. For multiple instances use sticky routing for preview and apply or use the offline CLI. Keep the admin origin on HTTPS outside loopback. Do not log request bodies, downloads or credentials.
+
+## Later comments
+
+Normal re-imports skip mapped posts, including replies that arrived since the first snapshot. To catch up without replacing content, use a newer **offline export from the same source** on a backed-up local copy. Keep the original site selection, `WP_ORIGIN`, `WP_DATA_DIR` and (for SQL) prefix/source URL. Do not mix exports from different sites. Stop writers during the review. A dry run is the default.
+
+```text
+wordpress-rust import-comments wxr newer.xml --dry-run
+wordpress-rust import-comments mysql newer.sql --prefix wp_ --dry-run
+```
+
+1. Pick **one** format. Verify the source, site, target, source zone, local exclusions, omitted URLs and `to_moderate`. Keep exports and backups private. A dry run executes the full insert and mapping path then rolls back. Reports omit comment text, identities, email and metadata values. Rerun the same command replacing `--dry-run` with `--apply PLAN_SHA256` only after reviewing the plan. If any input, mapping or bound post version changes, start over from a fresh dry run. SHA-256 identifies the plan; it is not a signature or permission check.
+2. In **Comments**, review the new queue, including any source-approved entries. New regular comments always start **on hold**; only local moderators can publish them via the usual controls. Check parent visibility before approving children. This does not run mail, callbacks, or PHP, merge account IDs, or grant anyone a login. Original author fields (including email), moderation text and retained metadata are stored locally. Unsafe or overlong author URLs are omitted; IP and user agent are not imported. New source flags never change existing local moderation or restore deleted rows.
+3. Only mapped, published, unprotected posts and pages that also match the original type and GUID are eligible. Include explicit blank `post_password` fields for public posts. The same default GUID as the primary import is used if absent. No numeric-ID guessing. Comments on unmatched/private content, trackbacks, pingbacks, spam, trash, other types/statuses and descendants of excluded parents are not imported. Parent order within an export is irrelevant. An earlier mapped parent can be omitted. A missing parent, cross-post chain, duplicate ID, cycle or chain beyond 64 new reply edges aborts the batch. Provide valid source dates: GMT is preferred; otherwise SQL uses the dump zone when present and WXR uses the destination zone. Set this correctly first.
+4. This is not bidirectional sync. It never overwrites posts or local comments. It remaps recognized public links present in the supplied snapshot, not arbitrary plugin data. Input caps: 64 MiB, 10,000 items and 25,000 comments. SQL is parsed as data, not executed. Re-run the dry run after success to confirm `to_moderate: 0`. A subsequent local deletion is treated as a tombstone. Restore the pre-import backup to undo the operation.
+
+Field references: [WordPress comment records](https://developer.wordpress.org/reference/functions/wp_insert_comment/) and [moderation statuses](https://developer.wordpress.org/reference/functions/wp_set_comment_status/). Holding every new reply is a deliberate local policy, not the default behavior of a general WordPress import.
 
 ## Reassign reviewed bylines
 
@@ -164,6 +180,38 @@ wordpress-rust import-redirects mysql dump.sql --prefix wp_ --apply PLAN_SHA256
   does not delete content or local edit history. It cannot evict an already
   cached 301 from a browser or intermediary. Native DB backups preserve
   these mappings; WXR content exports do not.
+
+### Recover historical post names
+
+The normal plan covers only the paths currently exported by WordPress. A separate
+`--old-slugs` plan checks earlier names retained by
+[WordPress](https://developer.wordpress.org/reference/functions/wp_check_for_changed_slugs/).
+Use this **instead of** the normal mode for historical names only; it neither
+adds nor removes current source paths. Use the same source file and selection.
+
+```sh
+wordpress-rust import-redirects wxr export.xml --old-slugs --dry-run
+wordpress-rust import-redirects mysql dump.sql --prefix wp_ --old-slugs --dry-run
+```
+
+For each public non-password post, the decoded final component of its public
+source URL must equal its nonnumeric `post_name`. The CLI tries substituting
+one simple `_wp_old_slug` at a time while retaining the same directory.
+The exact historical value must also be present in the imported local post’s
+metadata. A source URL already claimed by another record, two histories
+claiming the same path, local canonical pages and reserved routes all win
+over the proposal. No page, guessed date, taxonomy, attachment, arbitrary
+suffix, feed or external host is inferred. Exclusion counters include
+`non_slug_link`, `repeated_slug` and `missing_history`. Limit 64 historical
+values per post, 5,000 per input; URL and file limits above still apply.
+
+Review the paths as **candidates**, not proof that those exact URLs were used.
+To accept, replace `--dry-run` with `--apply PLAN_SHA256`. To reverse this
+subset alone add `--remove` and review a fresh plan first. As with the
+[core redirect](https://developer.wordpress.org/reference/functions/wp_old_slug_redirect/),
+a present-day route takes precedence, and an eligible old path returns a 301
+to the current local article. Unlike WordPress's general lookup this pass is
+explicitly bounded to reviewed, stored paths.
 
 Regression coverage: `cargo test --test legacy_links --test source_permalinks`
 uses local synthetic WXR and SQL, the real CLI, a restarted router, canonical

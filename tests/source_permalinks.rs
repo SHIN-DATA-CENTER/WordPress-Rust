@@ -150,7 +150,8 @@ fn no_implicit_opt_in_no_partial_urls_or_fallback_to_a_login_or_gmt_date() {
 #[tokio::test]
 async fn old_sql_inbound_path_can_be_reviewed_even_when_body_rewrites_were_not_requested() {
     let s = Site::new(false);
-    let input = fixture().replace("wp_", "sample_");
+    let input = fixture().replace("wp_", "sample_")
+        + "\nINSERT INTO sample_postmeta VALUES (500,1,'_wp_old_slug','former-story');\n";
     let file = s.temp.path().join("legacy.sql");
     std::fs::write(&file, &input).unwrap();
     let opts = Options {
@@ -178,6 +179,22 @@ async fn old_sql_inbound_path_can_be_reviewed_even_when_body_rewrites_were_not_r
         );
         serde_json::from_slice::<Value>(&out.stdout).unwrap()
     };
+    let historic = run(&["--old-slugs", "--dry-run"]);
+    let prior = PATH.replace("/story/", "/former-story/");
+    assert_eq!(
+        historic["paths"][0]["path"],
+        prior.trim_end_matches('/'),
+        "{historic}"
+    );
+    run(&[
+        "--old-slugs",
+        "--apply",
+        historic["plan_sha256"].as_str().unwrap(),
+    ]);
+    assert_eq!(
+        s.visit(&format!("/{prior}")).await.expect(301).headers["location"],
+        format!("{BASE}/story/")
+    );
     let plan = run(&["--dry-run"]);
     assert_eq!(plan["paths"].as_array().unwrap().len(), 1, "{plan}");
     assert_eq!(plan["paths"][0]["path"], PATH.trim_matches('/'));
