@@ -14,6 +14,7 @@ use wordpress_rust::{
 
 const HELP: &str = "wordpress-rust [serve|install|site-list|network SUBCOMMAND|cron|check|site-health [--strict]|upgrade-db NEW_BACKUP_FILE|user SUBCOMMAND|plugin SUBCOMMAND|theme SUBCOMMAND|backup TARGET|export FILE|export-bundle NEW_DIR|verify-bundle DIR|import-bundle DIR [--dry-run]|import-mysql FILE [--prefix wp_] [--source-url URL] [--source-permalinks] [--uploads DIR] [--settings] [--dry-run]|import FILE [--dry-run] [--uploads DIR]|help]
 Offline: version | package-runtime NEW_DIR | verify-runtime DIR
+Network drill: network restore BACKUP_DIR NEW_CONTAINER [--dry-run | --apply PLAN_SHA256]
 Recovery: verify-backup FILE [--expect SHA256] | restore-backup FILE NEW_DATA_DIR [--dry-run | --apply PLAN_SHA256]
 Themes: theme convert SOURCE [NEW_DIRECTORY] [--starter-patterns] [--starter-images] [--dry-run] | theme images SLUG SOURCE --author ADMIN_ID [--dry-run | --apply PLAN_SHA256] | theme review FILE | theme install FILE [--expect-revision SHA256] [--replace] | theme activate SLUG [--expect-revision SHA256] | theme history SLUG | theme rollback SLUG [--expect-revision SHA256 --restore-revision SHA256]
 Native plugins: plugin list | plugin install FILE.json | plugin activate ID | plugin deactivate ID | plugin history ID | plugin update ID FILE.json [--dry-run | --apply PLAN_SHA256] | plugin rollback ID [--dry-run | --apply PLAN_SHA256]

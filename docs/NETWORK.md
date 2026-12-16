@@ -40,6 +40,21 @@ wordpress-rust network verify NEW_DIRECTORY
 
 The new directory must not exist. Backups are SQLite online snapshots of all discovered sites, including archived ones. The manifest is written last; incomplete directories are not valid backups. The command checks each copy and verifies the exact file set, sizes, SHA-256 checksums and database consistency. Changes to the discovered site list during the operation abort finalization. **Each file represents a separate point in time**. Stop writers first if a coordinated cut is essential.
 
-Only verify your own trusted backups. A checksum is not a signature, and backups are not encrypted. The files contain credentials, grants and private content. Protect the entire directory and confirm its provenance separately. Inspect in isolation: verify first, then copy just the verified database files to another empty private data directory, never over existing databases or stale WAL files. Use the same server build and origin, check network access, sessions, site statuses and pending posts before enabling normal traffic. Revoke restored credentials as appropriate. A failed backup leaves its directory intact for review; select a new directory for retries.
+Only verify your own closed, trusted backups. A checksum is not a signature. The files are not encrypted and contain credentials, grants and private content. Protect the entire directory and confirm its provenance separately. A failed backup leaves its directory intact for review; use a new directory for retries.
+
+## Restore an isolated network
+
+Use the matching Rust executable, set `WP_ORIGIN` to the original scheme/host/port, and leave `WP_SITE` unset. No command below contacts the origin, starts a server or edits an existing deployment. Choose a **new** container under a private local parent outside the source, any served tree and any live data directory. Avoid network shares, mapped drives, symlinks and shared/untrusted writable paths. On Windows provision a private parent ACL first.
+
+```text
+wordpress-rust network verify /private/network-backup
+wordpress-rust network restore /private/network-backup /private/rehearsal --dry-run
+wordpress-rust network restore /private/network-backup /private/rehearsal --apply PLAN_SHA256
+```
+
+* The default is a **read-only plan**. It identifies the exact manifest hash, site count, archive count, checked content counts and credentials to expire by site, using manifest order (primary first). It reads only a verified, complete current-schema snapshot with an active primary site and matching `home` and `siteurl` for every path. There is no domain migration or partial recovery. The plan digest binds the resolved source and target, manifest, site state and configured origin. Changed input or an existing destination is refused.
+* Application takes each copy through the same [standalone integrity and access checks](OPERATIONS.md#single-site-restore-drill). Only the new files lose interactive sessions, application credentials, post grants, reset markers and network operator grants. Accounts and password hashes, media, theme data and archived-site flags remain private and intact. A primary-site administrator **does not automatically regain network access**. Retain the original backup and recorded hashes.
+* The completed data directory is **`/private/rehearsal/data`**, not the container itself. It is published by one local directory rename after all sites have been scrubbed, checked, and compared with the source manifest again. A failed operation may leave sensitive pending copies; never serve or retry inside that container. Isolate partial output and use another name. This does not turn the original per-site backup into a distributed point-in-time snapshot.
+* Only after success, with `WP_DATA_DIR` selecting that **new data directory**, run `network check` and `network list`. Check each active site, archived responses, scheduled posts and user access. Grant network privileges separately on the restored primary only when authorized. New messaging credentials, DNS or traffic cutover are not part of recovery.
 
 Run `cargo test --test network` for end-to-end CLI, real SQLite and in-process HTTP tests.

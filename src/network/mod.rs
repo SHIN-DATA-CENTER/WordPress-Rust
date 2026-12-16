@@ -265,8 +265,9 @@ pub fn command(root: &Path, origin: &str, args: &[String]) -> Result<()> {
         ["check"] => snapshots::check_all(root),
         ["backup", directory] => snapshots::backup(root, Path::new(directory)),
         ["verify", directory] => snapshots::verify(Path::new(directory)),
+        ["restore", options @ ..] => snapshots::restore::run(origin, options),
         _ => Err(Fault::bad(
-            "Use network list|operators|grant LOGIN|revoke LOGIN|archive SLUG|unarchive SLUG|check|backup NEW_DIR|verify DIR.",
+            "Use network list|operators|grant LOGIN|revoke LOGIN|archive SLUG|unarchive SLUG|check|backup NEW_DIR|verify DIR|restore DIR NEW_CONTAINER [--dry-run | --apply PLAN_SHA256].",
         )),
     }
 }

@@ -349,3 +349,200 @@ async fn snapshots_verify_exact_site_set_and_never_overwrite() {
             .success()
     );
 }
+
+fn recovery(s: &Site, source: &Path, target: &Path, options: &[&str], ok: bool) -> Value {
+    let mut args = vec![
+        "network",
+        "restore",
+        source.to_str().unwrap(),
+        target.to_str().unwrap(),
+    ];
+    args.extend(options);
+    let output = cmd(s.temp.path(), &args);
+    assert_eq!(
+        output.status.success(),
+        ok,
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    if !ok {
+        assert!(output.stdout.is_empty());
+        return Value::Null;
+    }
+    let result = String::from_utf8(output.stdout).unwrap();
+    for private in [
+        "Science",
+        "reserve",
+        "journal",
+        "admin@example.test",
+        "librarian",
+        BASE,
+        &s.password,
+    ] {
+        assert!(!result.contains(private));
+    }
+    serde_json::from_str(&result).unwrap()
+}
+
+#[tokio::test]
+async fn network_drill_preserves_distinct_sites_and_archive_state_but_never_restores_grants() {
+    let mut s = Site::new(true);
+    enable(&s);
+    let old = s.admin().await;
+    for name in ["journal", "reserve"] {
+        s.api(
+            &old,
+            "POST",
+            "network/sites",
+            create(&s, name, &auth::random()),
+        )
+        .await
+        .expect(201);
+        let path = db::site_path(s.temp.path(), name).unwrap();
+        let db = db::open(&path, false).unwrap();
+        db.execute("INSERT INTO wp_posts(ID,post_type,post_author,post_name,post_title,post_status,post_content)
+            VALUES (4,'page',1,'index-card',?1,'publish',?1)",[format!("Section {name}")]).unwrap();
+        db.execute_batch("INSERT INTO sessions(token_hash,user_id,nonce,expires) VALUES('old session',1,'retired',9999999999);
+            INSERT INTO app_passwords(uuid,user_id,name,token_hash) VALUES('old app',1,'client','old hash');
+            INSERT INTO wp_usermeta(user_id,meta_key,meta_value) VALUES(1,'_wpr_reset_hash','old reset');").unwrap();
+    }
+    run(&s, &["network", "archive", "reserve"]);
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let source = root.join("保存先 #1");
+    let target = root.join("rehearsal");
+    run(&s, &["network", "backup", source.to_str().unwrap()]);
+    let preview = recovery(&s, &source, &target, &[], true);
+    assert_eq!(
+        preview,
+        recovery(&s, &source, &target, &["--dry-run"], true)
+    );
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(preview["archived"], 1);
+    assert_eq!(preview["site_count"], 3);
+    assert_eq!(preview["sites"][0]["expire_on_restore"]["network_roles"], 1);
+    assert_eq!(
+        preview["sites"][1]["expire_on_restore"]["application_passwords"],
+        1
+    );
+    let plan = preview["plan_sha256"].as_str().unwrap();
+    let approval = ["--apply", plan];
+    recovery(&s, &source, &source.join("nested"), &approval, false);
+    recovery(&s, &source, &root.join("other"), &approval, false);
+    recovery(&s, &source, &target, &["--apply", "wrong"], false);
+    assert!(!source.join("nested").exists() && !target.exists() && !root.join("other").exists());
+    run(&s, &["network", "unarchive", "reserve"]);
+    assert!(
+        s.visit("/sites/reserve/index-card/")
+            .await
+            .expect(200)
+            .text()
+            .contains("Section reserve")
+    );
+    let done = recovery(&s, &source, &target, &approval, true);
+    assert_eq!(done["dry_run"], false);
+    assert_eq!(done["plan_sha256"], plan);
+    assert_eq!(done["sites"], preview["sites"]);
+    for (i, state) in done["restored"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(state["archived"], preview["sites"][i]["archived"]);
+        assert_eq!(state["catalog"], preview["sites"][i]["catalog"]);
+        assert!(
+            state["expire_on_restore"]
+                .as_object()
+                .unwrap()
+                .values()
+                .all(|v| v == 0)
+        );
+    }
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 1);
+    let data = target.join("data");
+    assert_eq!(fs::read_dir(&data).unwrap().count(), 3);
+    recovery(&s, &source, &target, &approval, false);
+    run(&s, &["network", "verify", source.to_str().unwrap()]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&run(&s, &["network", "operators"])).unwrap(),
+        json!(["admin"])
+    );
+    assert!(cmd(&data, &["network", "check"]).status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&cmd(&data, &["network", "operators"]).stdout).unwrap(),
+        json!([])
+    );
+    s.router = wordpress_rust::web::App::new(data.clone(), BASE, None)
+        .unwrap()
+        .router();
+    assert!(
+        s.visit("/sites/journal/index-card/")
+            .await
+            .expect(200)
+            .text()
+            .contains("Section journal")
+    );
+    s.visit("/sites/reserve/index-card/").await.expect(410);
+    s.visit("/index-card/").await.expect(404);
+    let old_result = s.api(&old, "GET", "network/sites", Value::Null).await;
+    assert!(matches!(old_result.status, 401 | 403));
+    let fresh = s.admin().await;
+    s.api(&fresh, "GET", "network/sites", Value::Null)
+        .await
+        .expect(403);
+    assert!(
+        cmd(&data, &["network", "unarchive", "reserve"])
+            .status
+            .success()
+    );
+    let page = s
+        .visit("/sites/reserve/index-card/")
+        .await
+        .expect(200)
+        .text();
+    assert!(page.contains("Section reserve") && !page.contains("Section journal"));
+    run(&s, &["network", "verify", source.to_str().unwrap()]);
+}
+
+#[test]
+fn network_drill_refuses_wrong_origin_changed_manifest_sidecars_and_missing_or_archived_root() {
+    let s = Site::new(true);
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let target = root.join("drill");
+    let backup = |name: &str| {
+        let dir = root.join(name);
+        run(&s, &["network", "backup", dir.to_str().unwrap()]);
+        dir
+    };
+    let source = backup("primary");
+    let plan = recovery(&s, &source, &target, &[], true);
+    let approved = ["--apply", plan["plan_sha256"].as_str().unwrap()];
+    let manifest = source.join("network-backup.json");
+    let raw = fs::read_to_string(&manifest).unwrap();
+    let orphan = root.join("only-subsite");
+    fs::create_dir(&orphan).unwrap();
+    fs::copy(source.join("main.sqlite"), orphan.join("site-lone.sqlite")).unwrap();
+    let mut record: Value = serde_json::from_str(&raw).unwrap();
+    record["sites"][0]["slug"] = json!("lone");
+    fs::write(
+        orphan.join("network-backup.json"),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+    recovery(&s, &orphan, &target, &[], false);
+    fs::write(&manifest, format!("{raw}\n")).unwrap();
+    recovery(&s, &source, &target, &approved, false);
+    let revised = recovery(&s, &source, &target, &[], true);
+    assert_ne!(plan["plan_sha256"], revised["plan_sha256"]);
+    fs::write(&manifest, raw).unwrap();
+    fs::write(source.join("main.sqlite-wal"), b"open").unwrap();
+    recovery(&s, &source, &target, &approved, false);
+    db::set(&s.db(), "home", "https://other.example.test").unwrap();
+    let different = backup("mismatch");
+    recovery(&s, &different, &target, &[], false);
+    db::set(&s.db(), "home", BASE).unwrap();
+    db::set(&s.db(), "_wpr_network_archived", "1").unwrap();
+    let offline = backup("invalid-root");
+    recovery(&s, &offline, &target, &[], false);
+    let incomplete = backup("incomplete");
+    fs::write(incomplete.join("main.sqlite"), b"interrupted").unwrap();
+    recovery(&s, &incomplete, &target, &[], false);
+    assert!(!target.exists());
+}

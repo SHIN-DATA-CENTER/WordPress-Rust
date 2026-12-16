@@ -1,7 +1,9 @@
 //! Per-site online SQLite snapshots, not a distributed point-in-time transaction.
+pub(super) mod restore;
 use crate::{
     db,
     error::{Fault, Result},
+    paths,
 };
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -51,7 +53,8 @@ pub(super) fn check_all(root: &Path) -> Result<()> {
 }
 
 fn checksum(path: &Path) -> Result<Item> {
-    if !path.symlink_metadata()?.is_file() {
+    let metadata = path.symlink_metadata()?;
+    if paths::is_link(&metadata) || !metadata.is_file() {
         return Err(Fault::bad("A backup entry must be a regular file."));
     }
     let mut digest = Sha256::new();
@@ -73,42 +76,18 @@ fn checksum(path: &Path) -> Result<Item> {
     })
 }
 
-fn create_private(target: &Path) -> Result<fs::File> {
-    let mut opts = fs::OpenOptions::new();
-    opts.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    Ok(opts.open(target)?)
-}
-
 pub(super) fn backup(root: &Path, out: &Path) -> Result<()> {
     let all = db::all_sites(root)?;
     if all.is_empty() {
         return Err(Fault::bad("There are no sites to back up."));
     }
-    let dir = fs::DirBuilder::new();
-    #[cfg(unix)]
-    let dir = {
-        use std::os::unix::fs::DirBuilderExt;
-        let mut private = dir;
-        private.mode(0o700);
-        private
-    };
-    dir.create(out).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::AlreadyExists {
-            Fault::conflict("Choose a new backup directory.")
-        } else {
-            e.into()
-        }
-    })?;
+    let output = paths::output_dir(out)?;
+    let out = output.as_path();
     let mut sites = Vec::with_capacity(all.len());
     for (slug, path) in &all {
         let source = db::open(path, false)?;
         let target = db::site_path(out, slug)?;
-        drop(create_private(&target)?);
+        drop(paths::create_private(&target)?);
         source.backup(rusqlite::MAIN_DB, &target, None)?;
         {
             // A single database file is the entire transferable snapshot.
@@ -129,22 +108,25 @@ pub(super) fn backup(root: &Path, out: &Path) -> Result<()> {
         format: FORMAT.into(),
         sites,
     };
-    let mut file = create_private(&out.join(MANIFEST))?;
+    let mut file = paths::create_private(&out.join(MANIFEST))?;
     file.write_all(&serde_json::to_vec_pretty(&manifest).map_err(Fault::internal)?)?;
     file.sync_all()?;
     drop(file);
     verify(out)
 }
 
-pub(super) fn verify(root: &Path) -> Result<()> {
+fn inventory(root: &Path) -> Result<(Manifest, String)> {
     let path = root.join(MANIFEST);
-    if !root.symlink_metadata()?.is_dir()
+    if paths::is_link(&root.symlink_metadata()?)
+        || !root.symlink_metadata()?.is_dir()
+        || paths::is_link(&path.symlink_metadata()?)
         || !path.symlink_metadata()?.is_file()
         || path.metadata()?.len() > 8 * 1024 * 1024
     {
         return Err(Fault::bad("Expected a backup directory and manifest."));
     }
-    let manifest: Manifest = serde_json::from_slice(&fs::read(&path)?)
+    let bytes = fs::read(&path)?;
+    let manifest: Manifest = serde_json::from_slice(&bytes)
         .map_err(|_| Fault::bad("Invalid network backup manifest."))?;
     let sites = db::all_sites(root)?;
     if manifest.format != FORMAT
@@ -161,6 +143,15 @@ pub(super) fn verify(root: &Path) -> Result<()> {
                 "Network backup checksum or site list mismatch.",
             ));
         }
+    }
+    Ok((manifest, hex::encode(Sha256::digest(&bytes))))
+}
+
+pub(super) fn verify(root: &Path) -> Result<()> {
+    let root = paths::ordinary(root)?;
+    let (manifest, _) = inventory(&root)?;
+    for site in &manifest.sites {
+        let path = db::site_path(&root, &site.slug)?;
         let db = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -168,6 +159,6 @@ pub(super) fn verify(root: &Path) -> Result<()> {
         db.pragma_update(None, "trusted_schema", false)?;
         check(&db)?;
     }
-    println!("Verified {} network database(s).", sites.len());
+    println!("Verified {} network database(s).", manifest.sites.len());
     Ok(())
 }

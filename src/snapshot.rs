@@ -41,14 +41,14 @@ struct Expire {
 }
 
 #[derive(Serialize)]
-struct Snapshot {
-    sha256: String,
-    bytes: u64,
+pub(crate) struct Snapshot {
+    pub(crate) sha256: String,
+    pub(crate) bytes: u64,
     schema: i64,
     catalog: Catalog,
     expire_on_restore: Expire,
-    archived: bool,
-    root_site: bool,
+    pub(crate) archived: bool,
+    pub(crate) root_site: bool,
 }
 fn stale() -> Fault {
     Fault::conflict("Backup bytes or standalone file status changed; inspect the source again.")
@@ -58,7 +58,7 @@ fn wrong() -> Fault {
 }
 // Reject UNC and device namespaces before querying the filesystem on Windows.
 // Operators must still choose a trusted local disk, not a mapped network drive.
-fn local(name: &str) -> Result<&Path> {
+pub(crate) fn local(name: &str) -> Result<&Path> {
     let path = Path::new(name);
     #[cfg(windows)]
     {
@@ -217,11 +217,22 @@ fn counts(db: &Connection) -> Result<(Catalog, Expire)> {
 }
 
 fn inspect(path: &Path) -> Result<Snapshot> {
+    inspect_for(path, None)
+}
+
+pub(crate) fn inspect_for(path: &Path, expected_site: Option<&str>) -> Result<Snapshot> {
     let (sha256, bytes) = transfer(path, None)?;
     let db = read_snapshot(path)?;
     let (catalog, expire_on_restore) = counts(&db)?;
     let archived = crate::network::archived(&db)?;
     let root_site = root_site(&db)?;
+    if let Some(site) = expected_site
+        && (db::opt(&db, "siteurl", "")? != site || db::opt(&db, "home", "")? != site)
+    {
+        return Err(Fault::conflict(
+            "The backup does not match the configured origin and site paths.",
+        ));
+    }
     drop(db);
     let after = transfer(path, None)?;
     if after.0 != sha256 || after.1 != bytes {
@@ -238,18 +249,19 @@ fn inspect(path: &Path) -> Result<Snapshot> {
     })
 }
 
-fn restored(source: &Path, target: &Path, expected: &Snapshot) -> Result<Snapshot> {
-    let dir = paths::output_dir(target)?;
-    let temp = dir.join("pending.snapshot");
-    let mut file = paths::create_private(&temp)?;
+/// Revalidate source bytes, invalidate external grants and check the resulting
+/// catalog. Callers must stage at a private, fresh non-runtime filename.
+pub(crate) fn stage(source: &Path, temp: &Path, expected: &Snapshot) -> Result<Snapshot> {
+    let mut file = paths::create_private(temp)?;
     let (digest, bytes) = transfer(source, Some(&mut file))?;
     file.sync_all()?;
     drop(file);
-    if digest != expected.sha256 || bytes != expected.bytes || transfer(&temp, None)?.0 != digest {
+    if digest != expected.sha256 || bytes != expected.bytes || transfer(temp, None)?.0 != digest {
         return Err(stale());
     }
     {
-        let copy = db::open(&temp, false)?;
+        let copy = db::open(temp, false)?;
+        copy.pragma_update(None, "journal_mode", "WAL")?;
         copy.pragma_update(None, "secure_delete", true)?;
         db::atomic(&copy, || {
             copy.execute_batch(
@@ -262,16 +274,24 @@ fn restored(source: &Path, target: &Path, expected: &Snapshot) -> Result<Snapsho
         copy.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
         copy.close().map_err(|(_, e)| Fault::internal(e))?;
     }
-    let current = inspect(&temp)?;
+    let current = inspect(temp)?;
     if current.catalog != expected.catalog
         || current.expire_on_restore != Expire::default()
-        || current.archived
-        || !current.root_site
+        || current.archived != expected.archived
+        || current.root_site != expected.root_site
     {
         return Err(Fault::conflict(
             "Restored copy did not match the approved content summary.",
         ));
     }
+
+    Ok(current)
+}
+
+fn restored(source: &Path, target: &Path, expected: &Snapshot) -> Result<Snapshot> {
+    let dir = paths::output_dir(target)?;
+    let temp = dir.join("pending.snapshot");
+    let current = stage(source, &temp, expected)?;
     // Only a *new*, private operator-controlled directory can reach here.
     // Publish a verified database; never put an original credential-bearing
     // snapshot at the runtime's main.sqlite path, even while processing.
@@ -293,7 +313,7 @@ fn plan(target: &Path, snapshot: &Snapshot) -> Result<String> {
     Ok(hex::encode(Sha256::digest(raw)))
 }
 
-fn unused(path: &Path) -> Result<PathBuf> {
+pub(crate) fn unused(path: &Path) -> Result<PathBuf> {
     let path = paths::output_path(path)?;
     match fs::symlink_metadata(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(path),
