@@ -264,13 +264,49 @@ impl Loop {
         Ok(esc(url.as_str()))
     }
 
+    fn display(&self) -> ListingDisplay {
+        ListingDisplay {
+            current: self.current,
+            pages: self.pages,
+            start: self.start,
+            count: self.items.len() as i64,
+            total: self.total,
+            japanese: self.japanese,
+        }
+    }
     pub(super) fn total(&self, a: &Value) -> String {
+        self.display().total(a)
+    }
+    pub(super) fn navigation(
+        &self,
+        kind: &str,
+        attrs: &Value,
+        children: &[Block],
+        request: &Request,
+    ) -> Result<String> {
+        self.display()
+            .navigation(kind, attrs, children, &|to| self.url(request, to))
+    }
+}
+
+/// The outer archive and inner Query Loops share visual controls but deliberately
+/// supply different, independently constructed URL callbacks and result counts.
+pub(crate) struct ListingDisplay {
+    pub current: i64,
+    pub pages: i64,
+    pub start: i64,
+    pub count: i64,
+    pub total: i64,
+    pub japanese: bool,
+}
+impl ListingDisplay {
+    pub(crate) fn total(&self, a: &Value) -> String {
         let n = self.total;
         let message = if a["displayType"] == "range-display" {
-            let (start, end) = if self.items.is_empty() {
+            let (start, end) = if self.count == 0 {
                 (0, 0)
             } else {
-                (self.start, self.start + self.items.len() as i64 - 1)
+                (self.start, self.start + self.count - 1)
             };
             let range = if start == end {
                 start.to_string()
@@ -292,7 +328,7 @@ impl Loop {
         format!(r#"<div class="wp-block-query-total">{message}</div>"#)
     }
 
-    fn numbers(&self, request: &Request) -> Result<String> {
+    fn numbers(&self, url: &dyn Fn(i64) -> Result<String>) -> Result<String> {
         let mut numbers = BTreeSet::from([1, self.pages]);
         for i in (self.current - 1).max(1)..=(self.current + 1).min(self.pages) {
             numbers.insert(i);
@@ -318,7 +354,7 @@ impl Loop {
                 write!(
                     out,
                     r#"<a class="page-numbers" aria-label="{label}" href="{}">{n}</a>"#,
-                    self.url(request, n)?
+                    url(n)?
                 )
                 .unwrap();
             }
@@ -328,12 +364,18 @@ impl Loop {
         Ok(out)
     }
 
-    fn control(&self, kind: &str, a: &Value, parent: &Value, request: &Request) -> Result<String> {
+    fn control(
+        &self,
+        kind: &str,
+        a: &Value,
+        parent: &Value,
+        url: &dyn Fn(i64) -> Result<String>,
+    ) -> Result<String> {
         if self.pages <= 1 || self.current > self.pages {
             return Ok(String::new());
         }
         let next = match kind {
-            "query-pagination-numbers" => return self.numbers(request),
+            "query-pagination-numbers" => return self.numbers(url),
             "query-pagination-next" if self.current < self.pages => true,
             "query-pagination-previous" if self.current > 1 => false,
             _ => return Ok(String::new()),
@@ -374,19 +416,19 @@ impl Loop {
         };
         Ok(format!(
             r#"<a class="wp-block-{kind}" aria-label="{label}" href="{}">{content}</a>"#,
-            self.url(request, target)?
+            url(target)?
         ))
     }
 
-    pub(super) fn navigation(
+    pub(crate) fn navigation(
         &self,
         kind: &str,
         attrs: &Value,
         children: &[Block],
-        request: &Request,
+        url: &dyn Fn(i64) -> Result<String>,
     ) -> Result<String> {
         if kind != "query-pagination" {
-            return self.control(kind, attrs, &Value::Null, request);
+            return self.control(kind, attrs, &Value::Null, url);
         }
         let mut inner = String::new();
         let mut rendered = BTreeSet::new();
@@ -401,7 +443,7 @@ impl Loop {
                 )
                 && rendered.insert(kind.as_str())
             {
-                inner.push_str(&self.control(kind, a, attrs, request)?);
+                inner.push_str(&self.control(kind, a, attrs, url)?);
             }
         }
         if inner.is_empty() {

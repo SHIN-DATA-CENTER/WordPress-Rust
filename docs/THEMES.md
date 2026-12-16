@@ -125,6 +125,34 @@ customTemplates: [
 - The WXR importer and exporter carry [`_wp_page_template`](https://developer.wordpress.org/reference/functions/get_page_template_slug/). An imported classic ID such as `page-templates/full-width.php` is an opaque lookup key only. The server never opens the named file. Install the converted theme to make a matching choice active; switching away and back is reversible.
 - This is a package-level list for single items, not runtime PHP, an independent per-item block editor, a query builder or an arbitrary template upload.
 
+### Listing totals and page links
+
+A complete template can include one `{{queryTotal}}` (result count) **or** `{{queryRange}}` (visible positions and total) and one of:
+
+- `{{queryPagination}}`: previous, page numbers and next.
+- `{{queryButtons}}`: previous and next only.
+- `{{queryNumbers}}`: numbers only.
+
+Append `:arrow`, `:chevron`, `:arrow-icons` or `:chevron-icons` to either of the first two, e.g. `{{queryButtons:arrow}}`. Icon-only controls retain accessible labels. With no matching pager slot the ordinary links remain. A pager is empty for a single page. A custom total removes the numeric badge from the default heading. Neither a singular request nor a header/footer part provides a listing query.
+
+```html
+{{header}}<main id="content">{{searchTitle}}{{queryRange}}{{content}}{{queryPagination:chevron-icons}}</main>{{footer}}
+```
+
+Equivalent standalone editor markup: a self-closing [query total](../wp-includes/blocks/query-total.php), the native content placeholder, then a [pagination group](../wp-includes/blocks/query-pagination/block.json) of empty controls in one of the orders above. Example:
+
+```html
+<!-- wp:query-total {"displayType":"range-display"} /-->
+<!-- wp:query /-->
+<!-- wp:query-pagination {"paginationArrow":"arrow"} -->
+<!-- wp:query-pagination-previous /-->
+<!-- wp:query-pagination-numbers /-->
+<!-- wp:query-pagination-next /-->
+<!-- /wp:query-pagination -->
+```
+
+The display uses the site's posts-per-page setting and actual result set. Native public pages use `paged`, not an inner loop's `query-ID-page`. Only the effective search/type, archive or assigned page are carried into the generated links. No AJAX, PHP filters, custom control labels, arbitrary offsets, independent archive query or inherited CSS engine.
+
 ### Archive and search headings
 
 In a **complete** native layout, use `{{archiveTitle}}` for category, tag, author, date, custom taxonomy or post type listings, or `{{archiveName}}` to omit the prefix. Use `{{searchTitle}}` to include the search term, or `{{searchHeading}}` to omit it. The heading defaults to H1; append a level, for example `{{archiveName:2}}`. One heading per context. A matching title replaces the default listing intro and its count. A non-matching title outputs nothing; the native intro remains on other listings. `{{archiveDescription}}` renders the current term description once as escaped text. It is empty for author, date, search and other non-term archives.

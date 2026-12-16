@@ -12,6 +12,7 @@ mod linked;
 mod menus;
 pub(crate) mod patterns;
 mod query_loop;
+pub(crate) use query_loop::ListingDisplay;
 mod reading;
 mod tabs;
 mod term_lists;

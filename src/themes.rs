@@ -5,6 +5,7 @@ pub(crate) mod assigned;
 pub(crate) mod generated;
 mod history;
 pub(crate) mod images;
+pub(crate) mod listing;
 mod review;
 pub(crate) use history::{checked_rollback, history};
 pub(crate) mod starters;
@@ -124,6 +125,8 @@ fn expand(input: &str, part: bool, mut replace: impl FnMut(&str) -> String) -> R
     let mut sidebar_seen = false;
     let mut titles = [false; 2];
     let mut description = false;
+    let mut pager = false;
+    let mut count = false;
     let mut slot_count = 0;
     while let Some((left, rest)) = remainder.split_once("{{") {
         let (key, right) = rest
@@ -134,6 +137,20 @@ fn expand(input: &str, part: bool, mut replace: impl FnMut(&str) -> String) -> R
             if part || std::mem::replace(&mut titles[index], true) {
                 return Err(Fault::bad(
                     "Only one title per archive or search context in a complete layout.",
+                ));
+            }
+            true
+        } else if listing::parse(key).is_some() {
+            if part || std::mem::replace(&mut pager, true) {
+                return Err(Fault::bad(
+                    "Use at most one pagination control per complete layout.",
+                ));
+            }
+            true
+        } else if matches!(key, "queryTotal" | "queryRange") {
+            if part || std::mem::replace(&mut count, true) {
+                return Err(Fault::bad(
+                    "Use a single total or range per complete layout.",
                 ));
             }
             true
@@ -531,7 +548,12 @@ impl Active {
             } else {
                 f.footer.to_owned()
             };
+        let pager = match (heading, listing::slot(&template)) {
+            (Some(h), Some(control)) => h.listing.navigation(control)?,
+            _ => String::new(),
+        };
         let fill = |key: &str| match key {
+            _ if listing::parse(key).is_some() => pager.clone(),
             "header" => f.header.into(),
             "navigation" => f.navigation.into(),
             "searchForm" => f.search_form.into(),

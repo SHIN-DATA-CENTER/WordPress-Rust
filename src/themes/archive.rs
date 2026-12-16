@@ -80,6 +80,8 @@ pub(crate) struct Heading {
     caption: String,
     description: String,
     fallback: String,
+    label: String,
+    pub(super) listing: super::listing::Listing,
 }
 fn localized(ja: bool, en: &'static str, jp: &'static str) -> &'static str {
     if ja { jp } else { en }
@@ -92,6 +94,7 @@ impl Heading {
         view: &str,
         term: Option<&Term>,
         total: i64,
+        listing: super::listing::Listing,
     ) -> Self {
         let ja = c.clock.japanese;
         let fallback = format!(
@@ -152,9 +155,14 @@ impl Heading {
             caption,
             description,
             fallback,
+            label: esc(label),
+            listing,
         }
     }
     pub(super) fn render(&self, key: &str) -> String {
+        if matches!(key, "queryTotal" | "queryRange") {
+            return self.listing.total(key == "queryRange");
+        }
         if key == "archiveDescription" {
             return self.description.clone();
         }
@@ -175,10 +183,17 @@ impl Heading {
             .skip(1)
             .filter_map(|s| s.split_once("}}"))
             .any(|(key, _)| parse(key).is_some_and(|v| Some(v.target) == self.target));
-        if has_heading {
-            list.into()
+        let mut output = if has_heading {
+            String::new()
+        } else if template.contains("{{queryTotal}}") || template.contains("{{queryRange}}") {
+            format!(r#"<header class="intro"><h1>{}</h1></header>"#, self.label)
         } else {
-            format!("{}{list}", self.fallback)
+            self.fallback.clone()
+        };
+        output.push_str(list);
+        if super::listing::slot(template).is_none() {
+            output.push_str(&self.listing.fallback());
         }
+        output
     }
 }

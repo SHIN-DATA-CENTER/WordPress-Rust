@@ -338,7 +338,8 @@ fn archive(
     if matches!(view, "home" | "front") {
         list.sort_by_key(|p| !p.sticky)
     }
-    let heading = crate::themes::archive::Heading::new(c, q, label, view, term, total);
+    let listing = crate::themes::listing::Listing::new(c, q, path, view, page, total, list.len())?;
+    let heading = crate::themes::archive::Heading::new(c, q, label, view, term, total, listing);
     let mut markup = String::from("<div class=\"stories\">");
     if list.is_empty() {
         markup.push_str("<p>Nothing to display yet.</p>")
@@ -353,53 +354,7 @@ fn archive(
         let (anchor, label) = posts::sections::archive_link(&p, japanese);
         write!(markup,r#"<article class="story">{}<div><div class="tags">{}</div><h2><a href="{href}">{}</a></h2>{}<div class="summary">{}</div><a class="more" href="{href}{anchor}">{label} <span aria-hidden="true">↗</span></a></div></article>"#,media::featured(c,p.featured)?,tags(c,&p)?,esc(&p.title),byline(c,&p)?,crate::smilies::display(c,p.summary())?).unwrap();
     }
-    markup.push_str("</div><nav class=\"pagination\" aria-label=\"Pagination\">");
-    for (n, text) in [(page.n - 1, "← Newer"), (page.n + 1, "Older →")] {
-        if n > 0 && n <= page.pages(total) {
-            let mut params = url::form_urlencoded::Serializer::new(String::new());
-            params.append_pair("paged", &n.to_string());
-            if path == "/"
-                && let Some(source) = q.0.get("post_type").and_then(|v| v.as_str())
-            {
-                params.append_pair("post_type", source);
-            }
-            if q.has("format") {
-                params.append_pair("post_format", q.text("format", ""));
-            }
-            if path == "/" {
-                match view {
-                    "date" => {
-                        params.append_pair("m", q.text("wpr_archive_date", ""));
-                        if let Some(week) = q.text("wpr_archive_week", "").get(4..) {
-                            params.append_pair("w", week.strip_prefix('0').unwrap_or(week));
-                        }
-                    }
-                    "home" => {
-                        params.append_pair("page_id", &c.opt("page_for_posts", "0")?);
-                    }
-                    "author" => {
-                        params.append_pair("author", &q.number("author", 0)?.to_string());
-                    }
-                    "taxonomy" if q.has("format") => {
-                        params.append_pair("post_format", q.text("format", ""));
-                    }
-                    _ => {}
-                }
-            }
-            if q.has("search") {
-                params.append_pair("s", q.text("search", ""));
-            }
-            write!(
-                markup,
-                "<a href=\"{}{}?{}\">{text}</a>",
-                c.prefix,
-                esc(path),
-                esc(&params.finish())
-            )
-            .unwrap();
-        }
-    }
-    markup.push_str("</nav>");
+    markup.push_str("</div>");
     resource_page(c, view, label, &markup, None, false, Some(&heading))
 }
 pub(crate) fn missing(c: &Ctx) -> Result<(&'static str, String)> {

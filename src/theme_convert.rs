@@ -275,10 +275,55 @@ impl Analyzer {
         })
         .into_owned()
     }
-    fn scan_inner(&mut self, items: &[Block]) {
+    fn inherited_controls(&mut self, inner: &[Block], body: &str) -> String {
+        let mut before = String::new();
+        let mut after = String::new();
+        let mut seen = false;
+        let mut pager = false;
+        let mut total = false;
+        for node in inner {
+            let Block::Part { kind, attrs, inner } = node else {
+                continue;
+            };
+            let value = match kind.as_str() {
+                "post-template" => {
+                    seen = true;
+                    continue;
+                }
+                "query-total" if !total && inner.is_empty() => {
+                    total = true;
+                    themes::listing::total_slot(attrs).map(str::to_owned)
+                }
+                "query-pagination" if !pager => {
+                    pager = true;
+                    themes::listing::navigation_slot(attrs, inner)
+                }
+                "query-total" | "query-pagination" => Err(Fault::bad("Ambiguous controls.")),
+                _ => continue,
+            };
+            match value {
+                Ok(slot) => {
+                    self.report.mapped_blocks.insert(kind.clone());
+                    if seen {
+                        after.push_str(&slot)
+                    } else {
+                        before.push_str(&slot)
+                    }
+                }
+                Err(_) => {
+                    self.report.unsupported_blocks.insert(kind.clone());
+                    self.limit("Review custom, reordered, bound or repeated query controls. The native pager is used when no pager can be mapped.");
+                }
+            }
+        }
+        format!("{before}{body}{after}")
+    }
+    fn scan_inner(&mut self, items: &[Block], inherited: bool) {
         for block in items {
             if let Block::Part { kind, inner, .. } = block {
-                if matches!(
+                if kind == "query-total" && !inherited {
+                    self.report.unsupported_blocks.insert(kind.clone());
+                } else if matches!(
                     kind.as_str(),
                     "group"
                         | "columns"
@@ -294,6 +339,7 @@ impl Analyzer {
                         | "post-terms"
                         | "post-comments-link"
                         | "post-featured-image"
+                        | "query-total"
                         | "query-pagination"
                         | "query-pagination-next"
                         | "query-pagination-previous"
@@ -305,7 +351,7 @@ impl Analyzer {
                 } else {
                     self.report.unsupported_blocks.insert(kind.clone());
                 }
-                self.scan_inner(inner)
+                self.scan_inner(inner, false)
             }
         }
     }
@@ -373,9 +419,17 @@ impl Analyzer {
                     if kind == "query" && !self.body {
                         self.generated_body = assigned::recent(&attrs["query"], inner);
                     }
-                    self.scan_inner(inner);
-                    self.limit("Queries use the Rust listing, pagination and article layout, not arbitrary block query attributes.");
-                    self.body_slot()
+                    self.scan_inner(
+                        inner,
+                        kind == "query" && !self.body && attrs["query"]["inherit"] == true,
+                    );
+                    self.limit("Queries use the Rust listing and article layout, not arbitrary block query attributes. Inherited standard pagination and totals use the public request, without source CSS or independent query state.");
+                    let body = self.body_slot();
+                    if !body.is_empty() && kind == "query" && attrs["query"]["inherit"] == true {
+                        self.inherited_controls(inner, &body)
+                    } else {
+                        body
+                    }
                 }
                 "post-content" | "post-excerpt" => {
                     if !self.body && kind == "post-content" {
@@ -383,6 +437,19 @@ impl Analyzer {
                     }
                     self.body_slot()
                 }
+                "query-total" if inner.is_empty() => themes::listing::total_slot(attrs)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|_| {
+                        self.report.unsupported_blocks.insert(kind.clone());
+                        self.limit("Unrecognized query totals need manual review.");
+                        String::new()
+                    }),
+                "query-pagination" => themes::listing::navigation_slot(attrs, inner)
+                    .unwrap_or_else(|_| {
+                        self.report.unsupported_blocks.insert(kind.clone());
+                        self.limit("Custom pagination controls need manual review.");
+                        String::new()
+                    }),
                 "query-title" if inner.is_empty() => {
                     self.limit("Archive and search titles use the public listing context. Heading level, archive prefix and search term visibility are mapped; source styles and filters are not.");
                     match themes::archive::from_block(attrs) {

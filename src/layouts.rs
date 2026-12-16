@@ -198,6 +198,12 @@ fn translate(nodes: &[Block], out: &mut String) -> Result<()> {
                 "query" if inner.is_empty() && attrs.get("query").is_none() => {
                     out.push_str("{{content}}")
                 }
+                "query-total" if inner.is_empty() => {
+                    out.push_str(themes::listing::total_slot(attrs)?)
+                }
+                "query-pagination" => {
+                    out.push_str(&themes::listing::navigation_slot(attrs, inner)?)
+                }
                 "query-title" if inner.is_empty() => {
                     out.push_str(&themes::archive::from_block(attrs)?)
                 }
