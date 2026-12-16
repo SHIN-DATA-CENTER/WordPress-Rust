@@ -6,7 +6,7 @@ This Rust implementation targets the [WordPress REST API](https://developer.word
 
 ## Root and namespace indexes
 
-The [pinned 7.2 REST server](../wp-includes/rest-api/class-wp-rest-server.php) defines entry points at `/wp-json/`, `/wp-json/wp/v2`, `/wp-json/wp-block-editor/v1`, `/wp-json/wp-abilities/v1` and `/wp-json/oembed/1.0`. Use GET for metadata, HEAD for status and OPTIONS to describe the index itself. Namespace responses include their own route and an `up` link to the root of the same site. For example:
+The [pinned 7.2 REST server](../wp-includes/rest-api/class-wp-rest-server.php) defines entry points at `/wp-json/`, `/wp-json/wp/v2`, `/wp-json/wp-block-editor/v1`, `/wp-json/wp-abilities/v1`, `/wp-json/wp-site-health/v1` and `/wp-json/oembed/1.0`. Use GET for metadata, HEAD for status and OPTIONS to describe the index itself. Namespace responses include their own route and an `up` link to the root of the same site. For example:
 
 ```text
 /wp-json/?_fields=show_on_front,page_on_front,page_for_posts
@@ -32,9 +32,9 @@ GET /wp-json/wp-abilities/v1/abilities/core/get-site-info/run?input[fields][]=la
 GET /wp-json/wp-abilities/v1/abilities/core/settings-get/run?input[group]=reading&input[fields][]=posts_per_page
 ```
 
-Collections default to 50 per page (maximum 100). Filter the catalog by category, namespace, current capabilities, `meta[public]`, `meta[show_in_rest]` or boolean `meta[annotations][readonly]`, `destructive`, `idempotent`. Metadata links describe the operation, not a grant to execute it. The current user's identity comes from authentication, not an input ID. The two site operations require an administrator. Results are unwrapped JSON objects. Settings use only 19 approved fields across general, reading, writing and discussion, intersecting group and field filters. The native version is identified honestly; both site URLs refer to this site's base.
+Collections default to 50 per page (maximum 100). Filter the catalog by category, namespace, current capabilities, `meta[public]`, `meta[show_in_rest]` or boolean `meta[annotations][readonly]`, `destructive`, `idempotent`. Metadata links describe the operation, not a grant to execute it. The current user's identity comes from authentication, not an input ID. The site information and settings operations require an administrator. The separate [environment diagnostic](#local-site-diagnostics) is restricted to administrators of the primary site. Results are unwrapped JSON objects. Settings use only 19 approved fields across general, reading, writing and discussion, intersecting group and field filters. The native version is identified honestly; both site URLs refer to this site's base.
 
-Inputs use bracket-encoded GET parameters, up to 32 distinct fields. Unsupported fields, group values and input shapes fail rather than broadening the request. HEAD is a bodyless read. The native server advertises GET only and refuses writes to known execution routes with 405. There is no PHP execution, callback registration, environment inspection or general-purpose command runner. No claims of arbitrary plugin, query or metadata compatibility.
+Inputs use bracket-encoded GET parameters, up to 32 distinct fields. Unsupported fields, group values and input shapes fail rather than broadening the request. HEAD is a bodyless read. The native server advertises GET only and refuses writes to known execution routes with 405. There is no PHP execution, callback registration, arbitrary environment inspection or general-purpose command runner. No claims of arbitrary plugin, query or metadata compatibility.
 
 ### Query abilities
 
@@ -49,6 +49,16 @@ These two reads require authentication and return `items` and `pagination` (`tot
 - [Users](../wp-includes/abilities/class-wp-abilities-users.php): IDs, slugs and published-post filters. Login and role filters require an administrator. Other callers see public bylines only, not authors of exclusively protected posts. Sensitive fields are limited to the caller or an administrator. Use `core/get-user-info` for your own profile regardless of publication history. As in the native user API, `avatar_urls` is an empty object and no external service is contacted.
 
 Both operations apply exact filters together, not text search. Native collation, slugs, five-role permissions and server-rendered content still differ from PHP and plugins. Tests: `cargo test --locked --test rest_abilities --test ability_queries`.
+
+## Local site diagnostics
+
+Administrators can check two conditions without a network probe. The [pinned Site Health controller](../wp-includes/rest-api/endpoints/class-wp-rest-site-health-controller.php) defines the result keys and badge/status vocabulary. The native checks are deliberately narrower.
+
+- `GET /wp-json/wp-site-health/v1/tests/https-status` checks that stored addresses match the configured site base. HTTPS is good, local HTTP is a recommendation and mismatched configuration is critical. This **does not** verify TLS, proxy forwarding or a certificate.
+- `GET /wp-json/wp-site-health/v1/tests/authorization-header` is good only if the request actually authenticated with a valid application password. A cookie session reports an untested header, not a broken proxy. Credentials are never echoed. Do not send application passwords over unencrypted public HTTP.
+- `GET /wp-json/wp-abilities/v1/abilities/core/get-environment-info/run` is a primary-site administrator read. The [environment type](https://developer.wordpress.org/reference/functions/wp_get_environment_type/) comes from `WP_ENVIRONMENT_TYPE` with only `local`, `development`, `staging` or `production` recognized. The default label `production` does not establish where the application is deployed. `db_server_info` identifies the connected SQLite version, `wp_version` identifies the native Rust implementation, and `php_version` is explicitly an empty string because PHP is not present. There is no other environment-variable or configuration lookup in this ability.
+
+The capability name `view_site_health_checks` is metadata, not an extra grant to any site user. Rust uses its own administrator and site scope, not the PHP plugin installer or full Super Admin model. No remote checks, page-cache probes, directory scans, background updates or WordPress.org calls are performed. Tests: `cargo test --locked --test rest_diagnostics --test site_health --test app_passwords`.
 
 ## DataViews entity metadata
 

@@ -125,12 +125,14 @@ enum Ability {
     Site,
     User,
     Settings,
+    Environment,
     Query(Query),
 }
 const ALL: &[Ability] = &[
     Ability::Site,
     Ability::User,
     Ability::Settings,
+    Ability::Environment,
     Ability::Query(Query::Content),
     Ability::Query(Query::Users),
 ];
@@ -141,6 +143,7 @@ impl Ability {
             Self::Site => "core/get-site-info",
             Self::User => "core/get-user-info",
             Self::Settings => "core/settings-get",
+            Self::Environment => "core/get-environment-info",
             Self::Query(Query::Users) => "core/users-query",
             Self::Query(Query::Content) => "core/content-query",
         }
@@ -161,10 +164,13 @@ impl Ability {
         match self {
             Self::User | Self::Query(Query::Users) => "user",
             Self::Query(Query::Content) => "content",
-            Self::Site | Self::Settings => "site",
+            Self::Site | Self::Settings | Self::Environment => "site",
         }
     }
     fn allowed(self, c: &Ctx) -> bool {
+        if self == Self::Environment {
+            return super::diagnostics::environment_allowed(c);
+        }
         c.at_least(if matches!(self, Self::User | Self::Query(_)) {
             Role::Subscriber
         } else {
@@ -189,6 +195,7 @@ impl Ability {
                 }
             }
             Self::Query(query) => return query.properties(),
+            Self::Environment => return super::diagnostics::environment_schema(),
             Self::Settings => {
                 let schema = super::settings_schema::fields();
                 for (_, keys) in GROUPS {
@@ -239,6 +246,14 @@ impl Ability {
                 "ユーザーの検索",
                 "閲覧できるユーザーをアカウントや公開状況で絞り込みます。",
             ),
+            (Self::Environment, false) => (
+                "Get Environment Info",
+                "Read the declared environment and native server versions. No PHP runtime.",
+            ),
+            (Self::Environment, true) => (
+                "実行環境の取得",
+                "設定された環境名と Rust 版・データベースのバージョンを取得します。PHP は使用しません。",
+            ),
             (Self::Site, false) => (
                 "Get Site Information",
                 "Read site identity, locale and native version.",
@@ -270,10 +285,10 @@ impl Ability {
         if !brief {
             let (input, output) = self.schemas();
             data["description"] = json!(description);
-            data["required_capabilities"] = if matches!(self, Self::User | Self::Query(_)) {
-                json!([])
-            } else {
-                json!(["manage_options"])
+            data["required_capabilities"] = match self {
+                Self::User | Self::Query(_) => json!([]),
+                Self::Environment => json!(["view_site_health_checks"]),
+                Self::Site | Self::Settings => json!(["manage_options"]),
             };
             data["input_schema"] = input;
             data["output_schema"] = output;
@@ -335,6 +350,7 @@ impl Ability {
                 "version":concat!("wordpress-rust ",env!("CARGO_PKG_VERSION"))
             }),
             Self::Settings => super::settings(c)?,
+            Self::Environment => super::diagnostics::environment(c)?,
             Self::Query(_) => unreachable!("queries use a separate parser"),
         };
         // A positive projection for every operation, including empty filters.

@@ -45,7 +45,8 @@ async fn root_and_namespace_self_descriptions_match_actual_options_and_project_l
             "wp/v2",
             "oembed/1.0",
             "wp-block-editor/v1",
-            "wp-abilities/v1"
+            "wp-abilities/v1",
+            "wp-site-health/v1"
         ])
     );
     for ns in [
@@ -54,6 +55,7 @@ async fn root_and_namespace_self_descriptions_match_actual_options_and_project_l
         "oembed/1.0",
         "wp-block-editor/v1",
         "wp-abilities/v1",
+        "wp-site-health/v1",
     ] {
         let url = format!("/wp-json/{ns}");
         let key = format!("/{ns}");

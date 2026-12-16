@@ -2,7 +2,8 @@
 //! Only local links with an available reader are exposed. This describes
 //! native routes, not a promise of compatibility with unimplemented APIs.
 use super::{
-    Ctx, Fault, HeaderValue, Http, Response, Result, Role, Selection, Value, abilities, json, ok,
+    Ctx, Fault, HeaderValue, Http, Response, Result, Role, Selection, Value, abilities,
+    diagnostics, json, ok,
 };
 use crate::{media, oembed, posts, themes};
 use axum::http::Method;
@@ -22,6 +23,11 @@ fn descriptor(c: &Ctx, ns: &str) -> Value {
 fn namespace(c: &Ctx, ns: &str, help: bool) -> Result<Value> {
     let mut routes = match ns {
         WP => super::wp_routes(c, help)?,
+        diagnostics::NS => {
+            let mut routes = json!({});
+            diagnostics::register(&mut routes, help);
+            routes
+        }
         abilities::NS => {
             let mut routes = json!({});
             abilities::register(&mut routes, help);
@@ -56,11 +62,11 @@ fn root(c: &Ctx, r: &Http, help: bool) -> Result<Value> {
         "url":c.base,"home":c.base,"gmt_offset":c.clock.zone.hours(),
         "timezone_string":c.clock.zone.name(),"show_on_front":c.opt("show_on_front","posts")?,
         "page_for_posts":public_page(c,"page_for_posts")?,"page_on_front":public_page(c,"page_on_front")?,
-        "namespaces":[WP,EMBED,BLOCK_EDITOR,abilities::NS],"authentication":{}
+        "namespaces":[WP,EMBED,BLOCK_EDITOR,abilities::NS,diagnostics::NS],"authentication":{}
     });
     if wants("routes") {
         let mut routes = super::wp_routes(c, help)?;
-        for ns in ["", WP, EMBED, BLOCK_EDITOR, abilities::NS] {
+        for ns in ["", WP, EMBED, BLOCK_EDITOR, abilities::NS, diagnostics::NS] {
             routes[format!("/{ns}")] = descriptor(c, ns);
         }
         routes["/batch/v1"] = super::batch::describe();
@@ -68,6 +74,7 @@ fn root(c: &Ctx, r: &Http, help: bool) -> Result<Value> {
         routes[super::navigation_fallback::PATH] = super::navigation_fallback::describe(help);
         routes[super::url_details::PATH] = super::url_details::describe(help);
         abilities::register(&mut routes, help);
+        diagnostics::register(&mut routes, help);
         info["routes"] = routes;
     }
     if wants("_links") {

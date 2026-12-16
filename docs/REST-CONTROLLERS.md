@@ -1,6 +1,6 @@
 # WordPress 7.2 REST controller probes
 
-**44 of 48 selected controller probes** have a local read path. This is **not** a percentage of WordPress, the REST API, or a compatibility score. It counts exactly one deliberately limited probe per matching controller source file. A collection read can pass with no rows; it says nothing about writes, secondary routes, schema equality or the behavior of third-party software.
+**45 of 48 selected controller probes** have a local read path. This is **not** a percentage of WordPress, the REST API, or a compatibility score. It counts exactly one deliberately limited probe per matching controller source file. A collection read can pass with no rows; it says nothing about writes, secondary routes, schema equality or the behavior of third-party software.
 
 The denominator is the set of `class-wp-rest-*-controller.php` files directly in the [pinned endpoint directory](../wp-includes/rest-api/endpoints/). This includes inherited and conditional controllers, and excludes the base class, unrepresented providers, other directories, theme or plugin registrations, native extensions, and additional routes for the same controller. The [registration code](../wp-includes/rest-api.php) and the pinned controllers are references, **not executed**. Some controllers share route shapes. A route in the PHP source is not evidence it is enabled on every installation.
 
@@ -46,7 +46,7 @@ For **gap** rows the test checks the selected path family is not advertised by t
 | `search` | `wp/v2/search` | 200 | `list` |
 | `settings` | `wp/v2/settings` | 401 | `title` |
 | `sidebars` | `wp/v2/sidebars` | 401 | `list` |
-| `site-health` | `wp-site-health/v1/tests/background-updates` | gap | Native site-health CLI is not this REST test |
+| `site-health` | `wp-site-health/v1/tests/https-status` | 401 | `status` |
 | `taxonomies` | `wp/v2/taxonomies` | 200 | `category` |
 | `template-autosaves` | `wp/v2/templates/paper//front-page/autosaves` | 401 | `list` |
 | `template-revisions` | `wp/v2/templates/paper//front-page/revisions` | 401 | `list` |

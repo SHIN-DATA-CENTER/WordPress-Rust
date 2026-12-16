@@ -16,6 +16,7 @@ mod catalog;
 mod comment_routes;
 mod control_routes;
 mod design_routes;
+mod diagnostics;
 mod discovery;
 mod icon_routes;
 mod navigation_fallback;
@@ -418,8 +419,12 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
             return navigation_fallback::route(c, r);
         }
         "/wp-json/wp-abilities/v1" => return discovery::route(c, r, abilities::NS),
+        "/wp-json/wp-site-health/v1" => return discovery::route(c, r, diagnostics::NS),
         "/wp-json/batch/v1" => return batch::route(c, r),
         _ => {}
+    }
+    if let Some(test) = path.strip_prefix("/wp-json/wp-site-health/v1/tests/") {
+        return diagnostics::route(c, r, test);
     }
     if let Some(tail) = path.strip_prefix("/wp-json/wp-abilities/v1/") {
         return abilities::route(c, r, tail);

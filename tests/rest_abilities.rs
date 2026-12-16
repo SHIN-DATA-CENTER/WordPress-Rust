@@ -116,7 +116,7 @@ async fn role_filter_is_not_authorization_and_user_projection_is_current_account
     let admin = s.admin().await;
     let (reader, profile) = member(&s, &admin).await;
     let all = read(&s, &reader, "abilities").await;
-    assert_eq!(all.as_array().unwrap().len(), 5);
+    assert_eq!(all.as_array().unwrap().len(), 6);
     assert!(!all.to_string().contains("private@example.test"));
     let limited = read(
         &s,
@@ -283,8 +283,8 @@ async fn catalog_links_preserve_filters_and_bad_inputs_never_expand_scope() {
         response.expect(200).json(),
         json!([{"name":"core/get-site-info"}])
     );
-    assert_eq!(response.headers["x-wp-total"], "2");
-    assert_eq!(response.headers["x-wp-totalpages"], "2");
+    assert_eq!(response.headers["x-wp-total"], "3");
+    assert_eq!(response.headers["x-wp-totalpages"], "3");
     let link = response.headers["link"].to_str().unwrap();
     for needle in [
         "category=site",
@@ -309,7 +309,7 @@ async fn catalog_links_preserve_filters_and_bad_inputs_never_expand_scope() {
         json!([{"name":"core/settings-get"}])
     );
     let head = call(&s, &a, "HEAD", path).await;
-    assert_eq!(head.expect(200).headers["x-wp-total"], "2");
+    assert_eq!(head.expect(200).headers["x-wp-total"], "3");
     assert!(head.bytes.is_empty());
     for filter in [
         "namespace=custom",
