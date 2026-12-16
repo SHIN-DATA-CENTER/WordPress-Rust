@@ -222,6 +222,178 @@ fn cannot_initialize_unrelated_sites_or_silently_accept_wrong_flags() {
 }
 
 #[test]
+fn revisions_rewrite_reviewable_links_and_audit_covers_settings_without_replacing_edits() {
+    let site = Site::new(true);
+    let sql = r#"INSERT INTO lab_options(option_name,option_value) VALUES
+        ('home','https://canary.example.test'),('timezone_string','Asia/Tokyo'),('blogname','Canary site'),('WPLANG','ja'),
+        ('page_on_front','13'),('show_on_front','page'),('wp_page_for_privacy_policy','13'),('posts_per_page','24');
+      INSERT INTO lab_users(ID,user_login,user_email) VALUES(9,'history-writer','writer@example.test'),(7,'byline-old','old@example.test');
+      INSERT INTO lab_posts(ID,post_author,post_type,post_status,post_password,post_name,post_title,post_content,post_excerpt,post_date_gmt,post_modified,post_parent) VALUES
+        (13,9,'page','publish','','entry','Canary entry','Current content','Current excerpt','2026-01-13 10:02:01','2026-01-14 13:00:00',0),
+        (18,7,'revision','inherit','','13-revision-v1','Canary v1','<a href="https://canary.example.test/?page_id=13">Archive</a>','<a href="https://canary.example.test/?page_id=13">Excerpt</a>','2026-01-12 13:00:00','2026-01-13 15:04:01',13),
+        (19,9,'revision','inherit','','13-autosave-v1','Canary v2','Working copy before migration','','2026-01-13 06:03:02','',13);
+      INSERT INTO lab_postmeta(post_id,meta_key,meta_value) VALUES(18,'footnotes','[]');
+    "#;
+    fs::write(site.temp.path().join("source.sql"), sql).unwrap();
+    let args = ["import-mysql", "source.sql", "--prefix", "lab_"];
+    let importing = [
+        "import-mysql",
+        "source.sql",
+        "--prefix",
+        "lab_",
+        "--settings",
+    ];
+    let checking = [
+        "audit-import",
+        "mysql",
+        "source.sql",
+        "--prefix",
+        "lab_",
+        "--settings",
+        "--strict",
+    ];
+    let imported = run(&site, &importing, true);
+    assert_eq!(imported["revisions"], 2);
+    let db = site.db();
+    let version_after = version(&db);
+    let audit = run(&site, &checking, true);
+    let details = &audit["checks"]["sql_history"];
+    assert_eq!(details["source_revisions"], 2);
+    assert_eq!(details["checked_revisions"], 2);
+    assert_eq!(details["rewritten_revision_texts"], 2);
+    assert_eq!(details["checked_options"], 7);
+    assert_eq!(details["check_settings"], true);
+    assert_eq!(version(&db), version_after);
+    let (body, summary, stamp, notes, autosave): (String, String, String, Option<String>, bool) =
+        db.query_row(
+            "SELECT content,excerpt,date,footnotes,autosave FROM revisions ORDER BY id LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .unwrap();
+    assert_eq!(body, format!("<a href=\"{BASE}/?page_id=13\">Archive</a>"));
+    assert_eq!(
+        summary,
+        format!("<a href=\"{BASE}/?page_id=13\">Excerpt</a>")
+    );
+    assert_eq!(stamp, "2026-01-13 06:04:01");
+    assert_eq!(notes.as_deref(), Some("[]"));
+    assert!(!autosave);
+    assert_eq!(run(&site, &args, true)["skipped_existing_revisions"], 2);
+    assert_eq!(run(&site, &checking, true), audit);
+    db.execute(
+        "UPDATE wp_options SET option_value='changed' WHERE option_name='blogname'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        run(&site, &checking, false)["checks"]["differences"]["option_changes"],
+        1
+    );
+    let without = run(&site, &checking[..5], true);
+    assert_eq!(without["needs_review"], false);
+    assert_eq!(without["checks"]["sql_history"]["checked_options"], 0);
+    db.execute_batch("UPDATE revisions SET date='2020-01-01 00:00:00',title='changed',author=1,footnotes=NULL,autosave=1 WHERE id=(SELECT min(id) FROM revisions);
+       DELETE FROM revisions WHERE id=(SELECT max(id) FROM revisions);
+       UPDATE wp_posts SET post_modified='2020-01-01 00:00:00' WHERE ID=13;").unwrap();
+    let before = version(&db);
+    let drift = run(&site, &checking, false);
+    let d = &drift["checks"]["differences"];
+    for name in [
+        "revision_author_changes",
+        "revision_time_changes",
+        "revision_note_changes",
+        "revision_text_changes",
+        "revision_became_autosave",
+        "missing_revisions",
+        "modification_changes",
+        "option_changes",
+    ] {
+        assert_eq!(d[name], 1, "{name}");
+    }
+    assert_eq!(version(&db), before);
+}
+
+#[test]
+fn reply_identity_type_and_time_are_checked_without_ever_reporting_saved_values() {
+    let site = Site::new(true);
+    let xml=WXR.replace("<wp:comment_id>9</wp:comment_id>","<wp:comment_id>9</wp:comment_id><wp:comment_user_id>7</wp:comment_user_id><wp:comment_type>comment</wp:comment_type><wp:comment_author>CanaryUser</wp:comment_author><wp:comment_author_email>canary@example.test</wp:comment_author_email><wp:comment_date_gmt>2025-03-23 12:11:00</wp:comment_date_gmt>");
+    fs::write(site.temp.path().join("history.xml"), xml).unwrap();
+    run(&site, &["import", "history.xml"], true);
+    let db = site.db();
+    let args = ["audit-import", "wxr", "history.xml", "--strict"];
+    let result = run(&site, &args, true);
+    assert_eq!(result["checks"]["reply_dates_omitted"], 1);
+    assert_eq!(result["checks"]["modification_dates_omitted"], 2);
+    assert!(
+        run(
+            &site,
+            &["audit-import", "wxr", "history.xml", "--settings"],
+            false
+        )
+        .is_null()
+    );
+    db.execute("UPDATE wp_comments SET user_id=NULL,comment_author_email='different@example.test',comment_date='2024-01-01 00:00:00',comment_type='pingback' WHERE comment_author='CanaryUser'",[]).unwrap();
+    let before = version(&db);
+    let changed = run(&site, &args, false);
+    for key in [
+        "reply_identity_changes",
+        "reply_time_changes",
+        "reply_type_changes",
+    ] {
+        assert_eq!(changed["checks"]["differences"][key], 1, "{key}");
+    }
+    assert_eq!(version(&db), before);
+}
+
+#[test]
+fn active_site_icon_sizes_are_checked_as_expected_outputs_not_regenerated() {
+    let site = Site::new(true);
+    let root = site.temp.path();
+    fs::create_dir(root.join("img")).unwrap();
+    image::DynamicImage::new_rgb8(512, 512)
+        .save(root.join("img/icon.png"))
+        .unwrap();
+    fs::write(root.join("icon.sql"),"INSERT INTO wp_options(option_name,option_value) VALUES ('home','https://canary.example.test'),('site_icon','12'),('site_logo','12');
+    INSERT INTO wp_posts(ID,post_type,post_status,post_password,post_name,post_title,post_date_gmt) VALUES(12,'attachment','inherit','','icon','Canary icon','2026-03-14 10:20:30');
+    INSERT INTO wp_postmeta(post_id,meta_key,meta_value) VALUES(12,'_wp_attached_file','icon.png');").unwrap();
+    run(
+        &site,
+        &["import-mysql", "icon.sql", "--uploads", "img", "--settings"],
+        true,
+    );
+    let args = [
+        "audit-import",
+        "mysql",
+        "icon.sql",
+        "--uploads",
+        "img",
+        "--settings",
+        "--strict",
+    ];
+    let db = site.db();
+    let before = version(&db);
+    let clean = run(&site, &args, true);
+    assert_eq!(clean["checks"]["sql_history"]["checked_options"], 2);
+    assert_eq!(clean["checks"]["differences"]["extra_sizes"], 0);
+    assert!(clean["checks"]["expected_sizes"].as_u64().unwrap() >= 4);
+    assert_eq!(version(&db), before);
+    assert_eq!(
+        db.execute("DELETE FROM media_sizes WHERE size='site_icon-180'", [])
+            .unwrap(),
+        1
+    );
+    let before = version(&db);
+    let drift = run(&site, &args, false);
+    assert_eq!(drift["checks"]["differences"]["unsupported_options"], 1);
+    assert_eq!(
+        drift["checks"]["differences"]["missing_or_changed_sizes"],
+        1
+    );
+    assert_eq!(version(&db), before);
+}
+
+#[test]
 fn optional_original_check_covers_generated_sizes_and_never_repairs_drift() {
     let site = Site::new(true);
     let root = site.temp.path();

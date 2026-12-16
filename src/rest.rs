@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 mod batch;
 mod block_routes;
+mod catalog;
 mod comment_routes;
 mod post_routes;
 mod post_schema;
@@ -86,6 +87,10 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
             .chain(c.registry.taxonomies.keys())
             .map(String::as_str),
     ) {
+        if let Some(resource) = catalog::identify(ep) {
+            resource.register(c, help, &mut routes);
+            continue;
+        }
         if ep == "settings" {
             routes["/wp/v2/settings"] = settings_schema::descriptor(c, help);
             continue;
@@ -434,83 +439,6 @@ fn change_settings(c: &Ctx, r: &Http) -> Result<Response> {
         Ok(ok(r.q.project(settings(c)?)?))
     })
 }
-fn dictionary(c: &Ctx, ep: &str) -> Result<Value> {
-    let mut dict = json!({});
-    match ep {
-        "statuses" => {
-            for (id, label) in [
-                ("publish", "Published"),
-                ("draft", "Draft"),
-                ("pending", "Pending Review"),
-                ("private", "Private"),
-                ("future", "Scheduled"),
-                ("trash", "Trash"),
-                ("inherit", "Inherited"),
-            ] {
-                if id != "publish" && !c.at_least(Role::Contributor) {
-                    continue;
-                }
-                dict[id] = json!({"name":label,"slug":id,"public":id=="publish","private":id=="private","protected":matches!(id,"draft"|"pending"|"future"),"internal":matches!(id,"inherit"|"trash"),"queryable":id=="publish","show_in_list":id!="inherit"})
-            }
-        }
-        "taxonomies" => {
-            for (id, spec) in &c.registry.taxonomies {
-                dict[id] = json!({"name":spec.label,"slug":id,"description":"","hierarchical":spec.hierarchical,"rest_base":id,"rest_namespace":"wp/v2","types":spec.types,"visibility":{"public":true,"show_ui":true}});
-            }
-            for (id, label) in [("category", "Categories"), ("post_tag", "Tags")] {
-                dict[id] = json!({"name":label,"slug":id,"description":"","hierarchical":id=="category","rest_base":terms::route_name(id),"rest_namespace":"wp/v2","types":["post"],"visibility":{"public":true,"show_ui":true}})
-            }
-        }
-        "types" => {
-            for (id, label) in &c.registry.types {
-                dict[id] = json!({"name":label,"slug":id,"description":"","hierarchical":false,"rest_base":id,"rest_namespace":"wp/v2","taxonomies":[],"has_archive":true,"archive":format!("{}/{id}/",c.base)});
-            }
-            for (id, label) in [
-                ("post", "Posts"),
-                ("page", "Pages"),
-                ("attachment", "Media"),
-                ("wp_block", "Patterns"),
-                ("wp_navigation", "Navigation"),
-            ] {
-                if id.starts_with("wp_") && !c.at_least(Role::Editor) {
-                    continue;
-                }
-                dict[id] = json!({"name":label,"slug":id,"description":"","hierarchical":id=="page","rest_base":posts::endpoint(id),"rest_namespace":"wp/v2","taxonomies":if id=="post"{vec!["category","post_tag"]}else{vec![]},"has_archive":false})
-            }
-            let active = if c.at_least(Role::Contributor) {
-                Some(crate::themes::active(c.db)?)
-            } else {
-                None
-            };
-            if let Some(types) = dict.as_object_mut() {
-                for (id, info) in types {
-                    let edit = if id == "post" {
-                        c.at_least(Role::Contributor)
-                    } else {
-                        c.at_least(Role::Editor)
-                    };
-                    info["meta_fields"] = c.registry.schema(id, edit);
-                    if edit && let Some(theme) = &active {
-                        if id == "post" {
-                            info["wpr_default_post_format"] = json!(posts::formats::default(c)?);
-                        }
-                        let blocks = c.registry.choices(id);
-                        if !blocks.is_empty() {
-                            info["wpr_blocks"] = json!(blocks);
-                        }
-                        info["wpr_templates"] = theme.choices(id);
-                        info["wpr_footnotes"] = json!(c.registry.core_notes(id));
-                    }
-                    if let Some(taxes) = info["taxonomies"].as_array_mut() {
-                        taxes.extend(c.registry.taxes(id).map(|tax| json!(tax)));
-                    }
-                }
-            }
-        }
-        _ => return Err(Fault::not_found()),
-    }
-    Ok(dict)
-}
 pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
     let mut response = endpoint(c, r)?;
     transport::pagination(c, r, &mut response)?;
@@ -537,6 +465,9 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     let parts: Vec<_> = tail.split('/').collect();
     let ep = parts[0];
     let rest = &parts[1..];
+    if let Some(resource) = catalog::identify(ep) {
+        return catalog::route(c, r, resource, rest);
+    }
     if ep == "blocks" && crate::pattern_files::handles(rest) {
         return crate::pattern_files::route(c, r, rest);
     }
@@ -618,24 +549,13 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     if let Some(kind) = posts::type_name(ep) {
         return posts::route(c, r, kind, rest);
     }
-    match ep {
-        "settings" if rest.is_empty() => {
-            if r.read() {
-                Ok(ok(r.q.project(settings(c)?)?))
-            } else {
-                change_settings(c, r)
-            }
+    if ep == "settings" && rest.is_empty() {
+        if r.read() {
+            Ok(ok(r.q.project(settings(c)?)?))
+        } else {
+            change_settings(c, r)
         }
-        "search" if rest.is_empty() => search::route(c, r),
-        "types" | "statuses" | "taxonomies" if rest.len() <= 1 => {
-            let dict = dictionary(c, ep)?;
-            let value = if let Some(name) = rest.first() {
-                dict.get(*name).cloned().ok_or_else(Fault::not_found)?
-            } else {
-                dict
-            };
-            Ok(ok(r.q.project(value)?))
-        }
-        _ => Err(Fault::not_found()),
+    } else {
+        Err(Fault::not_found())
     }
 }

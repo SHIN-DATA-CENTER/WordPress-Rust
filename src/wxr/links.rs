@@ -30,7 +30,7 @@ struct Target {
     linked: String,
     media: bool,
 }
-pub(super) struct Links {
+pub(crate) struct Links {
     origin: String,
     map: HashMap<String, Option<Target>>,
 }
@@ -207,7 +207,7 @@ impl Links {
         result.push_str(&src[pos..]);
         result
     }
-    pub(super) fn markup(&self, markup: &str, report: &mut Report) -> Result<String> {
+    pub(crate) fn markup(&self, markup: &str, report: &mut Report) -> Result<String> {
         let mut out = String::new();
         let mut cursor = 0;
         for (count, entry) in ENTRY.captures_iter(markup).enumerate() {

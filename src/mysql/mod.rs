@@ -1,6 +1,7 @@
 //! Offline, single-site WordPress database import from MySQL/MariaDB data dumps.
 //! Accept only inert literal rows; share WordPress object remapping and transaction
 //! semantics with WXR. The source database and its users are never contacted.
+pub(crate) mod history;
 mod source_links;
 mod sql;
 pub mod widgets;
@@ -359,6 +360,7 @@ fn revisions(
     source: &str,
     report: &mut Report,
     zone: crate::clock::Zone,
+    links: &wxr::ImportedLinks,
 ) -> Result<()> {
     let users = keyed(dump.rows("users"), "id")?;
     let fields = groups(dump.rows("postmeta"), "post_id")?;
@@ -409,6 +411,8 @@ fn revisions(
             })?;
         report.content.remapped_block_ids += changed;
         report.content.missing_block_ids += missing;
+        let body = links.markup(&body, &mut report.content)?;
+        let excerpt = links.markup(row.text("post_excerpt"), &mut report.content)?;
         // Preserve autosave history as independent reviews, never replace an author's active draft.
         let mut candidates = fields
             .get(&id)
@@ -423,7 +427,7 @@ fn revisions(
                     && candidates.next().is_none()
                     && crate::footnotes::valid(raw)
             });
-        db.execute("INSERT INTO revisions(post_id,author,date,title,content,excerpt,autosave,footnotes) VALUES(?,?,?,?,?,?,0,?)",params![parent,author,timestamp,row.text("post_title"),body,row.text("post_excerpt"),notes])?;
+        db.execute("INSERT INTO revisions(post_id,author,date,title,content,excerpt,autosave,footnotes) VALUES(?,?,?,?,?,?,0,?)",params![parent,author,timestamp,row.text("post_title"),body,excerpt,notes])?;
         let local = db.last_insert_rowid();
         db.execute(
             "INSERT INTO wxr_objects(source,kind,external_id,local_id) VALUES(?,'revision',?,?)",
@@ -433,12 +437,13 @@ fn revisions(
     }
     Ok(())
 }
-fn settings(
+fn settings_values<'a>(
     db: &Connection,
     source: &str,
-    options: &OptionsMap,
+    options: &OptionsMap<'a>,
     report: &mut Report,
-) -> Result<()> {
+    branding: fn(&Connection, &str, i64) -> Result<bool>,
+) -> Result<BTreeMap<&'a str, String>> {
     let mut values = BTreeMap::<&str, String>::new();
     if let Some(zone) = source_zone(options)? {
         values.insert("timezone_string", zone.name());
@@ -498,7 +503,7 @@ fn settings(
             "site_logo" | "site_icon" if val == "0" => Some(val.into()),
             "site_logo" | "site_icon" => {
                 if let Some(id) = mapped(db, source, "post", val)?
-                    && crate::media::branding::prepare(db, name, id)?
+                    && branding(db, name, id)?
                 {
                     Some(id.to_string())
                 } else {
@@ -600,6 +605,15 @@ fn settings(
             }
         }
     }
+    Ok(values)
+}
+fn settings(
+    db: &Connection,
+    source: &str,
+    options: &OptionsMap,
+    report: &mut Report,
+) -> Result<()> {
+    let values = settings_values(db, source, options, report, crate::media::branding::prepare)?;
     for (k, value) in values {
         db::set(db, k, &value)?;
         report.applied_settings.push(k.to_owned());
@@ -672,6 +686,9 @@ pub(crate) fn discussion_input(
 #[derive(Default, Serialize)]
 pub(crate) struct AuditInput {
     #[serde(skip)]
+    dump: Dump,
+    check_settings: bool,
+    #[serde(skip)]
     pub xml: String,
     #[serde(skip)]
     pub zone: Option<crate::clock::Zone>,
@@ -689,6 +706,7 @@ pub(crate) fn audit_source(
     prefix: &str,
     source_url: Option<&str>,
     permalinks: bool,
+    check_settings: bool,
 ) -> Result<AuditInput> {
     let dump = if permalinks {
         sql::read_for_links(sql, prefix)?
@@ -702,6 +720,7 @@ pub(crate) fn audit_source(
     let mut input = AuditInput {
         zone: source_zone(&opts)?,
         xml,
+        check_settings,
         skipped_transient_posts: report.ignored_transient_posts,
         excluded_revisions: posts
             .values()
@@ -729,6 +748,7 @@ pub(crate) fn audit_source(
             }
         }
     }
+    input.dump = dump;
     Ok(input)
 }
 
@@ -772,12 +792,13 @@ pub fn import(db: &Connection, base: &str, sql: &str, options: &Options) -> Resu
     if options.settings {
         crate::media::policy::early(db, &opts)?;
     }
-    report.content =
-        wxr::import_in_transaction(db, base, &xml, options.uploads, options.dry_run, zone, None)?;
+    let (content, links) =
+        wxr::import_with_links(db, base, &xml, options.uploads, options.dry_run, zone, None)?;
+    report.content = content;
     if report.content.created + report.content.skipped_existing == 0 {
         return Err(Fault::bad("No importable posts were found."));
     }
-    revisions(db, &dump, source, &mut report, zone)?;
+    revisions(db, &dump, source, &mut report, zone, &links)?;
     if options.settings {
         settings(db, source, &opts, &mut report)?;
     }

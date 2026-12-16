@@ -111,6 +111,7 @@ async fn key_routes_discoverable_options_and_read_permissions_are_distinct() {
         "tags",
         "search",
         "types",
+        "statuses",
         "taxonomies",
         "block-types",
     ] {
@@ -141,6 +142,10 @@ async fn key_routes_discoverable_options_and_read_permissions_are_distinct() {
         "settings",
         "categories",
         "tags",
+        "types",
+        "statuses",
+        "taxonomies",
+        "search",
         "block-types",
     ] {
         let path = format!("/wp/v2/{key}");
@@ -167,6 +172,6 @@ async fn key_routes_discoverable_options_and_read_permissions_are_distinct() {
     println!(
         "{}",
         json!({"surface":"wp72/native-discovery","anonymous_patterns":public.len(),
-        "admin_patterns":authorized.len(),"controller_pairs_checked":9,"full_reference_route_equivalence_tested":false})
+        "admin_patterns":authorized.len(),"controller_pairs_checked":13,"full_reference_route_equivalence_tested":false})
     );
 }

@@ -59,6 +59,26 @@ async fn declarative_types_fields_taxonomy_and_visibility_are_persistent() {
         .json();
     assert_eq!(types["taxonomies"], json!(["genre"]));
     assert_eq!(types["archive"], format!("{BASE}/book/"));
+    let taxes = site
+        .api(&guest, "GET", "taxonomies?type=book", Value::Null)
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(taxes.as_object().unwrap().len(), 1);
+    assert_eq!(taxes["genre"]["types"], json!(["book"]));
+    assert_eq!(
+        taxes["genre"]["_links"]["wp:items"][0]["href"],
+        format!("{BASE}/wp-json/wp/v2/genre")
+    );
+    let opts = site
+        .api(&guest, "OPTIONS", "search", Value::Null)
+        .await
+        .expect(200)
+        .json();
+    let kinds = opts["endpoints"][0]["args"]["subtype"]["items"]["enum"]
+        .as_array()
+        .unwrap();
+    assert!(kinds.contains(&json!("book")) && kinds.contains(&json!("genre")));
     assert!(types["meta_fields"]["review_score"].is_null());
     assert_eq!(
         site.api(&admin, "GET", "types/book", Value::Null)

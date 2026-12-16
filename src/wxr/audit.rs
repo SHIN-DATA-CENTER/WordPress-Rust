@@ -53,6 +53,10 @@ struct Checks {
     remapped_ids: usize,
     source_replies: usize,
     checked_replies: usize,
+    modification_dates_omitted: usize,
+    reply_dates_omitted: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sql_history: Option<mysql::history::History>,
     rewritten_texts: usize,
     policy_private: usize,
     // These counters may overlap. No count is a percentage.
@@ -95,6 +99,12 @@ struct Differences {
     reply_status_changes: usize,
     reply_body_changes: usize,
     reply_metadata_changes: usize,
+    reply_identity_changes: usize,
+    reply_type_changes: usize,
+    reply_time_changes: usize,
+    modification_changes: usize,
+    #[serde(flatten)]
+    history: mysql::history::Differences,
 }
 
 fn lookup(state: &Import<'_>, kind: &str, external: &str) -> Result<Option<i64>> {
@@ -135,6 +145,23 @@ fn local(state: &Import<'_>, kind: &str, id: i64) -> Result<Option<i64>> {
     }
 }
 
+fn checked_time(
+    n: Element,
+    gmt: &'static str,
+    local: &'static str,
+    zone: Zone,
+    current: &str,
+    omitted: &mut usize,
+) -> Result<bool> {
+    let mut probe = Report::default();
+    let expected = stamp(n, gmt, local, zone, &mut probe)?;
+    if probe.dates_defaulted != 0 {
+        *omitted += 1;
+        return Ok(false);
+    }
+    Ok(expected != current)
+}
+
 fn check_replies(
     state: &mut Import<'_>,
     node: Element,
@@ -158,9 +185,51 @@ fn check_replies(
             continue;
         }
         out.checked_replies += 1;
-        let (post,parent,status,body):(i64,i64,String,String)=state.db.query_row(
-            "SELECT comment_post_ID,comment_parent,comment_approved,comment_content FROM wp_comments WHERE comment_ID=?",
-            [current],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+        let (post, parent, status, body, user, name, email, url, date, kind) = state.db.query_row(
+            "SELECT comment_post_ID,comment_parent,comment_approved,comment_content,user_id,
+            comment_author,comment_author_email,comment_author_url,comment_date,comment_type
+            FROM wp_comments WHERE comment_ID=?",
+            [current],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, String>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, String>(9)?,
+                ))
+            },
+        )?;
+        let old_user = integer(n, "comment_user_id")?;
+        let expected_user = state.by_author_id.get(&old_user).copied();
+        out.differences.reply_identity_changes += usize::from(
+            user != expected_user
+                || old_user > 0 && expected_user.is_none()
+                || name != field(n, "comment_author")
+                || email != field(n, "comment_author_email")
+                || url != field(n, "comment_author_url"),
+        );
+        let kind_in = field(n, "comment_type");
+        out.differences.reply_type_changes += usize::from(
+            kind != if kind_in.is_empty() {
+                "comment"
+            } else {
+                &kind_in
+            },
+        );
+        out.differences.reply_time_changes += usize::from(checked_time(
+            n,
+            "comment_date_gmt",
+            "comment_date",
+            state.source_zone,
+            &date,
+            &mut out.reply_dates_omitted,
+        )?);
         let desired = match field(n, "comment_approved").as_str() {
             "1" | "approve" | "approved" => "approved",
             "spam" => "spam",
@@ -231,6 +300,14 @@ fn check_item(state: &mut Import<'_>, out: &mut Checks, item: Element, id: i64) 
     } else {
         d.dates_unverifiable += 1;
     }
+    d.modification_changes += usize::from(checked_time(
+        item,
+        "post_modified_gmt",
+        "post_modified",
+        state.source_zone,
+        &post.modified,
+        &mut out.modification_dates_omitted,
+    )?);
     let raw = value(item, Some(CONTENT), "encoded");
     let (remapped, _, missing) = crate::blocks::remap(&raw, |kind, old| {
         if kind == "user" {
@@ -326,6 +403,7 @@ fn inspect(
     xml: &str,
     zone: Zone,
     uploads: Option<&Path>,
+    scope: Option<&mysql::AuditInput>,
 ) -> Result<Checks> {
     let doc = document(xml)?;
     if children(doc.root_element(), None, "channel").count() != 1 {
@@ -420,6 +498,16 @@ fn inspect(
             &mut reply_targets,
         )?;
     }
+    if let Some(input) = scope {
+        out.sql_history = Some(input.compare(
+            db,
+            &state.source,
+            zone,
+            &state.links,
+            &mut state.report,
+            &mut out.differences.history,
+        )?);
+    }
     out.differences.unresolved_media_links = state.report.unresolved_media_urls;
     out.differences.ambiguous_links = state.report.ambiguous_urls;
     Ok(out)
@@ -431,6 +519,7 @@ fn audit(
     xml: &str,
     zone: Option<Zone>,
     uploads: Option<&Path>,
+    scope: Option<&mysql::AuditInput>,
 ) -> Result<Checks> {
     let db = Connection::open_with_flags(
         paths::ordinary(path)?,
@@ -450,7 +539,7 @@ fn audit(
         Some(zone) => zone,
         None => Zone::load(&tx)?,
     };
-    let report = inspect(&tx, base, xml, zone, uploads)?;
+    let report = inspect(&tx, base, xml, zone, uploads, scope)?;
     tx.rollback()?;
     Ok(report)
 }
@@ -468,6 +557,7 @@ pub fn command(path: &Path, base: &str, args: &[String]) -> Result<()> {
     let mut source = None;
     let mut permalinks = false;
     let mut strict = false;
+    let mut settings = false;
     let mut uploads = None;
     let mut flags = flags.iter();
     while let Some(flag) = flags.next() {
@@ -485,6 +575,7 @@ pub fn command(path: &Path, base: &str, args: &[String]) -> Result<()> {
             "--uploads" if uploads.is_none() => {
                 uploads = Some(paths::ordinary(Path::new(value()?))?)
             }
+            "--settings" if sql && !settings => settings = true,
             "--strict" if !strict => strict = true,
             _ => {
                 return Err(Fault::bad(
@@ -504,7 +595,7 @@ pub fn command(path: &Path, base: &str, args: &[String]) -> Result<()> {
     let text = std::str::from_utf8(&raw).map_err(|_| Fault::bad("Expected a UTF-8 export."))?;
     let scope = if sql {
         Some(
-            mysql::audit_source(text, prefix.unwrap_or("wp_"), source, permalinks)
+            mysql::audit_source(text, prefix.unwrap_or("wp_"), source, permalinks, settings)
                 .map_err(|_| Fault::bad("Cannot normalize this dump with the supplied options."))?,
         )
     } else {
@@ -513,7 +604,7 @@ pub fn command(path: &Path, base: &str, args: &[String]) -> Result<()> {
     let (xml, zone) = scope
         .as_ref()
         .map_or((text, None), |input| (input.xml.as_str(), input.zone));
-    let mut report=audit(path,base,xml,zone,uploads.as_deref())
+    let mut report=audit(path,base,xml,zone,uploads.as_deref(),scope.as_ref())
     .map_err(|_|Fault::bad("Unable to compare. Check the site, schema, export format and previously imported source."))?;
     if let Some(sql) = &scope {
         report.differences.unpaired_sql_rows = sql.unpaired_comments

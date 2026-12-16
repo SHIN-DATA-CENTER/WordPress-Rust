@@ -12,8 +12,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-const ICON_SIZES: [u32; 4] = [32, 180, 192, 270];
-const MIN_ICON: i64 = 512;
+pub(super) const ICON_SIZES: [u32; 4] = [32, 180, 192, 270];
+pub(super) const MIN_ICON: i64 = 512;
 const FALLBACK: &str = "/wp-includes/images/w-logo-gray-white-bg.png";
 
 struct Image {
@@ -106,6 +106,16 @@ fn generate(db: &Connection, img: &Image) -> Result<()> {
     Ok(())
 }
 
+/// Read-only import audits must never create missing icon renditions.
+pub(crate) fn ready(db: &Connection, key: &str, id: i64) -> Result<bool> {
+    if id == 0 {
+        return Ok(true);
+    }
+    let Some(img) = image(db, id)? else {
+        return Ok(false);
+    };
+    Ok(key != "site_icon" || img.valid_icon() && renditions(db, &img)?.len() == ICON_SIZES.len())
+}
 /// Validate and prepare only. The caller stores the mapped option after this
 /// succeeds; a dump with a pending or private attachment reports it as skipped.
 pub(crate) fn prepare(db: &Connection, key: &str, id: i64) -> Result<bool> {

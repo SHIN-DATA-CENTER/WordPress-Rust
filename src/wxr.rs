@@ -4,6 +4,7 @@ pub mod audit;
 mod bundle;
 pub mod discussion;
 mod links;
+pub(crate) use links::Links as ImportedLinks;
 mod menus;
 use crate::{
     data::{date, esc, link, now, slug},
@@ -1004,6 +1005,19 @@ pub(crate) fn import_in_transaction(
     source_zone: crate::clock::Zone,
     manifest: Option<&bundle::Manifest>,
 ) -> Result<Report> {
+    import_with_links(db, base, text, uploads, dry_run, source_zone, manifest)
+        .map(|(report, _)| report)
+}
+/// Keep this source's fully indexed local destinations for SQL-only revisions.
+pub(crate) fn import_with_links(
+    db: &Connection,
+    base: &str,
+    text: &str,
+    uploads: Option<&Path>,
+    dry_run: bool,
+    source_zone: crate::clock::Zone,
+    manifest: Option<&bundle::Manifest>,
+) -> Result<(Report, ImportedLinks)> {
     if db.is_autocommit() {
         return Err(Fault::conflict("An import transaction is required."));
     }
@@ -1043,7 +1057,7 @@ pub(crate) fn import_in_transaction(
     }
     state.verify_ancestry()?;
     menus::convert(&mut state, &pending)?;
-    Ok(state.report)
+    Ok((state.report, state.links))
 }
 pub(crate) fn xml(s: &str) -> String {
     esc(&s
