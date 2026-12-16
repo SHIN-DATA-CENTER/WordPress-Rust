@@ -161,7 +161,9 @@ pub(super) fn pagination(c: &Ctx, r: &Http, response: &mut Response) -> Result<(
         for (key, value) in &r.q.0 {
             let ability_filter = path.trim_end_matches('/') == "wp-abilities/v1/abilities"
                 && super::abilities::link_key(key);
-            if !ability_filter && !filter_key(c, key) {
+            let sticky_filter =
+                path.trim_end_matches('/') == "wp/v2/posts" && key == "ignore_sticky";
+            if !ability_filter && !sticky_filter && !filter_key(c, key) {
                 continue;
             }
             match value {

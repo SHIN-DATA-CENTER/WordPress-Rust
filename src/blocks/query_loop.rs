@@ -235,7 +235,14 @@ impl Loop {
             let skip = base + (current - 1) * size;
             q.set("offset", skip);
             // No caller-supplied context, status, password or other REST fields.
-            let (total, items) = posts::listing_preview(c, kind, &q)?;
+            let (total, items) = if kind == "post"
+                && current == 1
+                && (options["sticky"].is_null() || options["sticky"] == "")
+            {
+                posts::loop_listing(c, &q)?
+            } else {
+                posts::listing_preview(c, kind, &q)?
+            };
             state.total = total;
             state.pages = ((total - base).max(0) + size - 1) / size;
             let cap = number(&options["pages"], 0);

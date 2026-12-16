@@ -130,6 +130,36 @@ The native endpoint is intentionally **read-only**. Unlike the optional creation
 
 The [classic menu workflow](CLASSIC-MENUS.md#manage-native-classic-menus) exposes `menus`, `menu-items` and `menu-locations` under `wp/v2`. An administrator can read location assignments and manage native classic records. A contributor, author or editor can read menu records and valid published items in view context, not drafts, editing data or location resources. Subscribers and anonymous users cannot read the collections. Discovery and OPTIONS describe shapes, not authorization to perform writes. The keyed location collection matches the single native `primary` slot. Item and menu collections support `include`, `exclude`, `search`, `orderby`, `order`, `page`, `per_page` and `_fields`. Use `menus`, `parent` and `status` on items. `search` checks explicit titles, not a resolved fallback. Unfiltered items default to `publish`. Read `context=edit` before writing to obtain an optional revision guard.
 
+## Sticky post order
+
+`GET /wp-json/wp/v2/posts?per_page=2` ignores promotion by default. Set
+`ignore_sticky=false` (or `0`) to use the native posts index order on
+the first unfiltered page. This is not the same as `sticky=true` (only
+pinned rows) or `sticky=false` (only unpinned rows). `OPTIONS` describes
+the boolean; pagination links retain an explicit choice. If an existing
+native taxonomy already owns that name, its numeric term filter takes
+precedence and the new switch is unavailable.
+
+* Keep sticky rows **on this page** at the front in their original order.
+  Then insert other eligible published sticky rows newest first, without
+  replacing the page's ordinary records. A promoted row can also occur in
+  its normal position on a later page. Totals, offset and links describe
+  the ordinary query; the first response can exceed `per_page`.
+* Excluded IDs stay excluded. An explicit inclusion, search term, author,
+  taxonomy or other content filter, edit context, non-public status, later
+  page or nonzero offset keeps the ordinary order. This intentionally avoids
+  broadening constrained queries. Presentation controls like `_fields`
+  and `_embed` do not turn promotion off.
+* The public latest-posts index and designated posts page use the same
+  first-page behavior without a REST flag. The combined list never exceeds
+  100 rows; once full, omitted pins keep only their natural placement.
+  A singular [independent query block](BLOCK-EDITOR.md#paginated-query-loops)
+  has a separate 20-row ceiling and omits protected posts.
+
+See the [7.2 REST controller](../wp-includes/rest-api/endpoints/class-wp-rest-posts-controller.php)
+and [WP_Query](../wp-includes/class-wp-query.php). This is a bounded subset,
+not all upstream query combinations. Regression: `cargo test --test sticky_posts`.
+
 ## Discovery and collections
 
 Public HTML advertises the REST root with a `Link` header and `link[rel="https://api.w.org/"]`. Published, unlocked single articles and pages additionally identify their JSON resource (alternate, `application/json`). `/wp-json/`, `/wp-json/wp/v2` and `/?rest_route=/wp/v2/posts` are supported. Prefix paths with `/sites/SLUG` for a subsite. Route discovery and `OPTIONS` describe the supported subset; they do not imply that the current credential may write.

@@ -1,6 +1,8 @@
 mod filters;
 pub(crate) mod formats;
 mod hierarchy;
+mod sticky;
+use sticky::Listing;
 pub(crate) mod sections;
 use crate::{
     auth::{Actor, Role},
@@ -367,7 +369,13 @@ pub fn by_id(db: &Connection, id: i64) -> Result<Post> {
     .ok_or_else(Fault::not_found)
 }
 pub fn listing(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec<Post>)> {
-    listing_select(c, kind, q, COLUMNS, true)
+    listing_select(c, kind, q, Listing::Normal)
+}
+pub(crate) fn index_listing(c: &Ctx, q: &Data) -> Result<(i64, Vec<Post>)> {
+    listing_select(c, "post", q, Listing::Index)
+}
+pub(crate) fn loop_listing(c: &Ctx, q: &Data) -> Result<(i64, Vec<Post>)> {
+    listing_select(c, "post", q, Listing::Loop)
 }
 fn preview_columns() -> String {
     COLUMNS.replace(
@@ -377,7 +385,7 @@ fn preview_columns() -> String {
 }
 /// Bound memory when a block only needs a short excerpt, not entire articles.
 pub(crate) fn listing_preview(c: &Ctx, kind: &str, q: &Data) -> Result<(i64, Vec<Post>)> {
-    listing_select(c, kind, q, &preview_columns(), false)
+    listing_select(c, kind, q, Listing::Preview)
 }
 /// Never materialize multi-megabyte article bodies to compute a comment link.
 pub(crate) fn link_preview(db: &Connection, id: i64) -> Result<Post> {
@@ -389,13 +397,10 @@ pub(crate) fn link_preview(db: &Connection, id: i64) -> Result<Post> {
     .optional()?
     .ok_or_else(Fault::not_found)
 }
-fn listing_select(
-    c: &Ctx,
-    kind: &str,
-    q: &Data,
-    columns: &str,
-    include_protected: bool,
-) -> Result<(i64, Vec<Post>)> {
+fn listing_select(c: &Ctx, kind: &str, q: &Data, mode: Listing) -> Result<(i64, Vec<Post>)> {
+    let include_protected = mode.full();
+    let preview = (!include_protected).then(preview_columns);
+    let columns = preview.as_deref().unwrap_or(COLUMNS);
     let mut f = Filter::default();
     if !include_protected || !q.text("search", "").is_empty() && q.text("context", "view") != "edit"
     {
@@ -513,7 +518,11 @@ fn listing_select(
         );
     }
     let order = filters::order(&mut f, q)?;
-    f.page(c.db, columns, "wp_posts", &order, Page::new(q)?, Post::row)
+    let page = Page::new(q)?;
+    let ceiling = mode.ceiling(q, page)?;
+    let (total, mut list) = f.page(c.db, columns, "wp_posts", &order, page, Post::row)?;
+    sticky::prepend(c.db, columns, f, ceiling, total, &mut list)?;
+    Ok((total, list))
 }
 fn select_template(c: &Ctx, kind: &str, p: &mut Post, d: &Data) -> Result<()> {
     if let Some(value) = d.0.get("template") {
@@ -1083,7 +1092,16 @@ pub fn route(c: &Ctx, r: &Http, kind: &str, parts: &[&str]) -> Result<Response> 
                 get(c.db, kind, id)?.representation(c, edit, &select)?,
             )?));
         }
-        let (total, list) = listing(c, kind, &r.q)?;
+        // The REST controller normally ignores stickies. Do not reinterpret
+        // a previously registered native taxonomy with the same name.
+        let (total, list) = if kind == "post"
+            && !c.registry.taxonomies.contains_key("ignore_sticky")
+            && !r.q.flag("ignore_sticky", true)?
+        {
+            index_listing(c, &r.q)?
+        } else {
+            listing(c, kind, &r.q)?
+        };
         let values = list
             .iter()
             .map(|p| p.representation(c, edit, &select))

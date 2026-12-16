@@ -178,6 +178,10 @@ pub(super) fn details(c: &Ctx, kind: &str, resource: Resource, route: &mut Value
     }
     let help = route.get("schema").is_some();
     let collection = resource == Collection;
+    if collection && kind == "post" && !c.registry.taxonomies.contains_key("ignore_sticky") {
+        route["endpoints"][0]["args"]["ignore_sticky"] =
+            json!({"type":"boolean","default":true,"required":false});
+    }
     for tax in c.registry.taxes(kind) {
         if collection {
             let filters = &mut route["endpoints"][0]["args"];

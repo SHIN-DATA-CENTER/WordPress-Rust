@@ -346,12 +346,13 @@ fn archive(
     term: Option<&terms::Term>,
 ) -> Result<Response> {
     let page = Page::new(q)?;
-    let (total, mut list) = posts::listing(c, kind, q)?;
+    let (total, list) = if kind == "post" && matches!(view, "home" | "front") {
+        posts::index_listing(c, q)?
+    } else {
+        posts::listing(c, kind, q)?
+    };
     if page.n > 1 && page.n > page.pages(total) {
         return Err(Fault::not_found());
-    }
-    if matches!(view, "home" | "front") {
-        list.sort_by_key(|p| !p.sticky)
     }
     let listing = crate::themes::listing::Listing::new(c, q, path, view, page, total, list.len())?;
     let heading = crate::themes::archive::Heading::new(c, q, label, view, term, total, listing);
