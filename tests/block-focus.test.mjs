@@ -18,6 +18,33 @@ function input(value=source) {
     dispatchEvent(event) {this.events.push({kind:event.type,bubbles:event.bubbles});}
   };
 }
+test('read-only review distinguishes active, unknown, parent-dependent and saved source',()=>{
+  const catalog=outlineCases().map(({name})=>({name,is_dynamic:name==='core/archives'}));
+  const value=[
+    '<!-- wp:paragraph --><p>First</p><!-- /wp:paragraph -->',
+    '<!-- wp:example/unknown {"name":"literal"} --><p>Backup</p><!-- /wp:example/unknown -->',
+    '<!-- wp:example/list /-->',
+    '<!-- wp:archives /-->',
+    '<!-- wp:missing /-->',
+    '<!-- wp:tab-panel /-->',
+    '<!-- wp:tabs --><!-- wp:tab-panels --><!-- wp:tab-panel /--><!-- /wp:tab-panels --><!-- /wp:tabs -->',
+    '<!-- wp:not-in-this-release /-->'
+  ].join('\n');
+  const area=input(value), list=window.wprOutline(area);
+  const states=Array.from(list.review(catalog,[{name:'example/list'}]));
+  assert.deepEqual(states,['saved','unknown','extension','native','unsupported','orphan','saved','context','context','unknown']);
+  for(const partial of [null,{},[],catalog.slice(1),[...catalog.slice(1),catalog[1]]]){
+    const result=list.review(partial);
+    assert.equal(result[0],'unavailable');
+    assert.equal(result[1],'unknown');
+    assert.equal(result[2],'unknown');
+  }
+  assert.deepEqual(area.events,[]);
+  assert.equal(area.value,value);
+  area.value+=' changed';
+  assert.throws(()=>list.review(catalog),/source changed/);
+});
+
 test('all 115 pinned syntax probes and an unknown namespace can be located without changing the source',()=>{
   const area=input(), list=window.wprOutline(area);
   assert.equal(list.labels.length,119);

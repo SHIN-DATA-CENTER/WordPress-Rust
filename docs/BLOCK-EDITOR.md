@@ -36,6 +36,12 @@ The additional `node --test tests/outline-acceptance.mjs` check uses the same fi
 
 For nested edits keep the same block type and a single root. Use source mode to remove a selection, change its parent or edit an unsupported type. Reload the list after source edits. This workflow requires well-formed boundaries matching the pinned WordPress parser (maximum 4,096 blocks, 64 levels); it never repairs ambiguous input automatically. Source offsets refer to the textarea value after normal browser newline handling, not the bytes of an imported file.
 
+### Review before publishing
+
+**Browse blocks** requests the 115 core names and native-renderer flags from this site's authenticated REST catalog. It sends no draft text, attributes or private metadata for this check. A **Review** prefix and count flag names outside the current registry or active post-type extensions, unsupported components, missing ancestor context and an unavailable catalog. Select an entry for its explanation. This does not rewrite the source, save, contact a feed or execute code. A missing catalog does not prevent source editing.
+
+This is a name and ancestry check, not a visual preview or guarantee. It cannot tell whether an individual combination of attributes, data, shortcodes, media or references can render. Some children use their parent renderer, saved HTML is filtered, and supported dynamic handlers may legitimately output nothing. In particular, an RSS client, legacy PHP widgets, the editor's missing-block placeholder and theme template parts are not hydrated as article blocks. Use a preview and inspect stored source before publishing.
+
 ## Search and insert existing library images
 
 While editing a post, page, supported custom type or synced pattern as an author with the relevant edit rights, open **Find library images**. Press **Search images** with no terms to browse all public images, twelve per page. The picker only uses the current site's [Media collection](https://developer.wordpress.org/rest-api/reference/media/), never an external image service. Search terms stay outside the post data. New file uploads remain on **Media**.

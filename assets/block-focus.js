@@ -190,6 +190,44 @@
     return entries;
   }
 
+  // Check names and structural prerequisites only. No draft content or
+  // attribute values are sent to a renderer to produce these hints.
+  const contextFor=new Map([
+    ['accordion',['accordion-item','accordion-heading','accordion-panel']],
+    ['tabs',['tab-list','tab-panels','tab-panel']],
+    ['navigation',['navigation-overlay-close']],
+    ['comment-template',['comment-author-name','comment-date','comment-content','comment-reply-link']],
+    ['comments-pagination',['comments-pagination-previous','comments-pagination-numbers','comments-pagination-next']],
+    ['terms-query',['term-template','term-name','term-description','term-count']],
+    ['query',['post-template','query-no-results','query-pagination','query-pagination-previous','query-pagination-next','query-pagination-numbers','query-total']]
+  ].flatMap(([parent,names])=>names.map(name=>['core/'+name,'core/'+parent])));
+  const unavailableHere=new Set(['core/rss','core/legacy-widget','core/widget-group','core/missing',
+    'core/template-part','core/page-list-item','core/comment-edit-link']);
+  function review(entries,catalog,extensions){
+    const byName=new Map();
+    if(Array.isArray(catalog))for(const item of catalog){
+      if(typeof item?.name==='string'&&item.name.startsWith('core/')&&typeof item.is_dynamic==='boolean'){
+        byName.set(item.name,item.is_dynamic);
+      }
+    }
+    const ready=byName.size===115&&catalog.length===115;
+    const registered=new Set(extensions.map(item=>item.name));
+    return entries.map(({name,parent})=>{
+      if(!name.startsWith('core/'))return registered.has(name)?'extension':'unknown';
+      if(!ready)return 'unavailable';
+      if(!byName.has(name))return 'unknown';
+      if(unavailableHere.has(name))return 'unsupported';
+      const needed=contextFor.get(name);
+      if(needed){
+        for(let owner=parent;owner;owner=owner.parent){
+          if(owner.name===needed)return 'context';
+        }
+        return 'orphan';
+      }
+      return byName.get(name)?'native':'saved';
+    });
+  }
+
   window.wprOutline = area => {
     const snapshot = area.value;
     const entries = outline(snapshot);
@@ -349,6 +387,10 @@
         const title=labelOf(item);
         return (i+1)+'. '+('› '.repeat(item.depth))+(title?title.slice(0,128)+' · ':'')+item.name;
       }),
+      review(catalog,extensions=[]){
+        if(area.value!==snapshot)stale();
+        return review(entries,catalog,extensions);
+      },
       label:index=>labelOf(region(index)),
       canRename:index=>renamable(region(index)),
       rename(index,value) {

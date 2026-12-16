@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import { Script } from 'node:vm';
-import { blocks } from './outline-cases.mjs';
+import { blocks, outlineCases } from './outline-cases.mjs';
 import { recovery as localControls } from './private-drafts-fixture.mjs';
 import { randomUUID } from 'node:crypto';
 import { parseDocument } from './pinned-parser.mjs';
@@ -12,8 +12,9 @@ import { parseDocument } from './pinned-parser.mjs';
 const outline = new Script(readFileSync(new URL('../assets/block-focus.js', import.meta.url), 'utf8'));
 
 const admin = new Script(readFileSync(new URL('../assets/admin.js', import.meta.url), 'utf8'));
-async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', starters = [], savedPatterns=[], selectedPattern, extensionBlocks=[], registeredBlock, patternMode, defaultFormat, postFormat, notes, recoveredNotes, blockedNotes=false, secure=true, accept=true, local, reject=0,catalog } = {}) {
+async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', starters = [], savedPatterns=[], selectedPattern, extensionBlocks=[], registeredBlock, patternMode, defaultFormat, postFormat, notes, recoveredNotes, blockedNotes=false, secure=true, accept=true, local, reject=0,catalog,blockTypes=[] } = {}) {
   let timer;
+  const blockReads=[];
   const notice = {}, writes = [], previews=[],queries=[],stamp={};
   const isPattern=patternMode!==undefined;
   const record = { id:42, status, template, version:7, title:{raw:'Title'}, content:{raw:'Body'}, excerpt:{raw:''},
@@ -38,7 +39,9 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
   const kind={set innerHTML(html){this.markup=html;this.value=/<option value="([^"]+)" selected>/.exec(html)?.[1]??'';}};
   const transform={},newText={value:''},before={},after={};
   const up={},down={},info={},label={},apply={},hint={},copy={},remove={},undo={};
+  const review={},output={};
   const chooser={hidden:true,querySelector:sel=>({
+    '[data-outline-review]':review,'[data-outline-output]':output,
     '[data-outline-type]':kind,'[data-outline-text]':newText,'[data-action="outline-transform"]':transform,
     '[data-action="outline-before"]':before,'[data-action="outline-after"]':after,
     '[data-outline-name]':label,'[data-action="outline-rename"]':apply,'[data-outline-hint]':hint,
@@ -89,6 +92,10 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
   }
   async function fetch(url,request) {
     const route=url.slice('/test/wp-json/wp/v2/'.length);
+    if(route.startsWith('block-types/core?')){
+      blockReads.push(route);
+      return {ok:blockTypes!==null,status:503,headers:{get:()=>null},json:async()=>blockTypes??{}};
+    }
     if(route.startsWith('blocks/13?')||route.startsWith('blocks/15?')){
       return {ok:true,headers:{get:()=>null},json:async()=>selectedPattern};
     }
@@ -128,7 +135,7 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     return event.defaultPrevented;
   };
   const act=async action=>{panel.onclick({target:{closest:()=>({dataset:{action}})}});await flush();};
-  return {tick:()=>timer?.(),form,edit,key,fields,writes,notice,queries,stamp,save,panel,previews,act,noteFields,chooser,list,up,down,info,label,apply,hint,copy,remove,undo,kind,transform,newText,before,after};
+  return {tick:()=>timer?.(),blockReads,form,edit,key,fields,writes,notice,queries,stamp,save,panel,previews,act,noteFields,chooser,list,up,down,info,label,apply,hint,copy,remove,undo,kind,transform,newText,before,after};
 }
 
 
@@ -234,6 +241,46 @@ test('block labels can be applied from the keyboard without submitting until an 
   ui.key();
   await flush();
   assert.equal(ui.writes[0].body.content,ui.fields.content.value);
+});
+
+test('block review labels problem rows and never uploads the draft or drops an unknown sibling',async()=>{
+  const info=outlineCases().map(({name})=>({name,is_dynamic:name==='core/site-title'}));
+  const ui=await editor({blockTypes:info,extensionBlocks:[{name:'library/source',title:'Source'}]});
+  const known='<!-- wp:paragraph --><p>Trailhead</p><!-- /wp:paragraph -->';
+  const tail='\n<!-- wp:custom/route {"map":"保留"} --><p>Keep exactly.</p><!-- /wp:custom/route -->\n'+
+             '<!-- wp:library/source /-->\n<!-- wp:rss /-->\n<!-- wp:site-title /-->';
+  ui.fields.content.value=known+tail;
+  await ui.act('outline');
+  assert.equal(ui.chooser.hidden,false,ui.notice.textContent);
+  const status=ui.chooser.querySelector('[data-outline-review]');
+  assert.match(status.textContent,/Blocks to review: 2\./);
+  assert.equal((ui.list.markup.match(/\[Review\]/g)||[]).length,2);
+  for(const [number,expected] of [/Uses saved/,/Unsupported block/,/local extension/,/No native/,/Native block/].entries()){
+    ui.list.selectedIndex=number;ui.list.onchange();
+    assert.match(ui.chooser.querySelector('[data-outline-output]').textContent,expected);
+  }
+  assert.deepEqual(ui.blockReads,['block-types/core?_fields=name,is_dynamic']);
+  assert.equal(ui.writes.length,0);
+  assert.equal(ui.fields.content.value,known+tail);
+  ui.list.selectedIndex=0;ui.list.onchange();
+  ui.label.value='Field label';
+  await ui.act('outline-rename');
+  assert.ok(ui.fields.content.value.endsWith(tail));
+  assert.equal(ui.writes.length,0);
+  await ui.act('outline-undo');
+  assert.equal(ui.fields.content.value,known+tail);
+  assert.equal(ui.writes.length,0);
+});
+
+test('unavailable block catalog does not hide the source or mislabel it as supported',async()=>{
+  const ui=await editor({blockTypes:null});
+  const input='<!-- wp:paragraph --><p>Not sent</p><!-- /wp:paragraph -->';
+  ui.fields.content.value=input;
+  await ui.act('outline');
+  assert.equal(ui.chooser.hidden,false,ui.notice.textContent);
+  assert.match(ui.chooser.querySelector('[data-outline-output]').textContent,/Block information unavailable/);
+  assert.equal(ui.fields.content.value,input);
+  assert.equal(ui.writes.length,0);
 });
 
 test('browse blocks selects the post-move row, announces state and waits for an explicit save',async()=>{

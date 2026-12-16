@@ -1195,6 +1195,8 @@
         <label>${e(t('Document blocks'))}<select data-outline-index></select></label>
         <div class="actions"><label>${e(t('List label'))} <input data-outline-name type="text" maxlength="128" autocomplete="off" placeholder="${e(t('Clear to reset'))}"></label>${button('outline-rename',t('Apply label'))}</div>
         <small data-outline-hint></small>
+        <p role="status" data-outline-review hidden></p>
+        <small data-outline-output aria-live="polite"></small>
         <div class="actions">${button('outline-select',t('Select in source'))}${button('outline-visual',t('Edit this block visually'))}${button('outline-up',t('Move up'))}${button('outline-down',t('Move down'))}</div>
         <div class="actions">${button('outline-copy',t('Duplicate')) }${button('outline-remove',t('Remove'),'danger')}${button('outline-undo',t('Undo list edit'))}</div>
         <div class="actions">
@@ -1266,14 +1268,31 @@
       const savedLabel=status.find(([key])=>key===saved.status)?.[1];
       show(t('Saved as {status}.').replace('{status}',()=>editorLang==='ja'?(savedLabel||saved.status):saved.status),false,editorLang);
     });
-    let loadingPattern=false, outline, undoList;
+    let loadingPattern=false, outline, undoList, blockCatalog;
     const chooser=form.querySelector('[data-block-outline]');
     const area=form.querySelector('textarea[name="content"]');
     function showOutline(selected=0){
       chooser.hidden=true;
       outline=window.wprOutline(area);
+      const checks=outline.review(blockCatalog,extensionBlocks);
+      const messages={
+        unavailable:t('Block information unavailable. Check the preview before publishing.'),
+        unknown:t('Unsupported block. Its source is kept, but only permitted saved HTML can appear.'),
+        unsupported:t('No native renderer here. Review the saved source and the preview.'),
+        orphan:t('This block needs a matching parent to display. Its source is kept.'),
+        context:t('Rendered as part of its parent. The layout may differ.'),
+        native:t('Native block. Data, settings and context can affect the output.'),
+        saved:t('Uses saved markup. Some formatting may be removed.'),
+        extension:t('A local extension is registered for this content type. Check its data and preview.')
+      };
+      const needsReview=status=>['unsupported','unavailable','unknown','orphan'].includes(status);
+      const flagged=checks.filter(needsReview).length;
+      const summary=chooser.querySelector('[data-outline-review]');
+      summary.hidden=flagged===0;
+      summary.textContent=flagged?t('Blocks to review: {n}. Check the marked entries before publishing.').replace('{n}',flagged):'';
       const index=chooser.querySelector('[data-outline-index]');
-      index.innerHTML=outline.labels.map((label,i)=>option(i,label,selected)).join('');
+      index.innerHTML=outline.labels.map((label,i)=>option(i,
+        needsReview(checks[i])?'['+t('Review')+'] '+label:label,selected)).join('');
       const label=chooser.querySelector('[data-outline-name]');
       const apply=chooser.querySelector('[data-action="outline-rename"]');
       label.onkeydown=event=>{
@@ -1283,6 +1302,7 @@
       };
       const update=()=>{
         if(chooser.hidden||!outline)return;
+        chooser.querySelector('[data-outline-output]').textContent=messages[checks[index.selectedIndex]];
         label.value=outline.label(index.selectedIndex);
         label.disabled=apply.disabled=!outline.canRename(index.selectedIndex);
         chooser.querySelector('[data-outline-hint]').textContent=label.disabled
@@ -1334,7 +1354,11 @@
       if(op==='visual') return visualMode(photos);
       if(op==='outline'&&chooser){
         sourceMode();
-        await loadEditor();
+        // Request only server-side names and rendering flags. Never include
+        // working content in a catalog request, even for private drafts.
+        const [,catalog]=await Promise.all([loadEditor(),
+          get('block-types/core?_fields=name,is_dynamic').catch(()=>null)]);
+        blockCatalog=catalog;
         if(panel.querySelector('#editor')!==form||form.dataset.busy||unmount)return;
         return showOutline();
       }

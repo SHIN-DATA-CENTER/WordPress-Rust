@@ -46,6 +46,52 @@ impl Locale {
 const JAPANESE: &[(&str, &str, &str)] = &[
     ("editor", "Browse blocks", "ブロック一覧"),
     ("editor", "Document blocks", "文書内のブロック"),
+    (
+        "editor",
+        "Block information unavailable. Check the preview before publishing.",
+        "ブロックの情報を取得できません。公開前にプレビューで確認してください。",
+    ),
+    (
+        "editor",
+        "Unsupported block. Its source is kept, but only permitted saved HTML can appear.",
+        "未対応のブロックです。ソースは保持されますが、表示できるのは保存済みの許可された HTML のみです。",
+    ),
+    (
+        "editor",
+        "No native renderer here. Review the saved source and the preview.",
+        "ここでは表示機能が未対応です。保存済みのソースとプレビューを確認してください。",
+    ),
+    (
+        "editor",
+        "This block needs a matching parent to display. Its source is kept.",
+        "表示には対応する親ブロックが必要です。ソースは保持されます。",
+    ),
+    (
+        "editor",
+        "Rendered as part of its parent. The layout may differ.",
+        "親ブロックの一部として表示されます。レイアウトが異なる場合があります。",
+    ),
+    (
+        "editor",
+        "Native block. Data, settings and context can affect the output.",
+        "標準の表示機能があります。データや設定、配置によって表示は変わります。",
+    ),
+    (
+        "editor",
+        "Uses saved markup. Some formatting may be removed.",
+        "保存済みのマークアップを使用します。一部の書式が除かれる場合があります。",
+    ),
+    (
+        "editor",
+        "A local extension is registered for this content type. Check its data and preview.",
+        "この投稿タイプには対応する拡張機能が登録されています。データとプレビューを確認してください。",
+    ),
+    ("editor", "Review", "要確認"),
+    (
+        "editor",
+        "Blocks to review: {n}. Check the marked entries before publishing.",
+        "要確認のブロックは {n} 件です。公開前に印の付いた項目を確認してください。",
+    ),
     ("editor", "List label", "一覧用の名前"),
     ("editor", "Clear to reset", "空欄で元に戻す"),
     ("editor", "Apply label", "名前を適用"),
