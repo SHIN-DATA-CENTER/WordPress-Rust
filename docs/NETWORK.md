@@ -61,6 +61,53 @@ wordpress-rust network unarchive journal
 
 The native REST extension under `/wp-json/wp/v2/network/sites` requires a primary operator's interactive session and REST nonce. GET the collection (optional `search`, `archived`, `page`, `per_page`) or a subsite by slug. POST to the collection with `slug`, `title`, `user`, `email`, `password`, `current_password`, and `empty: true` for an empty blog. POST to `/network/sites/{slug}` with `archived`, the last observed `version` and `current_password`. A stale update returns HTTP 409. Use HTTPS outside local loopback. Never put passwords in URLs or logs.
 
+## Reviewed native plugins
+
+Use `network plugin` to coordinate an existing [local native declaration](EXTENSIONS.md)
+across a bounded, trusted site set. This is a batch of **site-local changes**,
+not a global network flag. Nothing is installed or fetched by these commands.
+Future sites do not inherit the setting. An archived site keeps its own state;
+review it separately when it reopens. A local administrator can still change
+the plugin on their own site.
+
+1. Stop writers, take a verified network backup, set the matching `WP_ORIGIN`
+   and data directory, and unset `WP_SITE`. The operator is an already granted
+   primary-site administrator's numeric ID. An OS user with file access is
+   trusted; the ID and plan digest do not authenticate that user.
+2. Install the exact reviewed manifest separately on every unarchived site,
+   including the primary. Inspect each site's `plugin list`, content and
+   public-field declarations. Activation can make previously stored public
+   posts, routes, metadata and shortcode output visible. Deactivation can
+   hide routes still in use. The plan compares definitions and activation
+   state, **not the contents of posts or metadata**.
+3. Preview the operation. Only after reviewing all affected sites, explicitly
+   accept the visibility change and apply its digest. Example for an operator
+   with ID 1 and a pre-installed example plugin:
+
+```text
+wordpress-rust network plugin activate library --operator 1 --dry-run
+wordpress-rust network plugin activate library --operator 1 --apply PLAN_SHA256 --accept-visibility-change
+```
+
+Repeat with `deactivate` and a **fresh** digest to switch it off. Omission of
+the final flags is a preview only. A maximum of 32 site files, including
+archived sites, is supported. Missing or different declarations (including
+same-version changes) block approval. The report lists pre-change state in
+site order. `planned` counts would-change matches; only `applied` reports
+completed changes. The primary site has an empty slug.
+
+The apply pass locks the databases in site order, checks the primary operator,
+site set, archive versions, origins and registry digests, validates the
+proposed declarations and stages writes before committing. Failures before
+commit roll back the batch. Separate SQLite WAL databases **cannot** commit
+as a single distributed transaction. After a crash or failure during commit,
+inspect every site and regenerate the preview; a retry with a new digest skips
+already-matching sites. Keep provisioning, restoration and other file changes
+stopped throughout. This command does not run PHP or arbitrary JS.
+
+`cargo test --test network network_plugins` covers operator revocation, stale
+plans, same-version drift, rollback before commit and REST visibility.
+
 ## Scheduled jobs
 
 The server checks [scheduled publication](../wp-includes/post.php) and local

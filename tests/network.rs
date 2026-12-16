@@ -162,6 +162,170 @@ async fn network_requires_explicit_operator_and_an_interactive_session() {
         .expect(403);
 }
 
+const LIBRARY: &[u8] = include_bytes!("../docs/examples/library.json");
+
+fn review_plugins(s: &Site, op: &str, options: &[&str], ok: bool) -> Value {
+    let args = [
+        &["network", "plugin", op, "library", "--operator", "1"][..],
+        options,
+    ]
+    .concat();
+    let r = cmd(s.temp.path(), &args);
+    assert_eq!(
+        r.status.success(),
+        ok,
+        "{}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    let stdout = String::from_utf8(r.stdout).unwrap();
+    for marker in [
+        "librarian@example.test",
+        "Science & tools",
+        "ISBN",
+        "{{meta:",
+        "secret-note",
+    ] {
+        assert!(!stdout.contains(marker));
+    }
+    if ok {
+        serde_json::from_str(&stdout).unwrap()
+    } else {
+        assert!(stdout.is_empty());
+        Value::Null
+    }
+}
+fn fleet_apply(plan: &Value) -> [&str; 3] {
+    [
+        "--apply",
+        plan["plan_sha256"].as_str().unwrap(),
+        "--accept-visibility-change",
+    ]
+}
+fn active(s: &Site, key: &str) -> bool {
+    wordpress_rust::extensions::Registry::load(&jobs_db(s, key))
+        .unwrap()
+        .public("book")
+}
+
+#[tokio::test]
+async fn network_plugins_roll_out_only_exact_installed_manifests_and_preserve_local_control() {
+    let mut s = Site::new(true);
+    review_plugins(&s, "activate", &[], false);
+    enable(&s);
+    let a = s.admin().await;
+    for key in ["held", "librarysite"] {
+        s.api(
+            &a,
+            "POST",
+            "network/sites",
+            create(&s, key, &auth::random()),
+        )
+        .await
+        .expect(201);
+    }
+    run(&s, &["network", "archive", "held"]);
+    wordpress_rust::extensions::install(&s.db(), LIBRARY).unwrap();
+    let missing = review_plugins(&s, "activate", &[], true);
+    assert_eq!(missing["ready"], false);
+    assert_eq!(missing["sites"][2]["state"], "missing");
+    assert!(missing["plan_sha256"].is_null());
+    let child = jobs_db(&s, "librarysite");
+    wordpress_rust::extensions::install(&child, LIBRARY).unwrap();
+    child.execute("INSERT INTO wp_posts(ID,post_type,post_author,post_title,post_name,post_status) VALUES(101,'book',1,'Public book','cover','publish'),(102,'book',1,'secret-note','private','private')",[]).unwrap();
+    let url = "/sites/librarysite/wp-json/wp/v2/book";
+    s.visit(url).await.expect(404);
+    let preview = review_plugins(&s, "activate", &["--dry-run"], true);
+    assert_eq!(preview["ready"], true);
+    assert_eq!(preview["planned"], 2);
+    assert_eq!(preview["sites"][1]["state"], "archived");
+    let accept = fleet_apply(&preview);
+    review_plugins(&s, "activate", &accept[..2], false);
+    review_plugins(&s, "deactivate", &accept, false);
+    assert!(!active(&s, "") && !active(&s, "librarysite"));
+
+    // Archive and reopen return the same apparent membership but invalidate
+    // the previously reviewed network version.
+    run(&s, &["network", "unarchive", "held"]);
+    run(&s, &["network", "archive", "held"]);
+    review_plugins(&s, "activate", &accept, false);
+    let current = review_plugins(&s, "activate", &[], true);
+    let apply = fleet_apply(&current);
+    run(&s, &["network", "revoke", "admin"]);
+    review_plugins(&s, "activate", &apply, false);
+    enable(&s);
+    let latest = review_plugins(&s, "activate", &[], true);
+    assert_eq!(
+        review_plugins(&s, "activate", &fleet_apply(&latest), true)["applied"],
+        2
+    );
+    review_plugins(&s, "activate", &fleet_apply(&latest), false);
+    assert!(active(&s, "") && active(&s, "librarysite"));
+    s.reset_server();
+    s.visit("/wp-json/wp/v2/book").await.expect(200);
+    s.visit("/sites/held/wp-json/wp/v2/book").await.expect(410);
+    let visible = s.visit(url).await.expect(200).json();
+    assert_eq!(visible.as_array().unwrap().len(), 1);
+    assert_eq!(visible[0]["id"], 101);
+    assert_eq!(review_plugins(&s, "activate", &[], true)["planned"], 0);
+    let off = review_plugins(&s, "deactivate", &[], true);
+    assert_eq!(
+        review_plugins(&s, "deactivate", &fleet_apply(&off), true)["applied"],
+        2
+    );
+    s.visit(url).await.expect(404);
+    assert_eq!(
+        child
+            .query_row(
+                "SELECT count(*) FROM wp_posts WHERE post_type='book'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        2
+    );
+    run(&s, &["network", "unarchive", "held"]);
+    assert!(!active(&s, "held"));
+}
+
+#[tokio::test]
+async fn network_plugins_refuse_same_version_definition_drift_and_abort_before_committing() {
+    let s = Site::new(true);
+    enable(&s);
+    let a = s.admin().await;
+    s.api(
+        &a,
+        "POST",
+        "network/sites",
+        create(&s, "branch", &auth::random()),
+    )
+    .await
+    .expect(201);
+    wordpress_rust::extensions::install(&s.db(), LIBRARY).unwrap();
+    let child = jobs_db(&s, "branch");
+    let other = String::from_utf8(LIBRARY.to_vec())
+        .unwrap()
+        .replace("Books", "Different label");
+    wordpress_rust::extensions::install(&child, other.as_bytes()).unwrap();
+    let mismatch = review_plugins(&s, "activate", &[], true);
+    assert_eq!(mismatch["ready"], false);
+    assert_eq!(mismatch["sites"][1]["state"], "different");
+    assert!(mismatch["plan_sha256"].is_null());
+    // Same synthetic registry as the primary. Simulate one failed update
+    // after the primary was staged but before any site could commit.
+    let registry = db::opt(&s.db(), "_wpr_plugins_v1", "").unwrap();
+    db::set(&child, "_wpr_plugins_v1", &registry).unwrap();
+    let review = review_plugins(&s, "activate", &[], true);
+    child.execute_batch("CREATE TRIGGER cancel_batch BEFORE UPDATE ON wp_options WHEN NEW.option_name='_wpr_plugins_v1' BEGIN SELECT RAISE(ABORT,'Synthetic interruption'); END;").unwrap();
+    review_plugins(&s, "activate", &fleet_apply(&review), false);
+    assert!(!active(&s, "") && !active(&s, "branch"));
+    child.execute_batch("DROP TRIGGER cancel_batch;").unwrap();
+    assert_eq!(
+        review_plugins(&s, "activate", &fleet_apply(&review), true)["applied"],
+        2
+    );
+    assert!(active(&s, "") && active(&s, "branch"));
+}
+
 fn jobs_db(s: &Site, key: &str) -> rusqlite::Connection {
     db::open(&db::site_path(s.temp.path(), key).unwrap(), false).unwrap()
 }

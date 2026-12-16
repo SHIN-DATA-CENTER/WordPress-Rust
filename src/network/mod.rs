@@ -111,7 +111,7 @@ fn details(db: &Connection, origin: &str, slug: &str) -> Result<Value> {
     }))
 }
 
-fn version(db: &Connection) -> Result<i64> {
+pub(crate) fn version(db: &Connection) -> Result<i64> {
     db::opt(db, VERSION, "1")?
         .parse::<i64>()
         .ok()
@@ -266,13 +266,16 @@ pub fn command(root: &Path, origin: &str, args: &[String]) -> Result<()> {
             set_status(&db, *op == "archive", None)?;
             print_json(&details(&db, origin, key)?)
         }
+        ["plugin", options @ ..] => {
+            print_json(&crate::extensions::fleet::command(root, origin, options)?)
+        }
         ["cron", options @ ..] => jobs::command(root, origin, options),
         ["check"] => snapshots::check_all(root),
         ["backup", directory] => snapshots::backup(root, Path::new(directory)),
         ["verify", directory] => snapshots::verify(Path::new(directory)),
         ["restore", options @ ..] => snapshots::restore::run(origin, options),
         _ => Err(Fault::bad(
-            "Use network list|operators|member SUBCOMMAND|grant LOGIN|revoke LOGIN|archive SLUG|unarchive SLUG|cron [--dry-run | --run]|check|backup NEW_DIR|verify DIR|restore DIR NEW_CONTAINER [--dry-run | --apply PLAN_SHA256].",
+            "Use network list|operators|member SUBCOMMAND|grant LOGIN|revoke LOGIN|archive SLUG|unarchive SLUG|plugin SUBCOMMAND|cron [--dry-run | --run]|check|backup NEW_DIR|verify DIR|restore DIR NEW_CONTAINER [--dry-run | --apply PLAN_SHA256].",
         )),
     }
 }

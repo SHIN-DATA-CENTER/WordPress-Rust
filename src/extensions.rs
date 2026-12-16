@@ -1,6 +1,7 @@
 //! A local, declarative extension registry. Never loads PHP, libraries, JS or
 //! arbitrary callbacks. Each site owns its own registrations and activation.
 mod block;
+pub(crate) mod fleet;
 mod release;
 pub(crate) mod shortcode;
 use crate::{
