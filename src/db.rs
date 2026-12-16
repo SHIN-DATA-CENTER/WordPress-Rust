@@ -26,7 +26,7 @@ pub fn site_path(root: &Path, key: &str) -> Result<PathBuf> {
     }
     Ok(root.join(format!("site-{key}.sqlite")))
 }
-pub(crate) const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 4;
 const MIGRATION_4: &str = include_str!("migrations/004-revision-footnotes.sql");
 const MIGRATION_3: &str = include_str!("migrations/003-page-paths.sql");
 const MIGRATION_2: &str = include_str!("migrations/002-post-access.sql");
@@ -190,6 +190,15 @@ pub fn atomic<T>(db: &Connection, op: impl FnOnce() -> Result<T>) -> Result<T> {
     tx.commit()?;
     Ok(value)
 }
+pub(crate) fn create_schema(db: &Connection) -> Result<()> {
+    db.execute_batch(include_str!("schema.sql"))?;
+    db.execute_batch(MIGRATION_2)?;
+    db.execute_batch(MIGRATION_3)?;
+    db.execute_batch(MIGRATION_4)?;
+
+    Ok(())
+}
+
 pub fn install(path: &Path, site_url: &str, d: &Data, password: &str) -> Result<()> {
     install_inner(path, site_url, d, password, false)
 }
@@ -254,10 +263,7 @@ fn install_inner(
                 "Installation refused: this database is not empty.",
             ));
         }
-        db.execute_batch(include_str!("schema.sql"))?;
-        db.execute_batch(MIGRATION_2)?;
-        db.execute_batch(MIGRATION_3)?;
-        db.execute_batch(MIGRATION_4)?;
+        create_schema(&db)?;
         for (name, value) in [
             ("blogname", title),
             ("blogdescription", ""),

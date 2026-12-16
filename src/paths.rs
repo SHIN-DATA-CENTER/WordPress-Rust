@@ -54,7 +54,7 @@ pub(crate) fn component(s: &str) -> bool {
             && stem.as_bytes()[3].is_ascii_digit())
 }
 
-pub(crate) fn output_dir(target: &Path) -> Result<PathBuf> {
+pub(crate) fn output_path(target: &Path) -> Result<PathBuf> {
     if target.components().any(|v| v == Component::ParentDir) {
         return Err(Fault::bad("Choose a direct output path."));
     }
@@ -63,13 +63,20 @@ pub(crate) fn output_dir(target: &Path) -> Result<PathBuf> {
         .file_name()
         .and_then(|v| v.to_str())
         .filter(|v| component(v))
-        .ok_or_else(|| Fault::bad("Choose a new directory name."))?;
+        .ok_or_else(|| Fault::bad("Choose a new destination name."))?;
     let parent = ordinary(
         target
             .parent()
             .ok_or_else(|| Fault::bad("Missing destination parent."))?,
     )?;
-    let path = parent.join(name);
+    Ok(parent.join(name))
+}
+
+pub(crate) fn output_dir(target: &Path) -> Result<PathBuf> {
+    let path = output_path(target)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| Fault::bad("Missing destination parent."))?;
     let builder = fs::DirBuilder::new();
     #[cfg(unix)]
     let builder = {
@@ -86,13 +93,13 @@ pub(crate) fn output_dir(target: &Path) -> Result<PathBuf> {
         }
     })?;
     let checked = ordinary(&path)?;
-    if checked.parent() != Some(parent.as_path()) {
+    if checked.parent() != Some(parent) {
         return Err(Fault::bad("Invalid output folder."));
     }
     Ok(checked)
 }
 
-pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn create_private(path: &Path) -> Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.create_new(true).write(true);
     #[cfg(unix)]
@@ -100,7 +107,11 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(path)?;
+    Ok(options.open(path)?)
+}
+
+pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut file = create_private(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(())

@@ -31,6 +31,7 @@ pub mod rest;
 pub mod runtime;
 pub mod shortcodes;
 mod smilies;
+pub mod snapshot;
 pub mod styles;
 pub mod terms;
 pub mod theme_convert;
