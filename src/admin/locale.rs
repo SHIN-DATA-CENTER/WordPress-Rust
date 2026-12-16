@@ -149,6 +149,17 @@ const JAPANESE: &[(&str, &str, &str)] = &[
     ("access", "Log out", "ログアウト"),
     ("access", "Confirm log out", "ログアウトする"),
     ("access", "Reset your password", "パスワードの再設定"),
+    ("access", "Request password reset", "再設定をリクエスト"),
+    (
+        "access",
+        "Only your site operator can retrieve the private draft. No email is sent.",
+        "再設定用の下書きはサイト管理者だけが確認できます。メールは送信されません。",
+    ),
+    (
+        "access",
+        "If eligible, a local reset draft may be available to your site operator. No email is sent.",
+        "対象の場合はサイト管理者が再設定用の下書きを確認できます。メールは送信されません。",
+    ),
     (
         "access",
         "Ask your site operator for a private, single-use reset link. This development site does not send email.",

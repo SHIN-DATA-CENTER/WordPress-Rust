@@ -197,6 +197,8 @@ fn update(c: &Ctx, u: &User, d: &Data) -> Result<()> {
     }
     if d.has("password") || role != u.role {
         crate::accounts::revoke(c.db, u.id)?;
+    } else if mail != u.email {
+        crate::accounts::clear_reset(c.db, u.id)?;
     }
     Ok(())
 }

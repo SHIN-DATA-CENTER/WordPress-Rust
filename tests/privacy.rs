@@ -37,12 +37,15 @@ fn fixture() -> Site {
 }
 
 fn run(s: &Site, cwd: &Path, args: &[&str], ok: bool) -> Value {
+    execute(s, cwd, "export", args, ok)
+}
+fn execute(s: &Site, cwd: &Path, command: &str, args: &[&str], ok: bool) -> Value {
     let out = Command::new(env!("CARGO_BIN_EXE_wordpress-rust"))
         .env("WP_DATA_DIR", s.temp.path())
         .env("WP_ORIGIN", BASE)
         .env_remove("WP_SITE")
         .current_dir(cwd)
-        .args(["privacy", "export"])
+        .args(["privacy", command])
         .args(args)
         .output()
         .unwrap();
@@ -65,6 +68,142 @@ fn run(s: &Site, cwd: &Path, args: &[&str], ok: bool) -> Value {
         return Value::Null;
     }
     serde_json::from_str(&stdout).unwrap()
+}
+
+fn anonymize(site: &Site, args: &[&str], ok: bool) -> Value {
+    execute(site, site.temp.path(), "anonymize-comments", args, ok)
+}
+
+#[tokio::test]
+async fn reviewed_identities_are_detached_together_while_threads_and_accounts_are_retained() {
+    let site = fixture();
+    let db = site.db();
+    db.execute_batch("INSERT OR REPLACE INTO wp_options(option_name,option_value) VALUES('WPLANG','ja');
+        UPDATE wp_comments SET comment_author_url='https://member.example.test/' WHERE user_id=2;
+        UPDATE wp_comments SET comment_parent=1 WHERE comment_ID=2;
+        INSERT INTO wp_commentmeta(comment_id,meta_key,meta_value) VALUES(2,'private','unknown-plugin-field');").unwrap();
+    let v = || {
+        db.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    let baseline = v();
+    let args = ["2", "--operator", "1"];
+    let plan = anonymize(&site, &args, true);
+    assert_eq!(plan["eligible"], 2);
+    assert_eq!(plan["withheld"], 3);
+    assert_eq!(plan["retained_commentmeta"], 1);
+    assert_eq!(plan["dry_run"], true);
+    assert_eq!(plan["changed"], 0);
+    assert_eq!(v(), baseline);
+    let digest = plan["plan_sha256"].as_str().unwrap();
+    let action = ["2", "--operator", "1", "--apply", digest];
+    let result = anonymize(&site, &action, true);
+    assert_eq!(result["changed"], 2);
+    assert_eq!(result["already_applied"], false);
+    let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, usize>(0)).unwrap();
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM wp_comments WHERE user_id IS NULL AND comment_author='匿名' AND comment_author_email='' AND comment_author_url=''"
+        ),
+        2
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM wp_comments WHERE comment_ID=2 AND comment_parent=1 AND comment_content='Unpublished own reply' AND comment_approved='hold'"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM wp_comments WHERE comment_author='Guest' AND user_id IS NULL OR user_id=1 OR user_id=2"
+        ),
+        5
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM wp_commentmeta WHERE meta_value='unknown-plugin-field'"),
+        1
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM wp_users WHERE ID=2 AND user_email='member@example.test'"),
+        1
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM wpr_comment_privacy_receipts WHERE operator_id=1 AND changed=2"
+        ),
+        1
+    );
+    let public = site.visit("/wp-json/wp/v2/comments/1").await;
+    assert_eq!(public.expect(200).json()["author"], 0);
+    assert_eq!(public.json()["author_name"], "匿名");
+    assert!(!public.text().contains("member.example.test"));
+    assert_eq!(anonymize(&site, &args, true)["eligible"], 0);
+    db.execute("INSERT INTO wp_comments(comment_post_ID,user_id,comment_author,comment_content,comment_approved) VALUES(20,2,'Later author','Later comment','approved')",[]).unwrap();
+    let retry = anonymize(&site, &action, true);
+    assert_eq!(retry["already_applied"], true);
+    assert_eq!(retry["changed"], 0);
+    assert_eq!(retry["previously_changed"], 2);
+    assert_eq!(anonymize(&site, &args, true)["eligible"], 1);
+    assert_eq!(
+        count("SELECT count(*) FROM wpr_comment_privacy_receipts"),
+        1
+    );
+}
+
+#[test]
+fn actor_scope_rechecks_metadata_and_rolls_back_a_partial_identity_update() {
+    let site = fixture();
+    let db = site.db();
+    let args = ["2", "--operator", "1"];
+    for rejected in [
+        ["2", "--operator", "2"],
+        ["3", "--operator", "1"],
+        ["2", "--operator", "0"],
+        ["99", "--operator", "1"],
+    ] {
+        anonymize(&site, &rejected, false);
+    }
+    let first = anonymize(&site, &args, true);
+    let proof = first["plan_sha256"].as_str().unwrap();
+    let old = ["2", "--operator", "1", "--apply", proof];
+    anonymize(&site, &["1", "--operator", "1", "--apply", proof], false);
+    db.execute("INSERT INTO wp_commentmeta(comment_id,meta_key,meta_value) VALUES(1,'review','new annotation')",[]).unwrap();
+    anonymize(&site, &old, false);
+    let plan = anonymize(&site, &args, true);
+    assert_ne!(first["plan_sha256"], plan["plan_sha256"]);
+    let digest = plan["plan_sha256"].as_str().unwrap();
+    let action = ["2", "--operator", "1", "--apply", digest];
+    db.execute("UPDATE wp_users SET role='editor' WHERE ID=1", [])
+        .unwrap();
+    anonymize(&site, &action, false);
+    db.execute_batch(
+        "UPDATE wp_users SET role='administrator' WHERE ID=1;
+      CREATE TRIGGER synthetic_interruption BEFORE UPDATE ON wp_comments WHEN OLD.comment_ID=2
+      BEGIN SELECT RAISE(ABORT,'fixture interruption'); END;",
+    )
+    .unwrap();
+    anonymize(&site, &action, false);
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM wp_comments WHERE user_id=2 AND comment_author='Member'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        4
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name='wpr_comment_privacy_receipts'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    db.execute("DROP TRIGGER synthetic_interruption", [])
+        .unwrap();
+    assert_eq!(anonymize(&site, &action, true)["changed"], 2);
 }
 
 #[test]

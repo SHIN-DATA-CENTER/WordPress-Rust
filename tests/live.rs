@@ -17,6 +17,7 @@ fn cmd(dir: &Path) -> Command {
         .env("WP_DATA_DIR", dir.join("data"))
         .env("WP_ORIGIN", "http://127.0.0.1:8787")
         .env("WP_LISTEN", "127.0.0.1:0")
+        .env_remove("WP_RECOVERY_OUTBOX")
         .env_remove("WP_SETUP_KEY")
         .env_remove("WP_ADMIN_PASSWORD")
         .env_remove("WP_SITE")
@@ -35,11 +36,10 @@ impl Drop for Live {
 }
 impl Live {
     fn start(dir: &Path) -> Self {
-        let child = cmd(dir)
-            .arg("serve")
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        Self::serve(&mut cmd(dir))
+    }
+    fn serve(command: &mut Command) -> Self {
+        let child = command.arg("serve").stdout(Stdio::piped()).spawn().unwrap();
         let mut live = Self {
             child,
             addr: String::new(),
@@ -182,7 +182,37 @@ fn real_cli_install_login_publish_restart_and_backup() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    let restarted = Live::start(tmp.path());
+    let outbox = tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(outbox.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let restarted = Live::serve(cmd(tmp.path()).env("WP_RECOVERY_OUTBOX", outbox.path()));
+    let (headers, capture) = restarted.request(
+        "POST",
+        "/wp-login.php?action=lostpassword",
+        "Content-Type: application/x-www-form-urlencoded\r\n",
+        "user_login=writer",
+    );
+    assert!(
+        headers.starts_with("HTTP/1.1 200")
+            && capture.contains("No email is sent.")
+            && !capture.contains("key=")
+    );
+    let mut files = std::fs::read_dir(outbox.path()).unwrap();
+    let draft: Value =
+        serde_json::from_slice(&std::fs::read(files.next().unwrap().unwrap().path()).unwrap())
+            .unwrap();
+    assert!(files.next().is_none());
+    assert_eq!(draft["to"], "writer@example.test");
+    let rp = draft["reset_url"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("http://127.0.0.1:8787")
+        .unwrap();
+    let (head, form) = restarted.request("GET", rp, "", "");
+    assert!(head.starts_with("HTTP/1.1 200") && form.contains("name=\"pass1\""));
     let (h, b) = restarted.request("GET", "/native-rust/", "", "");
     assert!(
         h.starts_with("HTTP/1.1 200")

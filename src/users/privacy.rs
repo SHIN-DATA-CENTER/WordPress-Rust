@@ -1,6 +1,7 @@
 //! Offline, one-account subset of WordPress's grouped personal data export.
 //! A local operator must verify the requester and review the report privately.
-//! No public URL, mail, arbitrary plugin metadata, login secrets or erasure.
+//! No public URL, mail, arbitrary plugin callbacks or login secrets.
+mod anonymize;
 use super::{Profile, get};
 use crate::{
     accounts,
@@ -111,6 +112,12 @@ impl Report {
     }
 }
 
+fn eligible(status: &str, kind: &str, mail: &str, account: &str) -> bool {
+    matches!(status, "approved" | "hold")
+        && matches!(kind, "comment" | "")
+        && (mail.is_empty() || mail.eq_ignore_ascii_case(account))
+}
+
 fn collect(db: &Connection, base: &str, operator: i64, subject: i64) -> Result<Report> {
     let tx = db.unchecked_transaction()?;
     network::guard(&tx)?;
@@ -175,10 +182,7 @@ fn collect(db: &Connection, base: &str, operator: i64, subject: i64) -> Result<R
             let mail: String = row.get(2)?;
             let state: String = row.get(6)?;
             let kind: String = row.get(7)?;
-            if !matches!(state.as_str(), "approved" | "hold")
-                || !matches!(kind.as_str(), "comment" | "")
-                || !mail.is_empty() && !mail.eq_ignore_ascii_case(&account.email)
-            {
+            if !eligible(&state, &kind, &mail, &account.email) {
                 report.withheld_comments += 1;
                 continue;
             }
@@ -267,6 +271,9 @@ fn hash(bytes: &[u8]) -> String {
 /// actor and digest guard against mistakes; they are not authentication.
 pub fn command(db: Connection, base: &str, root: &Path, args: &[String]) -> Result<()> {
     let raw = args.iter().map(String::as_str).collect::<Vec<_>>();
+    if let ["anonymize-comments", options @ ..] = raw.as_slice() {
+        return anonymize::command(db, base, options);
+    }
     let ["export", subject, "--operator", operator, path, rest @ ..] = raw.as_slice() else {
         return Err(Fault::bad(
             "Use privacy export USER_ID --operator ADMIN_ID NEW_DIRECTORY [--dry-run | --apply PLAN_SHA256].",

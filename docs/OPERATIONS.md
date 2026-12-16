@@ -47,6 +47,16 @@ wordpress-rust user reset-link LOGIN
 
 `reset-link` prints a **secret, single-use URL** for a verified local operator. Do not paste it into logs, issues, screenshots or general chat. It expires in 15 minutes and a new link invalidates the previous one. Only its hash is stored. The service does not send email. A successful change invalidates all existing sessions, links and application passwords. Personal changes to email or password in the dashboard also require the current password.
 
+### Isolated recovery capture
+
+By default **Lost your password?** asks the user to contact the operator. For an isolated test service only, point `WP_RECOVERY_OUTBOX` at an **existing absolute private directory** when starting `serve` after installation. The service refuses overlapping site-data paths, non-direct paths and symbolic links/reparse points. Use a dedicated local disk, one service process and a trusted, non-public parent. On Unix restrict it to mode 0700 (new files use 0600). On Windows first set an owner-only ACL: new files inherit it and this build does **not** verify the ACL or detect mapped network drives. Keep the folder outside backups, cloud sync, static roots and log collectors. Remove the environment variable and restart to turn off capture.
+
+1. Submit the login or email in the Japanese/English form at `wp-login.php?action=lostpassword` (also accepts the `retrievepassword` action). This follows the submitted `user_login` convention of [7.2 recovery](../wp-includes/user.php) but deliberately returns the same generic page for unknown, ineligible, throttled and captured requests. This is not a guarantee of identical response times.
+2. Only the local operator can retrieve the randomly named JSON draft. Verify the recipient independently before using any draft. The site does **not** verify email ownership or send messages. The file contains a **live single-use secret** and address. Do not forward it automatically. The link uses the configured `WP_ORIGIN` and site prefix. **Never log query strings** on reset routes, including in a reverse proxy. Use only a private browser on the intended site. Dispose of expired drafts securely; the application never removes files.
+3. No new draft replaces an active reset link (including operator links). A marker expires after 15 minutes. There are at most 12 active links per site for automatic capture, and no capture if the shared folder already has 64 entries. These limits are not rate limiting at the edge. The operator CLI can still issue a replacement at any time. A password or role change, successful reset, revocation or account email change invalidates an old link. Reissuing invalidates earlier drafts. A filesystem or commit interruption can leave an incomplete or inactive draft; check the actual form and request a replacement through the operator if needed.
+
+Only unambiguous local Argon2id identities with a valid saved address qualify. Imported bylines and network operators receive no web draft. There is no mailbox integration, automatic delivery, verification of ownership, PHP recovery hook or live email test. The test-only `recovery_outbox` and `live` suites check the private fixture, configured site, literal binary startup and single use.
+
 Public subscriber registration is disabled by default. When enabled in Settings, only subscriber accounts may self-register. No email ownership check is available, so use this in disposable testing only. WXR author placeholders are intentionally uncredentialed. A display name or a migrated email is not proof of account ownership.
 
 To move imported bylines, [review the source, destination and plan digest](MIGRATION.md#reassign-reviewed-bylines). Do not sign in as, reset or grant permissions to a placeholder.
@@ -80,6 +90,20 @@ Review **report.json**, the escaped and non-interactive **report.html**, and bot
 - Comments: approved or held records attributed to this local ID, with a matching or absent recorded email. Other accounts and guest comments are never selected by email alone. Mismatched attributions, spam and trash are withheld. Review comments and any user-authored text before handoff.
 - Media: original URLs for public uploads attributed to that ID only. No bytes, private media or pending originals. Unattributed, guest, historic, reassigned, plugin and out-of-band records require a separate authorized review.
 - Limit: 10,000 grouped entries including summary/profile or 4 MiB of field values; larger reports fail without a partial export. Each `WP_SITE` is separate.
+
+## Anonymize linked comment identities
+
+Use this only for a verified request and an approved account on the selected site. This local CLI mirrors part of [WordPress 7.2 comment erasure](https://developer.wordpress.org/reference/functions/wp_comments_personal_data_eraser/). The preview makes no changes. Application is **irreversible** within the application. The operator must already have OS/database access. Neither `--operator` nor a digest establishes identity, authorization or consent.
+
+```text
+wordpress-rust privacy anonymize-comments 42 --operator 1 --dry-run
+wordpress-rust privacy anonymize-comments 42 --operator 1 --apply PLAN_SHA256
+```
+
+1. Confirm `WP_DATA_DIR`, `WP_SITE` and `WP_ORIGIN`, the operator and the account ID. Review eligible, withheld and retained metadata counts. Handle any required private export or retention decision separately. Do not share the digest.
+2. Only account-linked approved or held ordinary comments with matching or empty email qualify. This deliberately **does not** use WordPress's email-only selection. Guest comments, other people's accounts, mismatched addresses, spam, trash, non-comment types and imported placeholder accounts are not acted upon. A change to the account binding, site, locale, relevant comments or metadata invalidates a pending plan. Limits: 10,000 linked comments and 10,000 linked metadata rows per review.
+3. Applying an approved plan sets the byline to `Anonymous` (日本語: `匿名`), clears the email and URL, and removes the user association in a single transaction. The native table stores neither IP address nor user agent. It does not remove comment bodies or attachments, alter thread positions, dates, moderation states or plugin metadata, or delete the user's account. Free text, plugin data, caches, backups and later imports may still contain identifying details and require a separate review.
+4. A nonempty application records an internal digest, pseudonymous binding, operator ID, timestamp and changed count in `wpr_comment_privacy_receipts` in that transaction. A recognized retry reports `already_applied` and changes nothing, including later comments. Other requests require a fresh review. Keep access to the database and receipts restricted. The receipt is **not** a legal compliance record or a way to restore identities.
 
 ## Writing settings
 

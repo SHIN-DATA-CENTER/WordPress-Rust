@@ -25,6 +25,7 @@ pub struct App {
     pub origin: String,
     pub setup_key: Option<String>,
     workers: Arc<Semaphore>,
+    recovery: Option<Arc<crate::accounts::recovery::Outbox>>,
 }
 impl App {
     pub fn new(root: PathBuf, origin: &str, setup_key: Option<String>) -> Result<Self> {
@@ -54,7 +55,16 @@ impl App {
             origin: parsed.origin().ascii_serialization(),
             setup_key,
             workers: Arc::new(Semaphore::new(4)),
+            recovery: None,
         })
+    }
+    /// Optional local-only recovery mail capture for an installed test service.
+    /// The directory must be dedicated, private, and separate from the site root.
+    pub fn with_recovery_outbox(mut self, path: &std::path::Path) -> Result<Self> {
+        self.recovery = Some(Arc::new(crate::accounts::recovery::Outbox::new(
+            path, &self.root,
+        )?));
+        Ok(self)
     }
     pub fn router(self) -> Router {
         Router::new()
@@ -346,7 +356,7 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
         "/wp-login.php" if r.q.text("action", "") == "postpass" => {
             crate::post_access::unlock(&c, &r)
         }
-        "/wp-login.php" => crate::accounts::login(&c, &r),
+        "/wp-login.php" => crate::accounts::login_with_outbox(&c, &r, app.recovery.as_deref()),
         "/favicon.ico" if r.read() => media::branding::favicon(&c),
         "/wp-includes/images/smilies/mrgreen.png" if r.read() => Ok(content(
             "image/png",
