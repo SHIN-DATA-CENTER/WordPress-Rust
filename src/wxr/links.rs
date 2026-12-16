@@ -10,7 +10,7 @@ use url::Url;
 
 static ENTRY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-    r#"(?is)<pre\b[^>]*>.*?</pre\s*>|<code\b[^>]*>.*?</code\s*>|<!--\s*wp:(?:core/)?(embed|image|audio|video|playlist-track|social-link|media-text|cover|file|button|block|navigation-link|navigation-submenu|site-logo)\s*(.*?)-->|<!--.*?-->|(<(?:a|img|source|audio|video|track|figure)\b[^<>]*>|\[\[?(?:video|audio)\b[^\]\r\n]{0,4096}\]\]?)|<[a-z/][^<>]*>|\[\[?embed(?:\s+[^\]\r\n<>]{0,256})?\]\s*((?:https?://|/)[^\s\[\]<>]+)\s*\[/embed\]\]?"#
+    r#"(?is)<pre\b[^>]*>.*?</pre\s*>|<code\b[^>]*>.*?</code\s*>|<!--\s*wp:(?:core/)?(embed|image|audio|video|playlist-track|social-link|media-text|cover|file|button|block|navigation-link|navigation-submenu|site-logo)\s*(.*?)-->|<!--.*?-->|(<(?:a|img|source|audio|video|track|figure)\b[^<>]*>|\[\[?(?:video|audio)\b[^\]\r\n]{0,4096}\]\]?)|<[a-z/][^<>]*>|\[\[?embed(?:\s+[^\]\r\n<>]{0,256})?\]\s*((?:https?://|/)[^\s\[\]<>]+)\s*\[/embed\]\]?|(\[\[?(?:wp_caption|caption)\b[^\]\r\n]{0,4096}\]\]?)"#
 ).unwrap()
 });
 // A core Embed block stores its URL in two places. Only change a plain
@@ -23,6 +23,21 @@ static EMBED_WRAPPER: LazyLock<Regex> = LazyLock::new(|| {
 });
 static ATTRIBUTE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\s([A-Za-z0-9:_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap());
+// The classic editor uses [caption id="attachment_N" ...] around a
+// single image, optionally linked. Only project the numeric suffix when
+// all three independent references (shortcode, class, src) agree.
+static CAPTION_BODY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+    r"(?is)^\s*(<a\s+[^<>]*>\s*)?(<img\s+[^<>]*>)\s*(</a\s*>)?[^\[<>]*\[/(caption|wp_caption)\]"
+).unwrap()
+});
+struct ImageClass<'a> {
+    attr: regex::Match<'a>,
+    start: usize,
+    digits: &'a str,
+    matched: Option<(i64, i64)>,
+}
+
 static SET_ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|,)\s*([^,\s]+)").unwrap());
 
 #[derive(Clone, Copy, PartialEq)]
@@ -200,7 +215,7 @@ impl Links {
     /// Core stores the attachment ID in the saved <img> class in addition
     /// to any block attribute. Match it to an independently resolved public
     /// source, never to a bare number, a filename, srcset or data-* fallback.
-    fn image_class(&self, tag: &str, report: &mut Report) -> Option<(usize, String)> {
+    fn image_evidence<'a>(&self, tag: &'a str) -> Option<ImageClass<'a>> {
         if !tag.get(..4)?.eq_ignore_ascii_case("<img")
             || !tag.as_bytes().get(4)?.is_ascii_whitespace()
             || !tag.contains("wp-image-")
@@ -238,21 +253,85 @@ impl Links {
             offset += part.len();
         }
         let (start, digits) = token?;
+        let matched = src
+            .filter(|_| valid)
+            .and_then(|url| self.lookup(url, None))
+            .and_then(|(target, _, _)| match target.kind {
+                Kind::Image(source, local) if source.to_string() == digits => Some((source, local)),
+                _ => None,
+            });
+        Some(ImageClass {
+            attr: class,
+            start,
+            digits,
+            matched,
+        })
+    }
+    fn image_class(&self, tag: &str, report: &mut Report) -> Option<(usize, String)> {
+        let proof = self.image_evidence(tag)?;
+        let Some((source, local)) = proof.matched else {
+            report.unmatched_image_classes += 1;
+            return None;
+        };
+        if source == local {
+            return None;
+        }
+        let mut next = proof.attr.as_str().to_owned();
+        next.replace_range(
+            proof.start..proof.start + proof.digits.len(),
+            &local.to_string(),
+        );
+        report.remapped_image_classes += 1;
+        Some((proof.attr.start(), next))
+    }
+
+    fn caption(&self, open: &str, tail: &str, report: &mut Report) -> Option<(usize, usize, i64)> {
+        if open.starts_with("[[") || !open.contains("attachment_") {
+            return None;
+        }
+        // ATTRIBUTE uses Unicode whitespace. Keep the same boundary for
+        // nonbreaking spaces copied from rich text.
+        let tag = open[1..].split_whitespace().next()?;
+        let mut end = 1 + tag.len();
+        let mut valid = true;
+        let mut attr = None;
+        let mut id_count = 0;
+        for cap in ATTRIBUTE.captures_iter(open) {
+            let span = cap.get(0)?;
+            valid &= open.get(end..span.start())?.trim().is_empty();
+            end = span.end();
+            if cap[1].eq_ignore_ascii_case("id") {
+                id_count += 1;
+                let value = cap.get(2).or_else(|| cap.get(3))?;
+                if let Some(digits) = value.as_str().strip_prefix("attachment_")
+                    && !digits.is_empty()
+                    && digits.bytes().all(|n| n.is_ascii_digit())
+                {
+                    attr = Some((value, digits));
+                }
+            }
+        }
+        // A duplicate custom ID must not hide the numeric marker from the audit.
+        let (attr, digits) = attr?;
+        valid &= id_count == 1;
+        // Bound lookahead per marker, including on an unclosed caption.
+        let body = &tail[..tail.floor_char_boundary(16 * 1024)];
         if valid
-            && let Some(url) = src
-            && let Some((target, _, _)) = self.lookup(url, None)
-            && let Kind::Image(source, local) = target.kind
-            && source.to_string() == digits
+            && open[end..].trim() == "]"
+            && let Some(cap) = CAPTION_BODY.captures(body)
+            && tag.eq_ignore_ascii_case(&cap[4])
+            && cap.get(1).is_some() == cap.get(3).is_some()
+            && let Some(proof) = self.image_evidence(&cap[2])
+            && proof.digits == digits
+            && let Some((source, local)) = proof.matched
         {
             if source == local {
                 return None;
             }
-            let mut next = raw.to_owned();
-            next.replace_range(start..start + digits.len(), &local.to_string());
-            report.remapped_image_classes += 1;
-            return Some((class.start(), next));
+            report.remapped_caption_ids += 1;
+            return Some((attr.start() + "attachment_".len(), attr.end(), local));
         }
-        report.unmatched_image_classes += 1;
+        report.unmatched_caption_ids += 1;
         None
     }
     pub(super) fn rewrite(&self, raw: &str, report: &mut Report) -> Option<String> {
@@ -303,7 +382,15 @@ impl Links {
             if matched.start() < cursor {
                 continue;
             }
-            if let Some(token) = entry.get(4) {
+            if let Some(token) = entry.get(5) {
+                if let Some((start, end, local)) =
+                    self.caption(token.as_str(), &markup[token.end()..], report)
+                {
+                    out.push_str(&markup[cursor..token.start() + start]);
+                    out.push_str(&local.to_string());
+                    cursor = token.start() + end;
+                }
+            } else if let Some(token) = entry.get(4) {
                 if !matched.as_str().starts_with("[[")
                     && let Some(new) = self.rewrite(token.as_str(), report)
                 {

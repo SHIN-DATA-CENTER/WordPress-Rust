@@ -98,6 +98,7 @@ struct Differences {
     featured_image_changes: usize,
     missing_block_references: usize,
     unmatched_image_classes: usize,
+    unmatched_caption_ids: usize,
     unresolved_media_links: usize,
     ambiguous_links: usize,
     missing_replies: usize,
@@ -497,6 +498,7 @@ fn inspect(
         )?);
     }
     out.differences.unmatched_image_classes = state.report.unmatched_image_classes;
+    out.differences.unmatched_caption_ids = state.report.unmatched_caption_ids;
     out.differences.unresolved_media_links = state.report.unresolved_media_urls;
     out.differences.ambiguous_links = state.report.ambiguous_urls;
     Ok(out)

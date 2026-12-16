@@ -299,6 +299,157 @@ fn new_content_does_not_resolve_locally_protected_images_from_a_previous_batch()
     assert_eq!(body, saved);
 }
 
+#[tokio::test]
+async fn classic_image_and_gallery_identities_survive_both_source_formats() {
+    for mysql in [false, true] {
+        let site = Site::new(false);
+        let (xml, sql) = write_sources(&site);
+        let (command, format, name, content) = if mysql {
+            ("import-mysql", "mysql", "legacy.sql", sql)
+        } else {
+            ("import", "wxr", "legacy.xml", xml)
+        };
+        let db = site.db();
+        db.execute_batch(
+            "INSERT INTO wp_posts(ID,post_type,post_author,post_name) VALUES
+          (21,'post',1,'existing-a'), (22,'post',1,'existing-b');",
+        )
+        .unwrap();
+        let space = '\u{00a0}';
+        let classic = format!(
+            r#"
+[caption id="attachment_22" align="alignleft" width="300"]<a href="{SOURCE}/?attachment_id=22"><img src="{SOURCE}/wp-content/uploads/2026/02/cover.png" class="wp-image-22" /></a> A &amp; B[/caption]
+[wp_caption{space}ID="attachment_22" width="300"]<img class="wp-image-22" src="/wp-content/uploads/2026/02/cover-300x180.png"> 本文[/wp_caption]
+[Gallery IDS="22" data-ids="22" link="file" columns="2"]
+[playlist InClUdE="22" exclude="21"]
+<code>[caption id="attachment_22"]<img class="wp-image-22" src="{SOURCE}/wp-content/uploads/2026/02/cover.png"> sample[/caption]</code>
+[[gallery ids="22"]]
+"#
+        );
+        let source = content.replacen("<!-- wp:image", &format!("{classic}<!-- wp:image"), 1);
+        fs::write(site.temp.path().join(name), source).unwrap();
+        let args = [command, name, "--uploads", "uploads", "--dry-run"];
+        let dry = run(&site, &args, true);
+        let applied = run(&site, &args[..4], true);
+        let mapped = local(&db, 22);
+        assert_ne!(mapped, 22);
+        let body: String = db
+            .query_row(
+                "SELECT post_content FROM wp_posts WHERE ID=?",
+                [local(&db, 2)],
+                |r| r.get(0),
+            )
+            .unwrap();
+        for expected in [
+            format!(r#"[caption id="attachment_{mapped}" align="alignleft""#),
+            format!(r#"[wp_caption{space}ID="attachment_{mapped}" width="300"]"#),
+            format!(r#"[Gallery IDS="{mapped}" data-ids="22" link="file" columns="2"]"#),
+            format!(
+                r#"[playlist InClUdE="{mapped}" exclude="{}"]"#,
+                local(&db, 21)
+            ),
+            r#"<code>[caption id="attachment_22"]"#.into(),
+            r#"[[gallery ids="22"]]"#.into(),
+        ] {
+            assert!(body.contains(&expected), "expected {expected} in {body}")
+        }
+        for result in [&dry, &applied] {
+            assert_eq!(stats(result)["remapped_caption_ids"], 2);
+            assert_eq!(stats(result)["unmatched_caption_ids"], 0);
+        }
+        let public = site.visit(&format!("/?page_id={}", local(&db, 2))).await;
+        let html = public.expect(200).text();
+        assert!(
+            html.contains("gallery-columns-2") && html.contains("wp-caption"),
+            "{html}"
+        );
+        let rest = site
+            .visit(&format!("/wp-json/wp/v2/pages/{}", local(&db, 2)))
+            .await;
+        assert!(
+            rest.expect(200).json()["content"]["rendered"]
+                .as_str()
+                .unwrap()
+                .contains("gallery-columns-2")
+        );
+        let audit = run(
+            &site,
+            &[
+                "audit-import",
+                format,
+                name,
+                "--uploads",
+                "uploads",
+                "--strict",
+            ],
+            true,
+        );
+        assert_eq!(audit["checks"]["differences"]["unmatched_caption_ids"], 0);
+        assert_eq!(
+            stats(&run(&site, &args[..4], true))["remapped_caption_ids"],
+            0
+        );
+    }
+}
+
+#[test]
+fn caption_markers_require_the_class_url_and_single_shortcode_id_to_agree() {
+    let site = Site::new(false);
+    let (xml, _) = write_sources(&site);
+    let img = format!(
+        r#"<img class="wp-image-22" src="{SOURCE}/wp-content/uploads/2026/02/cover.png" />"#
+    );
+    let classic = format!(
+        r#"
+[caption id="attachment_21"]{img} conflict[/caption]
+[caption id="attachment_22" id="attachment_24"]{img} duplicate[/caption]
+[caption id="attachment_22"]<img src="{SOURCE}/wp-content/uploads/2026/02/cover.png"> no class[/caption]
+[caption id="attachment_21"]<img class="wp-image-21" src="{SOURCE}/wp-content/uploads/2026/01/cover.png"> not public[/caption]
+[caption id="attachment_22"]{img} <span>complex</span>[/caption]
+[caption id="chapter_one"]{img} user-defined ID[/caption]
+[caption id="attachment_22" id="chapter_two"]{img} ambiguous[/caption]
+[caption id="attachment_22"]<a href="/">{img} link without its end[/caption]
+[caption id="attachment_22"]{img}</a> link without its start[/caption]
+"#
+    );
+    fs::write(
+        site.temp.path().join("legacy.xml"),
+        xml.replacen("<!-- wp:image", &format!("{classic}<!-- wp:image"), 1),
+    )
+    .unwrap();
+    let result = run(
+        &site,
+        &["import", "legacy.xml", "--uploads", "uploads"],
+        true,
+    );
+    let db = site.db();
+    let body: String = db
+        .query_row(
+            "SELECT post_content FROM wp_posts WHERE ID=?",
+            [local(&db, 2)],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(body.matches(r#"[caption id="attachment_22""#).count(), 6);
+    assert_eq!(body.matches(r#"[caption id="attachment_21""#).count(), 2);
+    assert!(body.contains(r#"id="chapter_one""#));
+    assert_eq!(result["remapped_caption_ids"], 0);
+    assert_eq!(result["unmatched_caption_ids"], 8);
+    let audit = run(
+        &site,
+        &[
+            "audit-import",
+            "wxr",
+            "legacy.xml",
+            "--uploads",
+            "uploads",
+            "--strict",
+        ],
+        false,
+    );
+    assert_eq!(audit["checks"]["differences"]["unmatched_caption_ids"], 8);
+}
+
 #[test]
 fn image_class_mismatches_do_not_imply_a_file_identity() {
     let site = Site::new(false);

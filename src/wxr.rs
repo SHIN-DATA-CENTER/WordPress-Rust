@@ -93,6 +93,8 @@ pub struct Report {
     pub missing_block_ids: usize,
     pub remapped_image_classes: usize,
     pub unmatched_image_classes: usize,
+    pub remapped_caption_ids: usize,
+    pub unmatched_caption_ids: usize,
     pub media_urls_rewritten: usize,
     pub content_urls_rewritten: usize,
     pub ambiguous_urls: usize,

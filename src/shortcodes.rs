@@ -14,7 +14,7 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)<pre\b[^>]*>.*?</pre\s*>|<code\b[^>]*>.*?</code\s*>|<!--.*?-->|<[^>]*>|\[\[?(gallery|playlist|audio|video|caption|wp_caption)\b([^\]\r\n]{0,4096})\]\]?|\[/(audio|video|caption|wp_caption)\]|\[\[?embed(?:\s+[^\]\r\n<>]{0,256})?\]\s*(https?://[^\s\[\]<>]+)\s*\[/embed\]\]?"#).unwrap()
 });
 static ATTR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"([a-zA-Z_]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))"#).unwrap()
+    Regex::new(r#"(?:^|\s)([a-zA-Z_]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))"#).unwrap()
 });
 fn attributes(raw: &str) -> BTreeMap<String, String> {
     ATTR.captures_iter(raw)
@@ -171,7 +171,11 @@ pub fn render(c: &Ctx, p: &Post, source: &str) -> Result<String> {
         if m.as_str().starts_with("[[") && m.as_str().ends_with("]]") {
             out.push_str(&m.as_str()[1..m.as_str().len() - 1]);
         } else if let Some(end) = cap.get(3) {
-            if matches!(end.as_str(), "caption" | "wp_caption") && caption {
+            if matches!(
+                end.as_str().to_ascii_lowercase().as_str(),
+                "caption" | "wp_caption"
+            ) && caption
+            {
                 out.push_str("</figure>");
                 caption = false;
             }
@@ -223,22 +227,28 @@ pub(crate) fn remap(
     let (mut changed, mut missing) = (0, 0);
     for token in TOKEN.captures_iter(markup) {
         if !matches!(
-            token.get(1).map(|m| m.as_str()),
-            Some("gallery" | "playlist")
+            token
+                .get(1)
+                .map(|m| m.as_str().to_ascii_lowercase())
+                .as_deref(),
+            Some("gallery" | "playlist" | "audio" | "video")
         ) || token[0].starts_with("[[")
         {
             continue;
         }
         let body = token.get(2).unwrap();
         for attr in ATTR.captures_iter(body.as_str()) {
-            if !matches!(&attr[1], "ids" | "include" | "exclude" | "id") {
+            if !matches!(
+                attr[1].to_ascii_lowercase().as_str(),
+                "ids" | "include" | "exclude" | "id"
+            ) {
                 continue;
             }
             let Some(value) = (2..=4).find_map(|i| attr.get(i)) else {
                 continue;
             };
             if value.as_str().split(',').count() > 64 {
-                return Err(Fault::bad("A gallery has more than 64 references."));
+                return Err(Fault::bad("A media shortcode has more than 64 references."));
             }
             let (start, end) = (body.start() + value.start(), body.start() + value.end());
             let mut ids_new = vec![];
