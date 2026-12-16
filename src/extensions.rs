@@ -590,42 +590,96 @@ pub fn install(db: &Connection, raw: &[u8]) -> Result<()> {
 fn describe(p: &Installed) -> Value {
     json!({"plugin":p.manifest.id,"name":p.manifest.name,"version":p.manifest.version,"status":if p.active{"active"}else{"inactive"},"post_types":p.manifest.post_types,"taxonomies":p.manifest.taxonomies,"fields":p.manifest.fields,"shortcodes":p.manifest.shortcodes,"blocks":p.manifest.blocks})
 }
-fn toggle(db: &Connection, id: &str, active: bool) -> Result<Value> {
+fn toggle(db: &Connection, id: &str, active: bool, expected: Option<&str>) -> Result<Value> {
     db::atomic(db, || {
         let mut entries = installed(db)?;
         let item = entries
             .iter_mut()
             .find(|p| p.manifest.id == id)
             .ok_or_else(Fault::not_found)?;
+        if let Some(reviewed) = expected
+            && reviewed != crate::auth::digest(&describe(item).to_string())
+        {
+            return Err(Fault::conflict(
+                "The plugin or its activation changed. Reload, review and retry.",
+            ));
+        }
         item.active = active;
         let result = describe(item);
         persist(db, &entries)?;
         Ok(result)
     })
 }
+fn public_metadata(c: &Ctx, mut value: Value) -> Value {
+    // The digest binds a reviewed manifest AND activation state. The same
+    // manifest with the same state can legitimately reproduce this digest.
+    value["wpr_revision"] = json!(crate::auth::digest(&value.to_string()));
+    value["network_only"] = json!(false);
+    value["_links"] = json!({"self":[{"href":format!("{}/wp-json/wp/v2/plugins/{}",c.base,value["plugin"].as_str().unwrap_or_default())}]});
+    value
+}
 pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
     c.require(Role::Administrator)?;
+    r.q.only("context", &["view", "edit"], "view")?;
     let result = match parts {
         [] if r.read() => {
-            let status = r.q.only("status", &["active", "inactive", "any"], "any")?;
-            json!(
-                installed(c.db)?
-                    .iter()
-                    .map(describe)
-                    .filter(|p| status == "any" || p["status"] == status)
-                    .collect::<Vec<_>>()
-            )
+            let statuses = r.q.list("status")?;
+            if statuses
+                .iter()
+                .any(|v| !matches!(v.as_str(), "active" | "inactive" | "any"))
+                || (statuses.len() > 1 && statuses.iter().any(|v| v == "any"))
+            {
+                return Err(Fault::bad("Invalid plugin status."));
+            }
+            // As in the pinned controller, string matching is case sensitive.
+            // Only the native id/name/version correspond to searchable headers.
+            let term = r.q.text("search", "");
+            let items = installed(c.db)?
+                .iter()
+                .filter(|p| {
+                    statuses.is_empty()
+                        || statuses
+                            .iter()
+                            .any(|s| s == "any" || p.active == (s == "active"))
+                })
+                .filter(|p| {
+                    [&p.manifest.id, &p.manifest.name, &p.manifest.version]
+                        .iter()
+                        .any(|s| s.contains(term))
+                })
+                .map(|p| public_metadata(c, describe(p)))
+                .collect::<Vec<_>>();
+            json!(items)
         }
         [key] if r.read() => installed(c.db)?
             .iter()
             .find(|p| p.manifest.id == *key)
-            .map(describe)
+            .map(|p| public_metadata(c, describe(p)))
             .ok_or_else(Fault::not_found)?,
-        [key] if !r.is_delete() => toggle(
-            c.db,
-            key,
-            r.body.only("status", &["active", "inactive"], "")? == "active",
-        )?,
+        [key] if !r.is_delete() => {
+            let expected = if r.body.has("wpr_revision") {
+                let digest = r.body.required("wpr_revision", 64)?;
+                if digest.len() != 64
+                    || !digest
+                        .bytes()
+                        .all(|x| x.is_ascii_hexdigit() && !x.is_ascii_uppercase())
+                {
+                    return Err(Fault::bad("Invalid manifest revision."));
+                }
+                Some(digest)
+            } else {
+                None
+            };
+            public_metadata(
+                c,
+                toggle(
+                    c.db,
+                    key,
+                    r.body.only("status", &["active", "inactive"], "")? == "active",
+                    expected,
+                )?,
+            )
+        }
         _ => return Err(Fault::not_found()),
     };
     Ok(ok(r.q.project(result)?))
@@ -649,7 +703,7 @@ pub fn command(db: &Connection, args: &[String]) -> Result<()> {
             println!("Installed inactive. Inspect with plugin list before activating.");
         }
         [sub, id] if matches!(sub.as_str(), "activate" | "deactivate") => {
-            println!("{}", toggle(db, id, sub == "activate")?)
+            println!("{}", toggle(db, id, sub == "activate", None)?)
         }
         _ => {
             return Err(Fault::bad(

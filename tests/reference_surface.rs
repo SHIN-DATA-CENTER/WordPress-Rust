@@ -161,6 +161,8 @@ async fn key_routes_discoverable_options_and_read_permissions_are_distinct() {
         "templates",
         "template-parts",
         "site-design-imports/transfer",
+        "site-design-imports",
+        "plugins",
         "widgets",
         "sidebars",
         "widget-types",
@@ -189,6 +191,6 @@ async fn key_routes_discoverable_options_and_read_permissions_are_distinct() {
     println!(
         "{}",
         json!({"surface":"wp72/native-discovery","anonymous_patterns":public.len(),
-        "admin_patterns":authorized.len(),"controller_pairs_checked":21,"full_reference_route_equivalence_tested":false})
+        "admin_patterns":authorized.len(),"controller_pairs_checked":23,"full_reference_route_equivalence_tested":false})
     );
 }

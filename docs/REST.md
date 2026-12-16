@@ -87,6 +87,16 @@ These additions are **local**, not upstream WordPress endpoints:
 - `GET themes/{stylesheet}/wpr-revisions` returns current and previous package metadata and the active flag, not package source or executable assets. A null `previous` means no distinct usable prior package. `invalid_previous` identifies an unreadable or mismatched backup.
 - `POST themes/{stylesheet}/wpr-rollback` accepts only `{"revision":"…","restore_revision":"…","active":true}` with the two stored SHA-256 values and the Boolean from the preceding review. Any mismatch with a still-valid pair is a 409. Read again after a change. There is no GET mutation, install or arbitrary file path. Both recovery endpoints require an interactive administrator session and a valid REST nonce; application passwords cannot access them. See [theme operations](THEMES.md#review-and-restore-a-previous-build).
 
+## Local manifests, design review and network routes
+
+The [7.2 plugin controller](../wp-includes/rest-api/endpoints/class-wp-rest-plugins-controller.php) is the reference for search, status filters and self links. `GET plugins` lists only this site's installed declarative manifests for administrators. Filter by `status=active`, `status=inactive`, a comma-separated or repeated `status[]` list, or the single native alias `any`. The case-sensitive `search` substring matches ID, name or version. Use `context=view` or `edit`; project fields with `_fields`. There is no remote catalog, PHP, network activation, manifest installation or uninstall over HTTP.
+
+- Read `plugins/{id}` and review the returned definitions. POST, PUT or PATCH `{"status":"active","wpr_revision":"…"}` or the inactive equivalent. The optional SHA-256 token covers both manifest and activation state. A stale token returns 409; refresh and inspect before trying again. The admin screen always includes this guard. This is a content fingerprint, not a historical change counter or a credential. Legacy calls without the token are unconditional.
+- `site-design-imports` is read only. The per-record review and promotion endpoint is `site-design-imports/{id}`. The separate `transfer` action exchanges native overrides, not the inert upstream records.
+- The two native `network/sites` routes are available only to an authenticated main-site operator. Their OPTIONS entries distinguish provisioning from archive changes. Password parameters are write only and never resource properties. The [network policy](NETWORK.md) still applies.
+
+Use `cargo test --test rest_controls --test network -- --nocapture` for the in-process route-to-OPTIONS check. It compares the native index with real handlers, **not** a PHP server; successful discovery is not a full method/role equivalence test.
+
 ## Local oEmbed provider and cards
 
 Public, unprotected posts and pages advertise JSON and XML discovery links. A local consumer can request:

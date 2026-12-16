@@ -44,6 +44,43 @@ impl Locale {
 // Settings navigation destination and the Administration landmark must not
 // be confused with a page title or status notification.
 const JAPANESE: &[(&str, &str, &str)] = &[
+    ("plugins", "Native plugins", "ネイティブプラグイン"),
+    (
+        "plugins",
+        "Install a reviewed, local JSON manifest from the command line. No executable code is loaded.",
+        "内容を確認したローカルの JSON マニフェストをコマンドラインからインストールします。実行ファイルは読み込みません。",
+    ),
+    ("plugins", "Plugin", "プラグイン"),
+    ("plugins", "Registers", "登録する項目"),
+    ("plugins", "Status", "状態"),
+    ("plugins", "No items found.", "項目はありません。"),
+    ("plugins", "active", "有効"),
+    ("plugins", "inactive", "停止中"),
+    ("plugins", "Activate", "有効化"),
+    ("plugins", "Deactivate", "停止"),
+    ("plugins", "Public", "公開"),
+    ("plugins", "Edit context only", "編集時のみ"),
+    ("plugins", "Displayed on posts", "記事にも表示"),
+    (
+        "plugins",
+        "Enable the registered routes and public fields for this site?",
+        "このサイトで登録された経路と公開フィールドを有効にしますか？",
+    ),
+    (
+        "plugins",
+        "Hide the routes and registered fields? Stored data will remain.",
+        "経路と登録フィールドを無効にしますか？ 保存済みのデータは残ります。",
+    ),
+    (
+        "plugins",
+        "Reload and review the current plugin version.",
+        "再読み込みして現在のプラグインのバージョンを確認してください。",
+    ),
+    (
+        "plugins",
+        "The plugin or its activation changed. Reload, review and retry.",
+        "プラグインの内容または有効化の状態が変わりました。再読み込みして確認してください。",
+    ),
     ("themes", "Appearance", "外観"),
     ("themes", "Visit site ↗", "サイトを表示 ↗"),
     ("themes", "Active", "有効"),

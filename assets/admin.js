@@ -2147,20 +2147,29 @@
   }
   async function plugins(){
     const entries=await get('plugins');
-    panel.innerHTML=intro('Native plugins')+
-      '<p>Install a reviewed, local JSON manifest from the command line. No executable code is loaded.</p>'+
-      table(['Plugin','Registers','Status',''],entries.map(item=>{
+    panel.innerHTML=intro(t('Native plugins'))+
+      '<p>'+e(t('Install a reviewed, local JSON manifest from the command line. No executable code is loaded.'))+'</p>'+
+      table([t('Plugin'),t('Registers'),t('Status'),''],entries.map(item=>{
         const types=Object.keys(item.post_types).concat(Object.keys(item.taxonomies),
           Object.keys(item.blocks||{}).map(key=>'wp:'+key),Object.keys(item.shortcodes||{}).map(key=>'['+key+']'));
-        const fields=Object.entries(item.fields).flatMap(([kind,map])=>Object.keys(map).map(key=>kind+'.'+key));
+        const fields=Object.entries(item.fields).flatMap(([kind,map])=>Object.entries(map).map(([key,field])=>
+          kind+'.'+key+' · '+field.type+' · '+t(field.public?'Public':'Edit context only')+(field.display?' · '+t('Displayed on posts'):'')));
         const on=item.status==='active';
-        return row([`<strong>${e(item.name)}</strong><br><small>${e(item.version)}</small>`,e(types.concat(fields).join(', ')),pill(item.status),
-          button((on?'inactive:':'active:')+item.plugin,on?'Deactivate':'Activate')]);
+        const receipt=/^[a-f0-9]{64}$/.test(item.wpr_revision||'')?' · '+item.wpr_revision.slice(0,12):'';
+        return row([`<strong>${e(item.name)}</strong><br><small>${e(item.version+receipt)}</small>`,
+          types.concat(fields).map(e).join('<br>'),pill(t(item.status)),
+          button((on?'inactive:':'active:')+item.plugin,t(on?'Deactivate':'Activate'))]);
       }));
     handle(async(status,id)=>{
+      const item=entries.find(entry=>entry.plugin===id);
+      if(!item||!/^[a-f0-9]{64}$/.test(item.wpr_revision||''))return show(t('Reload and review the current plugin version.'),true,document.documentElement?.lang||'en');
       const warning=status==='active'?'Enable the registered routes and public fields for this site?':'Hide the routes and registered fields? Stored data will remain.';
-      if(!confirm(warning)) return;
-      await call('plugins/'+encodeURIComponent(id),{status});
+      if(!confirm(item.name+' '+item.version+'\n'+t(warning)))return;
+      try{await call('plugins/'+encodeURIComponent(id),{status,wpr_revision:item.wpr_revision});}
+      catch(err){
+        if(err.status===409)return show(t('The plugin or its activation changed. Reload, review and retry.'),true,document.documentElement?.lang||'en');
+        throw err;
+      }
       location.reload();
     });
   }

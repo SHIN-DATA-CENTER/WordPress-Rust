@@ -73,6 +73,29 @@ async fn network_requires_explicit_operator_and_an_interactive_session() {
     assert!(page.expect(200).text().contains("Network sites"));
     let root = s.request(&admin, "GET", "/wp-json/", &[], vec![]).await;
     assert!(root.expect(200).json()["routes"]["/wp/v2/network/sites"].is_object());
+    let help = s
+        .request(&admin, "GET", "/wp-json/wp/v2?context=help", &[], vec![])
+        .await
+        .expect(200)
+        .json();
+    for (path, key) in [
+        ("network/sites", "/wp/v2/network/sites"),
+        (
+            "network/sites/journal",
+            "/wp/v2/network/sites/(?P<slug>[a-z0-9-]+)",
+        ),
+    ] {
+        let r = s.api(&admin, "OPTIONS", path, Value::Null).await;
+        let options = r.expect(200).json();
+        assert_eq!(options, help["routes"][key]);
+        assert_eq!(r.headers["allow"], "GET, POST");
+        assert_eq!(
+            options["endpoints"][1]["args"]["current_password"]["writeOnly"],
+            true
+        );
+        assert!(options["schema"]["properties"]["current_password"].is_null());
+        assert!(!r.text().contains(&s.password));
+    }
     assert!(s.visit("/wp-json/").await.json()["routes"]["/wp/v2/network/sites"].is_null());
     let key = s
         .api(

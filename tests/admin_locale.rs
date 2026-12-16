@@ -30,6 +30,11 @@ async fn saved_site_language_localizes_only_supported_admin_content() {
     ] {
         assert!(translated.contains(text), "missing {text}");
     }
+    let plugins = browse("/wp-admin/plugins.php").await.expect(200).text();
+    assert!(plugins.contains(r#"id="panel" lang="ja""#));
+    assert!(plugins.contains("data-plugins-catalog="));
+    assert!(plugins.contains("ネイティブプラグイン"));
+    assert!(plugins.contains("編集時のみ"));
     let posts = browse("/wp-admin/edit.php").await.expect(200).text();
     assert!(posts.contains(">投稿</a>"));
     assert!(posts.contains(r#"id="panel" lang="en""#));

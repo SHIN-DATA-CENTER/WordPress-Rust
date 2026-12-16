@@ -13,6 +13,7 @@ mod batch;
 mod block_routes;
 mod catalog;
 mod comment_routes;
+mod control_routes;
 mod design_routes;
 mod post_routes;
 mod post_schema;
@@ -51,36 +52,10 @@ pub(crate) const ENDPOINTS: &[&str] = &[
     "statuses",
     "search",
 ];
-fn methods(route: &str) -> Vec<&'static str> {
-    if matches!(route, "site-design-imports" | "network") {
-        return vec!["GET", "POST"];
-    }
-    let mut result = vec!["GET"];
-    if !matches!(
-        route,
-        "types" | "taxonomies" | "statuses" | "search" | "themes" | ""
-    ) {
-        result.extend(["POST", "PUT", "PATCH"])
-    }
-    if matches!(
-        route,
-        "posts"
-            | "pages"
-            | "media"
-            | "blocks"
-            | "navigation"
-            | "users"
-            | "comments"
-            | "categories"
-            | "tags"
-    ) {
-        result.push("DELETE")
-    }
-    result
-}
 fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
     let mut routes = json!({});
     widgets::register(c, help, &mut routes);
+    control_routes::register(c, help, &mut routes)?;
     for ep in ENDPOINTS.iter().copied().chain(
         c.registry
             .types
@@ -128,37 +103,9 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
             post_routes::register(c, kind, help, &mut routes);
             continue;
         }
-        if ep == "site-design-imports" && !c.at_least(Role::Administrator) {
-            continue;
-        }
-        if ep == "network" {
-            if crate::network::allowed(c)? {
-                for route in [
-                    "/wp/v2/network/sites",
-                    "/wp/v2/network/sites/(?P<slug>[a-z0-9-]+)",
-                ] {
-                    routes[route] = json!({"namespace":"wp/v2","methods":methods(ep)});
-                }
-            }
-            continue;
-        }
         if design_routes::handles(ep) {
             design_routes::register(c, ep, help, &mut routes);
             continue;
-        }
-        if ep == "plugins" {
-            if c.at_least(Role::Administrator) {
-                routes["/wp/v2/plugins"] = json!({"namespace":"wp/v2","methods":["GET"]});
-                routes["/wp/v2/plugins/(?P<plugin>[a-z0-9_-]+)"] =
-                    json!({"namespace":"wp/v2","methods":methods("plugins")});
-            }
-            continue;
-        }
-        if ep == "site-design-imports" {
-            routes[crate::design_import::transfer::PATH] =
-                crate::design_import::transfer::descriptor();
-            let name = format!("/wp/v2/{ep}");
-            routes[&name] = json!({"namespace":"wp/v2","methods":methods(ep),"_links":{"self":[{"href":format!("{}/wp-json{}",c.base,name)}]}});
         }
     }
     if namespace {
@@ -486,47 +433,15 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     if design_routes::handles(ep) {
         return design_routes::route(c, r, ep, rest);
     }
-    if !ENDPOINTS.contains(&ep) {
-        return Err(Fault::not_found());
+    if ep != "settings" {
+        return control_routes::route(c, r, ep, rest);
     }
-    if ep == "site-design-imports" && rest == ["transfer"] {
-        return crate::design_import::transfer::route(c, r);
-    }
-    if ep == "network" && r.method != axum::http::Method::OPTIONS {
-        return crate::network::route(c, r, rest);
-    }
-    if ep == "network" && !crate::network::allowed(c)? {
+    if !r.read() && !matches!(r.method.as_str(), "POST" | "PUT" | "PATCH") {
         return Err(Fault::denied());
     }
-    if r.method == axum::http::Method::OPTIONS {
-        let m = if ep == "plugins" && rest.is_empty() {
-            vec!["GET"]
-        } else {
-            methods(ep)
-        };
-        let mut response = ok(json!({"namespace":"wp/v2","methods":m,"endpoints":[{"methods":m}]}));
-        response.headers_mut().insert(
-            "allow",
-            HeaderValue::from_str(&m.join(", ")).map_err(Fault::internal)?,
-        );
-        return Ok(response);
-    }
-    if !r.read() && !methods(ep).contains(&r.method.as_str()) {
-        return Err(Fault::denied());
-    }
-    if ep == "site-design-imports" {
-        return crate::design_import::route(c, r, rest);
-    }
-    if ep == "plugins" {
-        return crate::extensions::route(c, r, rest);
-    }
-    if ep == "settings" && rest.is_empty() {
-        if r.read() {
-            Ok(ok(r.q.project(settings(c)?)?))
-        } else {
-            change_settings(c, r)
-        }
+    if r.read() {
+        Ok(ok(r.q.project(settings(c)?)?))
     } else {
-        Err(Fault::not_found())
+        change_settings(c, r)
     }
 }
