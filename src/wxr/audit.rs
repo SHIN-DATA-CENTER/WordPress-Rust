@@ -97,6 +97,7 @@ struct Differences {
     extra_sizes: usize,
     featured_image_changes: usize,
     missing_block_references: usize,
+    unmatched_image_classes: usize,
     unresolved_media_links: usize,
     ambiguous_links: usize,
     missing_replies: usize,
@@ -495,6 +496,7 @@ fn inspect(
             &mut out.differences.history,
         )?);
     }
+    out.differences.unmatched_image_classes = state.report.unmatched_image_classes;
     out.differences.unresolved_media_links = state.report.unresolved_media_urls;
     out.differences.ambiguous_links = state.report.ambiguous_urls;
     Ok(out)

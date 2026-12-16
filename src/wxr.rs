@@ -91,6 +91,8 @@ pub struct Report {
     pub unlinked_authors: usize,
     pub remapped_block_ids: usize,
     pub missing_block_ids: usize,
+    pub remapped_image_classes: usize,
+    pub unmatched_image_classes: usize,
     pub media_urls_rewritten: usize,
     pub content_urls_rewritten: usize,
     pub ambiguous_urls: usize,
@@ -695,12 +697,19 @@ impl<'a> Import<'a> {
             "SELECT p.post_type,p.post_status,m.filename FROM wp_posts p LEFT JOIN media m ON m.attachment=p.ID WHERE p.ID=?",
             [id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
         if kind == "attachment" && status == "inherit" {
+            if self
+                .db
+                .prepare_cached("SELECT 1 FROM post_passwords WHERE post_id=?")?
+                .exists([id])?
+            {
+                return Ok(());
+            }
             if let Some(name) = filename
                 && !field(node, "attachment_url").is_empty()
             {
                 self.links.media(
                     self.db,
-                    id,
+                    (external, id),
                     self.base,
                     &field(node, "attachment_url"),
                     &name,

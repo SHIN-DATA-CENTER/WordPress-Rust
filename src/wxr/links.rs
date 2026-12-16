@@ -25,10 +25,16 @@ static ATTRIBUTE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\s([A-Za-z0-9:_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap());
 static SET_ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|,)\s*([^,\s]+)").unwrap());
 
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Post,
+    File,
+    Image(i64, i64),
+}
 #[derive(Clone, PartialEq)]
 struct Target {
     linked: String,
-    media: bool,
+    kind: Kind,
 }
 pub(crate) struct Links {
     origin: String,
@@ -56,12 +62,12 @@ impl Links {
             map: HashMap::new(),
         })
     }
-    fn register(&mut self, raw: &str, linked: String, media: bool) {
+    fn register(&mut self, raw: &str, linked: String, kind: Kind) {
         let Some(source) = absolute(raw) else { return };
-        if !media && source.origin().ascii_serialization() != self.origin {
+        if kind == Kind::Post && source.origin().ascii_serialization() != self.origin {
             return;
         }
-        let target = Target { linked, media };
+        let target = Target { linked, kind };
         self.map
             .entry(source.to_string())
             .and_modify(|v| {
@@ -86,25 +92,35 @@ impl Links {
             _ => "p",
         };
         let public = format!("{base}/?{key}={}", ids.1);
-        self.register(&format!("{source}/?{key}={}", ids.0), public.clone(), false);
+        self.register(
+            &format!("{source}/?{key}={}", ids.0),
+            public.clone(),
+            Kind::Post,
+        );
         // Do not map arbitrary site-wide paths or media URLs stored as an old GUID.
         if link
             .strip_prefix(source)
             .is_some_and(|v| v.starts_with('/') && v.len() > 1 && !v.starts_with("/wp-content/"))
         {
-            self.register(link, public, false);
+            self.register(link, public, Kind::Post);
         }
     }
 
     pub(super) fn media(
         &mut self,
         db: &Connection,
-        id: i64,
+        ids: (i64, i64),
         base: &str,
         old: &str,
         filename: &str,
     ) -> Result<()> {
-        self.register(old, format!("{base}/wp-content/uploads/{filename}"), true);
+        let (external, id) = ids;
+        let kind = if crate::media::public_file(db, id)?.is_some() {
+            Kind::Image(external, id)
+        } else {
+            Kind::File
+        };
+        self.register(old, format!("{base}/wp-content/uploads/{filename}"), kind);
         // WordPress regenerates sizes by pixel dimensions. Only map a size
         // we have actually produced, never guess a look-alike local file.
         let Some(original) = absolute(old) else {
@@ -129,26 +145,27 @@ impl Links {
             self.register(
                 &format!("{stem}-{w}x{h}.{ext}"),
                 format!("{base}/wp-content/uploads/{name}"),
-                true,
+                kind,
             );
         }
         Ok(())
     }
-    pub(super) fn rewrite(&self, raw: &str, report: &mut Report) -> Option<String> {
+    fn lookup<'s>(
+        &self,
+        raw: &'s str,
+        report: Option<&mut Report>,
+    ) -> Option<(&Target, &'s str, &'s str)> {
         if raw.is_empty() || raw.len() > 8192 || raw.contains(['\\', '\0', '\r', '\n']) {
             return None;
         }
-        let absolute_path;
-        let input = if raw.starts_with('/') && !raw.starts_with("//") {
-            absolute_path = format!("{}{raw}", self.origin);
-            &absolute_path
-        } else {
-            raw
-        };
-        let (value, fragment) = input
+        let (value, fragment) = raw
             .split_once('#')
-            .map_or((input, ""), |(s, _)| (s, &input[s.len()..]));
-        let mut url = absolute(&value.replace("&amp;", "&"))?;
+            .map_or((raw, ""), |(s, _)| (s, &raw[s.len()..]));
+        let mut normalized = value.replace("&amp;", "&");
+        if value.starts_with('/') && !value.starts_with("//") {
+            normalized.insert_str(0, &self.origin);
+        }
+        let mut url = absolute(&normalized)?;
         let direct = self.map.get(url.as_str());
         let mut suffix = "";
         let target = if let Some(found) = direct {
@@ -157,26 +174,94 @@ impl Links {
             suffix = &value[value.len() - query.len() - 1..];
             url.set_query(None);
             if let Some(found) = self.map.get(url.as_str())
-                && found.as_ref().is_some_and(|v| v.media)
+                && found.as_ref().is_some_and(|v| v.kind != Kind::Post)
             {
                 found
             } else {
-                self.review(&url, report);
+                if let Some(report) = report {
+                    self.review(&url, report);
+                }
                 return None;
             }
         } else {
-            self.review(&url, report);
+            if let Some(report) = report {
+                self.review(&url, report);
+            }
             return None;
         };
         let Some(target) = target else {
-            report.ambiguous_urls += 1;
+            if let Some(report) = report {
+                report.ambiguous_urls += 1;
+            }
             return None;
         };
+        Some((target, suffix, fragment))
+    }
+    /// Core stores the attachment ID in the saved <img> class in addition
+    /// to any block attribute. Match it to an independently resolved public
+    /// source, never to a bare number, a filename, srcset or data-* fallback.
+    fn image_class(&self, tag: &str, report: &mut Report) -> Option<(usize, String)> {
+        if !tag.get(..4)?.eq_ignore_ascii_case("<img")
+            || !tag.as_bytes().get(4)?.is_ascii_whitespace()
+            || !tag.contains("wp-image-")
+        {
+            return None;
+        }
+        let mut src = None;
+        let mut class = None;
+        let mut valid = true;
+        let mut end = 4;
+        for cap in ATTRIBUTE.captures_iter(tag) {
+            let span = cap.get(0)?;
+            valid &= tag[end..span.start()].trim_ascii().is_empty();
+            end = span.end();
+            let value = cap.get(2).or_else(|| cap.get(3))?;
+            if cap[1].eq_ignore_ascii_case("src") {
+                valid &= src.replace(value.as_str()).is_none();
+            } else if cap[1].eq_ignore_ascii_case("class") {
+                valid &= class.replace(value).is_none();
+            }
+        }
+        valid &= matches!(tag[end..].trim_ascii(), ">" | "/>");
+        let class = class?;
+        let raw = class.as_str();
+        let mut offset = 0;
+        let mut token = None;
+        for part in raw.split_inclusive(|c: char| c.is_ascii_whitespace()) {
+            let word = part.trim_ascii_end();
+            if let Some(id) = word.strip_prefix("wp-image-")
+                && !id.is_empty()
+                && id.bytes().all(|b| b.is_ascii_digit())
+            {
+                valid &= token.replace((offset + "wp-image-".len(), id)).is_none();
+            }
+            offset += part.len();
+        }
+        let (start, digits) = token?;
+        if valid
+            && let Some(url) = src
+            && let Some((target, _, _)) = self.lookup(url, None)
+            && let Kind::Image(source, local) = target.kind
+            && source.to_string() == digits
+        {
+            if source == local {
+                return None;
+            }
+            let mut next = raw.to_owned();
+            next.replace_range(start..start + digits.len(), &local.to_string());
+            report.remapped_image_classes += 1;
+            return Some((class.start(), next));
+        }
+        report.unmatched_image_classes += 1;
+        None
+    }
+    pub(super) fn rewrite(&self, raw: &str, report: &mut Report) -> Option<String> {
+        let (target, suffix, fragment) = self.lookup(raw, Some(report))?;
         let new = format!("{}{suffix}{fragment}", target.linked);
         if new == raw {
             return None;
         }
-        if target.media {
+        if target.kind != Kind::Post {
             report.media_urls_rewritten += 1;
         } else {
             report.content_urls_rewritten += 1;
@@ -230,10 +315,12 @@ impl Links {
                 if token.as_str().starts_with("[[") {
                     continue;
                 }
+                let mut image_class = self.image_class(token.as_str(), report);
                 for attr in ATTRIBUTE.captures_iter(token.as_str()) {
                     if !matches!(
                         attr[1].to_ascii_lowercase().as_str(),
                         "src"
+                            | "class"
                             | "href"
                             | "poster"
                             | "data-src"
@@ -248,7 +335,13 @@ impl Links {
                     }
                     let part = attr.get(2).or_else(|| attr.get(3)).unwrap();
                     let old = part.as_str();
-                    let new = if attr[1].eq_ignore_ascii_case("srcset") {
+                    let new = if attr[1].eq_ignore_ascii_case("class") {
+                        let Some((_, next)) = image_class.take_if(|(pos, _)| *pos == part.start())
+                        else {
+                            continue;
+                        };
+                        next
+                    } else if attr[1].eq_ignore_ascii_case("srcset") {
                         self.srcset(old, report)
                     } else if let Some(new) = self.rewrite(old, report) {
                         new
