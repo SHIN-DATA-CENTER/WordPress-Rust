@@ -108,6 +108,29 @@ Review **report.json**, the escaped and non-interactive **report.html**, and bot
 - Media: original URLs for public uploads attributed to that ID only. No bytes, private media or pending originals. Unattributed, guest, historic, reassigned, plugin and out-of-band records require a separate authorized review.
 - Limit: 10,000 grouped entries including summary/profile or 4 MiB of field values; larger reports fail without a partial export. Each `WP_SITE` is separate.
 
+## Reviewed guest comments
+
+These are **separate, local** flows inspired by WordPress's [comment exporter](https://developer.wordpress.org/reference/functions/wp_comments_personal_data_exporter/) and [comment eraser](https://developer.wordpress.org/reference/functions/wp_comments_personal_data_eraser/). They never contact a visitor or look up all content for an email address. Mailing addresses supplied by unregistered visitors are unverified. Verify the person **and every selected comment** independently, including historic/reassigned records, before any export or change. Never infer ownership from a matching address or author name alone.
+
+Use an existing parent directory with private permissions and a restricted local file outside the website and database directories. The command reads one JSON object from redirected standard input, **not** the process arguments, a browser or a terminal prompt. A synthetic example:
+
+```json
+{"email":"visitor@example.test","comment_ids":[10,11]}
+```
+
+```sh
+wordpress-rust privacy export-guest --operator 1 /private/report --dry-run < /private/review.json
+wordpress-rust privacy export-guest --operator 1 /private/report --verified --apply EXPORT_PLAN_SHA256 < /private/review.json
+wordpress-rust privacy anonymize-guest --operator 1 --dry-run < /private/review.json
+wordpress-rust privacy anonymize-guest --operator 1 --verified --apply SEPARATE_PLAN_SHA256 < /private/review.json
+```
+
+* Choose **one** operation according to the verified scope. The shell syntax above uses POSIX input redirection. Keep this file, digests, operator records, reports and backups private. `--verified` is the operator's attestation, not a built-in email challenge, identity proof or a grant of authorization.
+* Supply one ASCII address (case-insensitive) and 1–256 distinct positive IDs, in up to 8 KiB. Every ID must be an unlinked ordinary approved or held comment with the same nonempty address, and no current local account may own that address. Ambiguity, a missing row, an account link, another address, a protected site or a non-administrator rejects the **whole** request. No inference is made about other comments. A reused address not listed in the request is not touched.
+* The preview reports counts and a scoped digest only. It is bound to the operation, site, local operator, exact records, related comment metadata, language-dependent anonymous label and (for export) the new destination. Reordering the same IDs does not expand the scope. A fresh review is required after changes.
+* Export writes the same three private, integrity-marked files as account export. It includes a site summary and only the selected guest's recorded author, address, website, date and comment text. It excludes profiles, attachments, discussion neighbors, parent posts and comment metadata. Review the actual text and audience before sharing; no delivery is performed.
+* Identity removal is not full erasure. It clears the email and website and changes the author to Anonymous/匿名. It **retains** comment text, time, reply structure, visibility, annotations, older exports and backup history, which may still contain identifying details. The transaction records a scoped digest and completion count, never a request email in the receipt. The receipt remains pseudonymous, not anonymous. Reapplying the same approved request is a no-op. No rollback copy is generated: rehearse on a disposable copy and maintain a private pre-change backup. Run `cargo test --test guest_privacy --test privacy` with synthetic data to check the boundaries.
+
 ## Anonymize linked comment identities
 
 Use this only for a verified request and an approved account on the selected site. This local CLI mirrors part of [WordPress 7.2 comment erasure](https://developer.wordpress.org/reference/functions/wp_comments_personal_data_eraser/). The preview makes no changes. Application is **irreversible** within the application. The operator must already have OS/database access. Neither `--operator` nor a digest establishes identity, authorization or consent.

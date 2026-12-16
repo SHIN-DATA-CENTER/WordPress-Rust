@@ -1,7 +1,8 @@
-//! Offline, one-account subset of WordPress's grouped personal data export.
+//! Offline, one-account or explicitly scoped guest subset of WordPress's grouped personal data export.
 //! A local operator must verify the requester and review the report privately.
 //! No public URL, mail, arbitrary plugin callbacks or login secrets.
 mod anonymize;
+mod guest;
 use super::{Profile, get};
 use crate::{
     accounts,
@@ -56,7 +57,37 @@ struct Report {
     withheld_media: usize,
 }
 
+struct Files {
+    data: Vec<u8>,
+    html: String,
+    checks: String,
+}
+
+impl Files {
+    fn write(&self, target: &Path) -> Result<()> {
+        let folder = paths::output_dir(target)?;
+        paths::write_new(&folder.join("report.json"), &self.data)?;
+        paths::write_new(&folder.join("report.html"), self.html.as_bytes())?;
+        // A partially written report is never marked ready.
+        paths::write_new(&folder.join("SHA256SUMS"), self.checks.as_bytes())?;
+
+        Ok(())
+    }
+}
+
 impl Report {
+    fn files(&self) -> Result<Files> {
+        let data = serde_json::to_vec_pretty(self).map_err(Fault::internal)?;
+        let html = self.html();
+        let checks = format!(
+            "{}  report.json\n{}  report.html\n",
+            hash(&data),
+            hash(html.as_bytes())
+        );
+
+        Ok(Files { data, html, checks })
+    }
+
     fn add(
         &mut self,
         key: &'static str,
@@ -271,6 +302,12 @@ fn hash(bytes: &[u8]) -> String {
 /// actor and digest guard against mistakes; they are not authentication.
 pub fn command(db: Connection, base: &str, root: &Path, args: &[String]) -> Result<()> {
     let raw = args.iter().map(String::as_str).collect::<Vec<_>>();
+    if matches!(
+        raw.first(),
+        Some(&"export-guest") | Some(&"anonymize-guest")
+    ) {
+        return guest::command(db, base, root, &raw);
+    }
     if let ["anonymize-comments", options @ ..] = raw.as_slice() {
         return anonymize::command(db, base, options);
     }
@@ -289,13 +326,7 @@ pub fn command(db: Connection, base: &str, root: &Path, args: &[String]) -> Resu
     let target = destination(root, path)?;
     db.pragma_update(None, "query_only", true)?;
     let report = collect(&db, base, operator, subject)?;
-    let data = serde_json::to_vec_pretty(&report).map_err(Fault::internal)?;
-    let html = report.html();
-    let checks = format!(
-        "{}  report.json\n{}  report.html\n",
-        hash(&data),
-        hash(html.as_bytes())
-    );
+    let files = report.files()?;
     let code = serde_json::to_vec(&(
         "wpr-personal-export-v1",
         base,
@@ -304,7 +335,7 @@ pub fn command(db: Connection, base: &str, root: &Path, args: &[String]) -> Resu
         &target,
         report.withheld_comments,
         report.withheld_media,
-        &checks,
+        &files.checks,
     ))
     .map_err(Fault::internal)?;
     let plan = hash(&code);
@@ -314,11 +345,7 @@ pub fn command(db: Connection, base: &str, root: &Path, args: &[String]) -> Resu
                 "Plan does not match. Verify the account and review a fresh preview.",
             ));
         }
-        let folder = paths::output_dir(&target)?;
-        paths::write_new(&folder.join("report.json"), &data)?;
-        paths::write_new(&folder.join("report.html"), html.as_bytes())?;
-        // A partially written report is never marked ready.
-        paths::write_new(&folder.join("SHA256SUMS"), checks.as_bytes())?;
+        files.write(&target)?;
     }
     println!(
         "{}",

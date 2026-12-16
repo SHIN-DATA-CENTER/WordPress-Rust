@@ -18,7 +18,7 @@ const USAGE: &str =
     "Use privacy anonymize-comments USER_ID --operator ADMIN_ID [--dry-run | --apply PLAN_SHA256].";
 const VERSION: &str = "wpr-comment-identity-v1";
 
-fn record(digest: &mut Sha256, value: impl Serialize) -> Result<()> {
+pub(super) fn record(digest: &mut Sha256, value: impl Serialize) -> Result<()> {
     let bytes = serde_json::to_vec(&value).map_err(Fault::internal)?;
     digest.update((bytes.len() as u64).to_be_bytes());
     digest.update(bytes);
@@ -33,11 +33,7 @@ struct Plan {
     metadata: usize,
 }
 fn review(db: &Connection, binding: &str, subject: i64, email: &str) -> Result<Plan> {
-    let label = if db::opt(db, "WPLANG", "en_US")? == "ja" {
-        "匿名"
-    } else {
-        "Anonymous"
-    };
+    let label = anonymous_name(db)?;
     let mut digest = Sha256::new();
     record(&mut digest, (VERSION, binding, label))?;
     let mut targets = Vec::new();
@@ -105,7 +101,7 @@ fn review(db: &Connection, binding: &str, subject: i64, email: &str) -> Result<P
     })
 }
 
-fn receipt(db: &Connection, proof: &str, binding: &str) -> Result<Option<i64>> {
+pub(super) fn receipt(db: &Connection, proof: &str, binding: &str) -> Result<Option<i64>> {
     if !db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='wpr_comment_privacy_receipts')",[],|r|r.get::<_,bool>(0))?{
         return Ok(None)
     }
@@ -116,6 +112,34 @@ fn receipt(db: &Connection, proof: &str, binding: &str) -> Result<Option<i64>> {
             |r| r.get(0),
         )
         .optional()?)
+}
+
+pub(super) fn save_receipt(
+    tx: &Connection,
+    proof: &str,
+    binding: &str,
+    operator: i64,
+    changed: i64,
+) -> Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS wpr_comment_privacy_receipts(
+               plan_sha256 TEXT PRIMARY KEY,binding TEXT NOT NULL,operator_id INTEGER NOT NULL,
+               changed INTEGER NOT NULL,completed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+    )?;
+    tx.execute("INSERT INTO wpr_comment_privacy_receipts(plan_sha256,binding,operator_id,changed) VALUES(?,?,?,?)",
+                params![proof,binding,operator,changed])?;
+
+    Ok(())
+}
+
+pub(super) fn anonymous_name(db: &Connection) -> Result<&'static str> {
+    let label = if db::opt(db, "WPLANG", "en_US")? == "ja" {
+        "匿名"
+    } else {
+        "Anonymous"
+    };
+
+    Ok(label)
 }
 
 pub(super) fn command(mut conn: Connection, base: &str, args: &[&str]) -> Result<()> {
@@ -195,13 +219,7 @@ pub(super) fn command(mut conn: Connection, base: &str, args: &[&str]) -> Result
                     changed += 1;
                 }
             }
-            tx.execute_batch(
-                "CREATE TABLE IF NOT EXISTS wpr_comment_privacy_receipts(
-               plan_sha256 TEXT PRIMARY KEY,binding TEXT NOT NULL,operator_id INTEGER NOT NULL,
-               changed INTEGER NOT NULL,completed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
-            )?;
-            tx.execute("INSERT INTO wpr_comment_privacy_receipts(plan_sha256,binding,operator_id,changed) VALUES(?,?,?,?)",
-                params![proof,binding,operator,changed])?;
+            save_receipt(&tx, proof, &binding, operator, changed)?;
         }
         tx.commit()?;
     } else {
