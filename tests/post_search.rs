@@ -69,6 +69,99 @@ async fn results(site: &Site, path: &str, query: &str) -> Vec<i64> {
 }
 
 #[tokio::test]
+async fn exact_posts_compare_whole_fields_per_parsed_term_including_exclusions() {
+    let site = sample().await;
+    let q = "posts?search_semantics=exact&orderby=id&order=asc";
+    // WP_Query removes LIKE wildcards per term; it does not turn a query
+    // into sentence mode. “City” and “Guide night” are different fields.
+    assert_eq!(results(&site, q, "city").await, [3]);
+    assert_eq!(results(&site, q, r#"ＣＩＴＹ "Guide night""#).await, [3]);
+    assert_eq!(results(&site, q, "city -night").await, [3]);
+    assert_eq!(results(&site, q, "-night").await, [1, 3, 5, 6, 7]);
+    assert!(results(&site, q, "blue city guide").await.is_empty());
+    assert_eq!(results(&site, q, r#""Blue City Guide""#).await, [1, 4, 5]);
+    for (col, id) in [("post_title", 1), ("post_excerpt", 4), ("post_content", 5)] {
+        assert_eq!(
+            results(
+                &site,
+                &format!("{q}&search_columns={col}"),
+                r#""Blue City Guide""#
+            )
+            .await,
+            [id]
+        );
+    }
+    for status in ["Private", "Locked", "Draft"] {
+        assert!(
+            results(&site, q, &format!("\"Blue City Guide {status}\""))
+                .await
+                .is_empty()
+        );
+    }
+    assert_eq!(
+        results(&site, "posts?orderby=id&order=asc", "night").await,
+        [2, 3, 4]
+    );
+}
+
+#[tokio::test]
+async fn exact_discovery_pagination_and_rejection_use_the_same_filter() {
+    let site = sample().await;
+    let guest = Client::default();
+    for kind in ["posts", "pages", "media"] {
+        let options = site
+            .api(&guest, "OPTIONS", kind, Value::Null)
+            .await
+            .expect(200)
+            .json();
+        assert_eq!(
+            options["endpoints"][0]["args"]["search_semantics"],
+            json!({"type":"string","enum":["exact"],"required":false})
+        );
+        for bad in [
+            "search_semantics=",
+            "search_semantics=partial",
+            "search_semantics%5B%5D=exact",
+        ] {
+            site.api(
+                &guest,
+                "GET",
+                &format!("{kind}?{bad}&search=night"),
+                Value::Null,
+            )
+            .await
+            .expect(400);
+        }
+    }
+    let first = site
+        .api(
+            &guest,
+            "GET",
+            "posts?search=night&search_semantics=exact&per_page=1&orderby=id&order=asc&_fields=id",
+            Value::Null,
+        )
+        .await;
+    assert_eq!(first.expect(200).json(), json!([{"id":2}]));
+    assert_eq!(first.headers["x-wp-total"], "2");
+    assert_eq!(first.headers["x-wp-totalpages"], "2");
+    let link = first.headers["link"].to_str().unwrap();
+    let url = link
+        .strip_prefix('<')
+        .unwrap()
+        .strip_suffix(">; rel=\"next\"")
+        .unwrap();
+    assert!(url.contains("search_semantics=exact"));
+    let next = site.visit(url.strip_prefix(common::BASE).unwrap()).await;
+    assert_eq!(next.expect(200).json(), json!([{"id":4}]));
+    assert!(
+        next.headers["link"]
+            .to_str()
+            .unwrap()
+            .contains("search_semantics=exact")
+    );
+}
+
+#[tokio::test]
 async fn positive_terms_can_match_different_columns_but_phrases_and_exclusions_do_not_leak() {
     let site = sample().await;
     let by_id = "posts?orderby=id&order=asc";

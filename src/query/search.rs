@@ -32,12 +32,14 @@ pub(crate) fn register(db: &Connection) -> rusqlite::Result<()> {
         | FunctionFlags::SQLITE_DETERMINISTIC
         | FunctionFlags::SQLITE_DIRECTONLY;
     db.create_scalar_function("wpr_search_key", 1, flags, |args| column(args.get_raw(0)))?;
-    db.create_scalar_function("wpr_post_matches", -1, flags, |args| {
-        if !(2..=5).contains(&args.len()) {
-            return Err(rusqlite::Error::InvalidQuery);
-        }
-        Search::cached(args)?.matches(args)
-    })?;
+    for (name, exact) in [("wpr_post_matches", false), ("wpr_post_exact", true)] {
+        db.create_scalar_function(name, -1, flags, move |args| {
+            if !(2..=5).contains(&args.len()) {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            Search::cached(args)?.matches(args, exact)
+        })?;
+    }
     db.create_scalar_function("wpr_post_rank", 4, flags, |args| {
         Search::cached(args)?.rank(args)
     })
@@ -125,16 +127,25 @@ impl Search {
         })
     }
 
-    fn matches(&self, args: &Context<'_>) -> rusqlite::Result<bool> {
+    fn matches(&self, args: &Context<'_>, exact: bool) -> rusqlite::Result<bool> {
         let mut mask = (1u16 << self.include.len()) - 1;
         for i in 1..args.len() {
             let field = column(args.get_raw(i))?;
-            if self.exclude.iter().any(|w| field.contains(w)) {
+            // In exact mode WP_Query removes the wildcards around each
+            // parsed term, including exclusions. It doesn't disable parsing.
+            let matched = |word: &str| {
+                if exact {
+                    field == word
+                } else {
+                    field.contains(word)
+                }
+            };
+            if self.exclude.iter().any(|w| matched(w)) {
                 return Ok(false);
             }
             for (index, word) in self.include.iter().enumerate() {
                 let bit = 1 << index;
-                if mask & bit != 0 && field.contains(word) {
+                if mask & bit != 0 && matched(word) {
                     mask &= !bit;
                 }
             }

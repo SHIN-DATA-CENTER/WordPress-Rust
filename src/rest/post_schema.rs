@@ -20,6 +20,7 @@ fn paging(args: &mut Value) {
 
 fn filters(kind: &str, args: &mut Value) {
     args["search"] = json!({"type":"string"});
+    args["search_semantics"] = json!({"type":"string","enum":["exact"]});
     args["search_columns"] = json!({"type":"array","items":{"type":"string","enum":["post_title","post_content","post_excerpt"]}});
     args["order"] = json!({"type":"string","default":"desc","enum":["asc","desc"]});
     args["orderby"] = json!({"type":"string","default":"date","enum":["author","date","id","include","modified","parent","relevance","slug","include_slugs","title","menu_order"]});

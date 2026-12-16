@@ -70,15 +70,25 @@ impl Filter {
         }
         Ok(format!("{sort} END ASC,{col} ASC"))
     }
-    pub(crate) fn search_posts(&mut self, needle: &str, columns: &[&str]) -> Result<()> {
+    pub(crate) fn search_posts(
+        &mut self,
+        needle: &str,
+        columns: &[&str],
+        exact: bool,
+    ) -> Result<()> {
         if needle.len() > 500 || needle.contains('\0') {
             return Err(Fault::bad("Invalid search query."));
         }
         if !needle.is_empty() {
             // Static allowlist in posts::filters, including only the built-in
             // filename subquery for attachment requests without search_columns.
+            let matcher = if exact {
+                "wpr_post_exact"
+            } else {
+                "wpr_post_matches"
+            };
             self.one(
-                &format!("wpr_post_matches(?,{})", columns.join(",")),
+                &format!("{matcher}(?,{})", columns.join(",")),
                 needle.to_owned(),
             );
         }

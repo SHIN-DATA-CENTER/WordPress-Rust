@@ -81,6 +81,7 @@ fn filter_key(c: &Ctx, key: &str) -> bool {
             | "context"
             | "search"
             | "search_columns"
+            | "search_semantics"
             | "orderby"
             | "order"
             | "include"

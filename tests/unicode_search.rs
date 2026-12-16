@@ -134,7 +134,13 @@ async fn equality_filters_and_wildcards_do_not_become_search_operators() {
         json!({"title":"СТАТЬЯ 100kb","slug":"different","status":"publish"}),
     )
     .await;
+    let exact = "pages?search_semantics=exact&search_columns=post_title";
+    assert_eq!(
+        list(&site, &guest, exact, r#""статья 100%_""#).await,
+        [page]
+    );
     for query in ["статья 100%_", "％＿", "%", "_"] {
+        assert!(list(&site, &guest, exact, query).await.is_empty());
         assert_eq!(list(&site, &guest, "pages", query).await, [page]);
     }
     let result = site

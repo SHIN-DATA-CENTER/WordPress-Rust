@@ -55,6 +55,31 @@ async fn files(s: &Site, item: &Value) -> Vec<(String, Vec<u8>)> {
 }
 
 #[tokio::test]
+async fn exact_media_search_uses_whole_filenames_only_for_default_columns() {
+    let s = Site::new(true);
+    let a = s.admin().await;
+    let file = image(&s, &a, "coast", 32, 32).await;
+    let guest = Client::default();
+    let filename = file["media_details"]["file"].as_str().unwrap();
+    let q = "media?search_semantics=exact&_fields=id&search=";
+    for (term, expected) in [
+        (filename.to_owned(), json!([{"id":file["id"]}])),
+        ("png".to_owned(), json!([])),
+        (format!("{filename}&search_columns=post_title"), json!([])),
+        (
+            "test&search_columns=post_title".to_owned(),
+            json!([{"id":file["id"]}]),
+        ),
+    ] {
+        assert_eq!(
+            read(&s, &guest, &format!("{q}{term}")).await,
+            expected,
+            "{term}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn recovery_only_backfills_missing_derivatives_once_and_preserves_every_other_byte() {
     let mut s = Site::new(true);
     let a = s.admin().await;

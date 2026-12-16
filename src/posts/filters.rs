@@ -98,7 +98,14 @@ pub(super) fn filters(f: &mut Filter, c: &Ctx, q: &Data, attachment: bool) -> Re
             cols.push("(SELECT filename FROM media WHERE attachment=wp_posts.ID)");
         }
     }
-    f.search_posts(q.text("search", ""), &cols)?;
+    // WP_REST_Posts_Controller::get_items sets WP_Query's exact flag.
+    // This is a scalar enum, not a column list or a phrase-search switch.
+    let exact = match q.0.get("search_semantics") {
+        None => false,
+        Some(v) if v.as_str() == Some("exact") => true,
+        _ => return Err(Fault::bad("Invalid search_semantics.")),
+    };
+    f.search_posts(q.text("search", ""), &cols, exact)?;
     let or = q.only("tax_relation", &["OR", "AND"], "AND")? == "OR";
     let mut group = Filter::default();
     for tax in ["category", "post_tag"]
