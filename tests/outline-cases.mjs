@@ -33,7 +33,7 @@ const direct=new Map([
 ]);
 const read=name=>readFileSync(new URL(name,import.meta.url),'utf8').replaceAll('\r\n','\n');
 
-export function outlineCases(){
+export function outlineCases(catalog){
   const window={wp:{blocks,blockSerializationDefaultParser:{parse:parseDocument}}};
   runInNewContext(read('../assets/block-focus.js'),{window,Event},{timeout:1500,contextCodeGeneration:{strings:false,wasm:false}});
   const shapes=JSON.parse(read('./fixtures/editor-cases-72.json'));
@@ -46,6 +46,7 @@ export function outlineCases(){
       const area={value:source,count:0,dispatchEvent(event){assert.equal(event.type,'input');this.count++;}};
       const list=window.wprOutline(area);
       const focus=list.focus(i);
+      const review=catalog?list.review(catalog)[i]:undefined;
       assert.equal(focus.name,name);
       if(direct.has(name)){
         assert.equal(list.canRename(i),false,name);
@@ -72,7 +73,7 @@ export function outlineCases(){
       const after=walk(parseDocument(area.value));
       assert.equal(after[i].blockName,name);
       assert.equal(after.length,list.labels.length);
-      seen.set(name,{name,group,source,edited:area.value,mode:direct.has(name)?'source':'name'});
+      seen.set(name,{name,group,review,source,edited:area.value,mode:direct.has(name)?'source':'name'});
     }
   }
   assert.deepEqual(new Set(seen.keys()),new Set(registry.keys()));
