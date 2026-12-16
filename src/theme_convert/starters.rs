@@ -1,14 +1,9 @@
 //! Optional local pattern registration. Accept only static copy: title,
 //! known layout wrappers, literal translations and simple text blocks.
-use super::{Analyzer, Block, PHP, esc, header, tree};
+use super::{Analyzer, Block, PHP, header, tree};
 use crate::themes::starters::{Line, Starter, validate};
 use html5ever::tokenizer::{BufferQueue, StartTag, Token, TokenSink, TokenSinkResult, Tokenizer};
-use regex::Regex;
-use std::{cell::RefCell, sync::LazyLock};
-
-static TRANSLATED_TEXT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?s)^(?:echo\s+(?:esc_html_x|esc_html__)|esc_html_e)\s*\(\s*'((?:[^'\\]|\\['\\])*)'\s*(?:,\s*'(?:[^'\\]|\\['\\])*'\s*){0,2}\)\s*;?\s*$"#).unwrap()
-});
+use std::cell::RefCell;
 
 const UNSUPPORTED: &str = "unsupported HTML or block";
 const LIMIT: &str = "pattern count or size limit";
@@ -114,7 +109,7 @@ fn lines(nodes: &[Block], depth: usize, output: &mut Vec<Line>) -> Project<()> {
                     return Err(DYNAMIC);
                 }
                 match kind.as_str() {
-                    "group" | "columns" | "column" | "row" | "stack" => {
+                    "group" | "columns" | "column" | "row" | "stack" | "buttons" => {
                         lines(inner, depth + 1, output)?
                     }
                     "accordion" => {
@@ -146,10 +141,19 @@ fn lines(nodes: &[Block], depth: usize, output: &mut Vec<Line>) -> Project<()> {
                             output.push(Line::Separator {});
                         }
                     }
-                    "heading" | "paragraph" => {
+                    "heading" | "paragraph" | "button" => {
                         let [Block::Text(raw)] = inner.as_slice() else {
                             return Err(UNSUPPORTED);
                         };
+                        if kind == "button"
+                            || kind == "paragraph" && raw.to_ascii_lowercase().contains("<a")
+                        {
+                            output.push(super::anchors::extract(raw, kind == "button")?);
+                            if output.len() > 32 {
+                                return Err(LIMIT);
+                            }
+                            continue;
+                        }
                         let leaf = read(raw, false, false)?;
                         let text = leaf.value.split_whitespace().collect::<Vec<_>>().join(" ");
                         let outer = leaf.outer.ok_or(UNSUPPORTED)?;
@@ -206,10 +210,8 @@ fn project(raw: &str) -> Project<(String, Starter)> {
     }
     let mut dynamic = false;
     let literal = PHP.replace_all(body, |m: &regex::Captures| {
-        let field = m[1].trim();
-        if let Some(found) = TRANSLATED_TEXT.captures(field) {
-            let plain = found[1].replace("\\'", "'").replace("\\\\", "\\");
-            return esc(&plain);
+        if let Some(text) = super::literal::extract(&m[1]) {
+            return text;
         }
         dynamic = true;
         String::new()
@@ -263,6 +265,12 @@ impl Analyzer {
                         LIMIT
                     } else {
                         bytes += entry.body().len();
+                        let placeholders=entry.blocks.iter().filter(|line|matches!(line,Line::Button{href,..}|Line::Link{href,..} if href.is_empty()||href=="#")).count();
+                        if placeholders != 0 {
+                            self.report
+                                .starter_placeholders
+                                .insert(name.clone(), placeholders);
+                        }
                         self.report
                             .starter_patterns
                             .insert(name, format!("{}/{}", self.report.slug, entry.slug));
@@ -275,8 +283,11 @@ impl Analyzer {
                 .excluded_starter_patterns
                 .insert(file.clone(), reason.into());
         }
+        if !self.report.starter_placeholders.is_empty() {
+            self.limit("Starter links with a missing or # destination remain placeholders. Review starter_placeholders and supply an intended destination before publishing.");
+        }
         if !accepted.is_empty() {
-            self.limit("Starter patterns keep only headings, paragraphs, separators and simple FAQ items as independent details. Layouts, formatting and spacing are not preserved. Review the new registered names before updating named references.");
+            self.limit("Starter patterns keep headings, paragraphs, separators, single links, local buttons and simple FAQ items as independent details. Layouts, formatting and spacing are not preserved. Review the new registered names before updating named references.");
         }
         Ok(accepted)
     }

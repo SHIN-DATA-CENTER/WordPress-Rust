@@ -10,7 +10,15 @@ use url::Url;
 
 static ENTRY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-    r#"(?is)<pre\b[^>]*>.*?</pre\s*>|<code\b[^>]*>.*?</code\s*>|<!--\s*wp:(?:core/)?(image|audio|video|media-text|cover|file|button|block|navigation-link|navigation-submenu|site-logo)\s*(.*?)-->|<!--.*?-->|(<(?:a|img|source|audio|video|track|figure)\b[^<>]*>|\[\[?(?:video|audio)\b[^\]\r\n]{0,4096}\]\]?)"#
+    r#"(?is)<pre\b[^>]*>.*?</pre\s*>|<code\b[^>]*>.*?</code\s*>|<!--\s*wp:(?:core/)?(embed|image|audio|video|media-text|cover|file|button|block|navigation-link|navigation-submenu|site-logo)\s*(.*?)-->|<!--.*?-->|(<(?:a|img|source|audio|video|track|figure)\b[^<>]*>|\[\[?(?:video|audio)\b[^\]\r\n]{0,4096}\]\]?)|<[a-z/][^<>]*>|\[\[?embed(?:\s+[^\]\r\n<>]{0,256})?\]\s*((?:https?://|/)[^\s\[\]<>]+)\s*\[/embed\]\]?"#
+).unwrap()
+});
+// A core Embed block stores its URL in two places. Only change a plain
+// wrapper directly after its marker and only when it echoes attrs.url.
+// Do not replace captions, arbitrary prose or third-party HTML.
+static EMBED_WRAPPER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+    r#"(?is)^\s*<figure\s+class=(?:"wp-block-embed(?:\s+[^"<>]*)?"|'wp-block-embed(?:\s+[^'<>]*)?')\s*>\s*<div\s+class=(?:"wp-block-embed__wrapper"|'wp-block-embed__wrapper')\s*>\s*([^\s<>]+)\s*</div\s*>"#
 ).unwrap()
 });
 static ATTRIBUTE: LazyLock<Regex> =
@@ -206,7 +214,19 @@ impl Links {
             if count >= 65_536 {
                 return Err(Fault::bad("Too many links to review in one field."));
             }
-            if let Some(token) = entry.get(3) {
+            let matched = entry.get(0).unwrap();
+            if matched.start() < cursor {
+                continue;
+            }
+            if let Some(token) = entry.get(4) {
+                if !matched.as_str().starts_with("[[")
+                    && let Some(new) = self.rewrite(token.as_str(), report)
+                {
+                    out.push_str(&markup[cursor..token.start()]);
+                    out.push_str(&new);
+                    cursor = token.end();
+                }
+            } else if let Some(token) = entry.get(3) {
                 if token.as_str().starts_with("[[") {
                     continue;
                 }
@@ -248,7 +268,28 @@ impl Links {
                     continue;
                 };
                 let mut changed = false;
-                if entry[1].eq_ignore_ascii_case("block") {
+                let mut wrapper = None;
+                if entry[1].eq_ignore_ascii_case("embed") {
+                    if let Some(Value::String(value)) = attrs.get_mut("url")
+                        && let Some(new) = self.rewrite(value, report)
+                    {
+                        if !token.as_str().trim_end().ends_with('/')
+                            && let Some(body) = EMBED_WRAPPER
+                                .captures(&markup[matched.end()..])
+                                .and_then(|m| m.get(1))
+                            && body.as_str().replace("&amp;", "&") == *value
+                            && let Some(plain) = self.rewrite(body.as_str(), report)
+                        {
+                            wrapper = Some((
+                                matched.end() + body.start(),
+                                matched.end() + body.end(),
+                                crate::data::esc(&plain),
+                            ));
+                        }
+                        *value = new;
+                        changed = true;
+                    }
+                } else if entry[1].eq_ignore_ascii_case("block") {
                     // Both current and historic synced-pattern instances
                     // can carry a saved image/button URL. Keep ID values
                     // source-relative for the image resolver; text, plugin
@@ -307,6 +348,11 @@ impl Links {
                 out.push_str(&markup[cursor..offset]);
                 out.push_str(&encoded);
                 cursor = offset + raw.len();
+                if let Some((start, end, value)) = wrapper {
+                    out.push_str(&markup[cursor..start]);
+                    out.push_str(&value);
+                    cursor = end;
+                }
             }
         }
         out.push_str(&markup[cursor..]);

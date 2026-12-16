@@ -30,6 +30,8 @@ interface WprTheme {
       | { type: 'heading'; level: 1 | 2 | 3 | 4 | 5 | 6; text: string }
       | { type: 'paragraph'; text: string }
       | { type: 'details'; summary: string; text: string; open?: boolean }
+      | { type: 'link'; text: string; href: string }
+      | { type: 'button'; text: string; href?: string }
       | { type: 'separator' }
     )[];
   }[];

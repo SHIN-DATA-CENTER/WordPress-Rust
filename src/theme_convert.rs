@@ -1,8 +1,10 @@
 //! Offline, intentionally bounded migration of WordPress theme *data*.
 //! No PHP engine, Node process, package-manager hooks, downloads or executable source loading.
+mod anchors;
 mod assigned;
 mod classic;
 mod inheritance;
+mod literal;
 mod parts;
 mod patterns;
 mod presets;
@@ -69,6 +71,7 @@ pub struct Report {
     pub inline_template_parts: BTreeSet<String>,
     pub legacy_array_patterns: BTreeSet<String>,
     pub starter_patterns: BTreeMap<String, String>,
+    pub starter_placeholders: BTreeMap<String, usize>,
     pub excluded_starter_patterns: BTreeMap<String, String>,
     pub converted_assets: BTreeMap<String, String>,
     pub resolved_template_parts: BTreeSet<String>,

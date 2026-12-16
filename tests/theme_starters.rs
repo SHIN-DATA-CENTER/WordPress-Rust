@@ -116,6 +116,11 @@ fn theme_starters_allow_only_bounded_typed_plain_text() {
         json!([{"type":"heading","level":0,"text":"Test"}]),
         json!([{"type":"heading","level":7,"text":"Test"}]),
         json!([{"type":"separator"}]),
+        json!([{"type":"button","text":"Go","href":"//outside.example.test"}]),
+        json!([{"type":"button","text":"Go","href":"/../other"}]),
+        json!([{"type":"button","text":"Go","href":"https://outside.example.test/"}]),
+        json!([{"type":"link","text":"Open","href":""}]),
+        json!([{"type":"link","text":"Open","href":"/page?key=value"}]),
         json!([{"type":"details","summary":"","text":"Body"}]),
         json!([{"type":"details","summary":"Title","text":"[gallery]"}]),
         json!([{"type":"details","summary":"Title","text":"Body","open":"yes"}]),
@@ -218,6 +223,68 @@ async fn official_faq_patterns_turn_into_editable_blocks_in_the_converted_themes
     }
 }
 
+#[tokio::test]
+async fn local_links_are_escaped_and_source_placeholders_stay_unassigned() {
+    let site = Site::new(false);
+    let mut theme: Value = serde_json::from_str(TS).unwrap();
+    theme["patterns"][0]["blocks"] = json!([
+        {"type":"link","text":"Research & notes","href":"/notes/#index"},
+        {"type":"button","text":"Get started","href":"/contact/"},
+        {"type":"button","text":"Learn more"},
+    ]);
+    install(&site, &theme.to_string());
+    content(&site, &reference("fieldnotes/field-report"));
+    let html = site.visit("/hello-world/").await.expect(200).text();
+    assert!(html.contains(r#"href="/notes/#index""#) && html.contains("Research &amp; notes"));
+    assert!(html.contains(r#"href="/contact/""#) && html.contains("Get started"));
+    let placeholder = html
+        .split_once("Learn more</a>")
+        .unwrap()
+        .0
+        .rsplit_once("<a ")
+        .unwrap()
+        .1;
+    assert!(!placeholder.contains("href="));
+    assert!(placeholder.contains("wp-block-button__link"));
+}
+
+#[tokio::test]
+async fn explicit_source_namespace_preserves_existing_references_without_editing_the_post() {
+    let site = Site::new(false);
+    let original = reference("ipsum/text-faqs");
+    content(&site, &original);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("wp-content/themes/ipsum");
+    let converted = analyze(
+        &path,
+        &Options {
+            starter_patterns: true,
+            requested_slug: Some("ipsum".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        converted.report.starter_patterns["ipsum/text-faqs"],
+        "ipsum/text-faqs"
+    );
+    install(&site, &converted.package);
+    let html = site.visit("/hello-world/").await.expect(200).text();
+    assert!(html.contains("<summary>Who writes here?</summary>"));
+    themes::activate(&site.db(), "paper").unwrap();
+    assert!(
+        !site
+            .visit("/hello-world/")
+            .await
+            .expect(200)
+            .text()
+            .contains("<summary>Who writes here?</summary>")
+    );
+    assert_eq!(
+        wordpress_rust::posts::by_id(&site.db(), 1).unwrap().content,
+        original
+    );
+}
+
 #[test]
 fn conversion_is_opt_in_and_excludes_restricted_or_unrepresentable_sources() {
     let tmp = tempfile::tempdir().unwrap();
@@ -258,7 +325,7 @@ fn conversion_is_opt_in_and_excludes_restricted_or_unrepresentable_sources() {
         (
             "widget",
             "",
-            "<!-- wp:paragraph --><p><a href=\"/other/\">Elsewhere</a></p><!-- /wp:paragraph -->",
+            "<!-- wp:paragraph --><p><a href=\"https://other.example.test/\">Elsewhere</a></p><!-- /wp:paragraph -->",
         ),
         (
             "bound",

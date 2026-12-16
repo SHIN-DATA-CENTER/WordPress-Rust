@@ -38,6 +38,15 @@ for(const name of fixtures) {
         if (starter) {
           assert.equal(report.starter_patterns[name+'/'+starter],report.slug+'/'+starter);
           const rows=original.patterns.find(p=>p.slug===starter).blocks;
+          const extra={ipsum:'format-link',twentytwentyfour:'cta-subscribe-centered',twentytwentyfive:'cta-centered-heading'}[name];
+          assert.equal(report.starter_placeholders[name+'/'+extra],1);
+          assert.ok(original.patterns.find(p=>p.slug===extra).blocks.some(b=>b.type===(name==='ipsum'?'link':'button')));
+          if(name==='twentytwentyfive'){
+            assert.ok(original.patterns.find(p=>p.slug==='banner-intro').blocks[0].text.includes("We're Fleurs,"));
+          }
+          if(name==='twentytwentyfour'){
+            assert.ok(original.patterns.find(p=>p.slug==='text-centered-statement').blocks[0].text.includes("Études"));
+          }
           if(name==='ipsum'){
             const questions=rows.filter(b=>b.type==='details');
             assert.deepEqual(questions.map(row=>row.open),[true,false,false,false]);
