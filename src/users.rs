@@ -49,7 +49,9 @@ impl User {
             "meta":{},"avatar_urls":{},"_links":{"self":[{"href":format!("{api}/{}",self.id)}],"collection":[{"href":api}]}});
         if edit {
             Profile::read(c.db, self.id)?.add(c.db, &self.login, &mut value)?;
-            if c.at_least(Role::Administrator) {
+            if crate::network::members::managed(c.db, self.id)? {
+                value["wpr_account_kind"] = json!("network_member");
+            } else if c.at_least(Role::Administrator) {
                 value["wpr_account_kind"] =
                     json!(if crate::accounts::imported_byline(c.db, self.id)? {
                         "imported_author"
@@ -165,6 +167,11 @@ fn update(c: &Ctx, u: &User, d: &Data) -> Result<()> {
         check_last(c.db, u)?;
     }
     let mail = d.text("email", &u.email);
+    if crate::network::members::managed(c.db, u.id)?
+        && (d.has("password") || mail != u.email || role != u.role)
+    {
+        return Err(Fault::denied());
+    }
     let name = d.text("name", &u.name);
     let nick = slug(d.text("slug", &u.slug));
     if name.trim().is_empty() || name.len() > 250 || nick.is_empty() || !email(mail) {

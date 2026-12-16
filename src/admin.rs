@@ -76,6 +76,9 @@ const DESTINATIONS: &[(&str, &str, &str, Role)] = &[
 ];
 
 pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
+    if r.path == "/wp-admin/my-sites.php" {
+        return crate::network::members::route(c, r);
+    }
     if r.session_action() {
         return crate::auth::destroy_sessions(c, r);
     }
@@ -235,6 +238,16 @@ pub fn route(c: &Ctx, r: &Http) -> Result<Response> {
         "JavaScript is required for the editor. The REST API is also available.",
     ));
     let mut nav = String::new();
+    if (root.is_empty() && crate::network::members::in_network(c.db, a.id)?)
+        || (!root.is_empty() && crate::network::members::managed(c.db, a.id)?)
+    {
+        let sites = if lang == "ja" {
+            "参加サイト"
+        } else {
+            "My Sites"
+        };
+        nav.push_str(&format!(r#"<a href="/wp-admin/my-sites.php">{sites}</a>"#));
+    }
     for &(id, href, label, min) in DESTINATIONS {
         if a.role < min
             || id == "network" && !operator

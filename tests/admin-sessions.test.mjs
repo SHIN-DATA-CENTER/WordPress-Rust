@@ -8,6 +8,7 @@ const source=new Script(readFileSync(new URL('../assets/admin.js',import.meta.ur
 async function mount(page,{failure=false,search='',kind='local',next='author',totalPages=1}={}){
   const prefix='/sites/journal';
   const me={id:7,name:'Harbor',roles:[page==='users'?'administrator':'subscriber']};
+  if(page==='profile'&&kind==='network_member')me.wpr_account_kind=kind;
   const target={id:9,name:'Editor & guest',roles:['editor'],wpr_account_kind:kind};
   const writes=[],questions=[],reads=[];
   let accept=true;
@@ -40,6 +41,20 @@ async function mount(page,{failure=false,search='',kind='local',next='author',to
   function click(action){panel.onclick({target:{closest:()=>({dataset:{action}})}});}
   return {panel,list,area,notice,writes,questions,reads,click,allow(value){accept=value;}};
 }
+
+test('Linked site profiles can update their byline without loading or creating local credentials',async()=>{
+  const profile=await mount('profile',{kind:'network_member'});
+  assert.match(profile.panel.innerHTML,/name="nickname"/);
+  assert.match(profile.panel.innerHTML,/primary site/);
+  assert.doesNotMatch(profile.panel.innerHTML,/name="(?:email|password|current_password)"|id="new-key"/);
+  assert.equal(profile.reads.some(path=>path.includes('application-passwords')),false);
+  profile.click('logout');
+  await tick();
+  assert.equal(profile.writes[0].body.action,'destroy-sessions');
+  const admin=await mount('users',{kind:'network_member'});
+  assert.match(admin.panel.innerHTML,/Network member/);
+  assert.doesNotMatch(admin.panel.innerHTML,/next-role-9|logout:9|remove=9/);
+});
 
 test('Profile ends only other browser sessions without submitting or re-rendering the user form',async()=>{
   const m=await mount('profile');

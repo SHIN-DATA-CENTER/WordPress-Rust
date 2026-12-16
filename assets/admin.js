@@ -1771,6 +1771,7 @@
     const local=u=>!u.wpr_account_kind||u.wpr_account_kind==='local';
     const actions=u=>{
       if(own(u))return link(admin+'profile.php',t('My profile'));
+      if(u.wpr_account_kind==='network_member')return pill(t('Network member'));
       if(!local(u))return pill(t(u.wpr_account_kind==='imported_author'?'Imported byline only':'Network operator'));
       return `<div class="inline">${select('next-role-'+u.id,t('New role for')+' '+(u.username||u.name),roles,u.roles[0])}
         ${button('role:'+u.id,t('Change role'))}${button('logout:'+u.id,t('Log out user'),'danger')}
@@ -1818,7 +1819,9 @@
     });
   }
   async function profile(){
-    const [me,keys]=await Promise.all([get('users/me?context=edit'),get('users/me/application-passwords')]);
+    const me=await get('users/me?context=edit');
+    const linked=me.wpr_account_kind==='network_member';
+    const keys=linked?[]:await get('users/me/application-passwords');
     const preference=me.wpr_locale_preference??'';
     panel.innerHTML = intro(t('My profile'))+`<form id="profile" class="card narrow">
       ${select('locale',t('Language'),[['',t('Site default')],['en_US','English'],['ja','日本語']],preference)}
@@ -1826,15 +1829,15 @@
       ${input('last_name',t('Last name'),me.last_name,'text','maxlength="250" autocomplete="family-name"')}
       ${input('nickname',t('Nickname'),me.nickname,'text','required maxlength="250" autocomplete="nickname"')}
       ${input('name',t('Display name'),me.name,'text','required maxlength="250"')}
-      ${input('email',t('Email'),me.email,'email','required') }${input('url',t('Website'),me.url,'url')}
-      ${textarea('description',t('Biography'),me.description)} ${input('current_password',t('Current password (required for email or password changes)'),'','password','autocomplete="current-password"')}
-      ${input('password',t('New password (optional)'),'','password','minlength="12" autocomplete="new-password"')}
+      ${linked?`<p>${e(t('Your email and password are managed on the primary site.'))}</p>`:input('email',t('Email'),me.email,'email','required')}${input('url',t('Website'),me.url,'url')}
+      ${textarea('description',t('Biography'),me.description)} ${linked?'':input('current_password',t('Current password (required for email or password changes)'),'','password','autocomplete="current-password"')}
+      ${linked?'':input('password',t('New password (optional)'),'','password','minlength="12" autocomplete="new-password"')}
       <button>${e(t('Save changes'))}</button></form>
       <h2>${e(t('Sessions'))}</h2><p>${e(t('Keep this browser signed in. Application passwords are unaffected.'))}</p>
       ${button('logout',t('Log out everywhere else'))}
-      <h2>${e(t('Application passwords'))}</h2><p>${e(t('Each password grants your current REST permissions. Use a different password per client.'))}</p>
+      ${linked?'':`<h2>${e(t('Application passwords'))}</h2><p>${e(t('Each password grants your current REST permissions. Use a different password per client.'))}</p>
       <form class="inline card" id="new-key">${input('name',t('Application name'),'','text','required')}<button>${e(t('Generate'))}</button></form>
-      <div id="one-time"></div><div id="application-list"></div>`;
+      <div id="one-time"></div><div id="application-list"></div>`}`;
     const list=panel.querySelector('#application-list'),area=panel.querySelector('#one-time');
     const keyRoute='users/me/application-passwords';
     let keyBusy=false,revealed=null;
@@ -1844,7 +1847,7 @@
         button('rename:'+k.uuid,t('Rename'))+button('revoke:'+k.uuid,t('Revoke'),'danger')
       ])))+(keys.length?button('revoke-all',t('Revoke all application passwords'),'danger'):'');
     }
-    renderKeys();
+    if(!linked)renderKeys();
     submit('#profile',async d=>{
       if(!d.password)delete d.password;
       await call('users/me',d);
@@ -1852,6 +1855,10 @@
       else if(d.locale!==preference)location.reload();
       else show(t('Profile saved.'),false,panel.lang);
     });
+    if(linked){
+      handle(async action=>{if(action==='logout')return endSessions(me.id,me.name);});
+      return;
+    }
     submit('#new-key',async (d,form)=>{
       if(keyBusy)return;
       keyBusy=true;

@@ -73,7 +73,7 @@ pub(crate) fn revoke_all(db: &Connection, user: i64) -> Result<usize> {
 
 pub fn application_passwords(c: &Ctx, r: &Http, user: i64, uuid: Option<&str>) -> Result<Response> {
     let actor = c.actor()?;
-    if actor.id != user {
+    if actor.id != user || crate::network::members::managed(c.db, user)? {
         return Err(Fault::denied());
     }
     let embed = r.q.only("context", &["view", "edit", "embed"], "view")? == "embed";

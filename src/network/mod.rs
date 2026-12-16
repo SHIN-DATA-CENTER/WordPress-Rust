@@ -1,5 +1,6 @@
 //! A local network is a set of independent site files. Authority to manage
 //! other sites is deliberately separate from the administrator role.
+pub(crate) mod members;
 mod snapshots;
 
 use crate::{
@@ -243,6 +244,7 @@ pub fn command(root: &Path, origin: &str, args: &[String]) -> Result<()> {
     let args = args.iter().map(String::as_str).collect::<Vec<_>>();
     let main = || db::open(&db::site_path(root, "")?, false);
     match args.as_slice() {
+        ["member", rest @ ..] => print_json(&members::command(root, rest)?),
         ["list"] => print_json(&list(root, origin)?),
         ["operators"] => {
             let db = main()?;
@@ -267,7 +269,7 @@ pub fn command(root: &Path, origin: &str, args: &[String]) -> Result<()> {
         ["verify", directory] => snapshots::verify(Path::new(directory)),
         ["restore", options @ ..] => snapshots::restore::run(origin, options),
         _ => Err(Fault::bad(
-            "Use network list|operators|grant LOGIN|revoke LOGIN|archive SLUG|unarchive SLUG|check|backup NEW_DIR|verify DIR|restore DIR NEW_CONTAINER [--dry-run | --apply PLAN_SHA256].",
+            "Use network list|operators|member SUBCOMMAND|grant LOGIN|revoke LOGIN|archive SLUG|unarchive SLUG|check|backup NEW_DIR|verify DIR|restore DIR NEW_CONTAINER [--dry-run | --apply PLAN_SHA256].",
         )),
     }
 }

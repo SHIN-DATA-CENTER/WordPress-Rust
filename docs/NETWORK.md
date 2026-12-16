@@ -1,6 +1,6 @@
 # Network operations for the Rust server
 
-The native service keeps each site's content, accounts, media and configuration in its own SQLite file. This implements a subset of the [WordPress Network Admin](https://developer.wordpress.org/advanced-administration/multisite/administration/) workflow. It is **not** the PHP database layout, shared-user model, domain mapping, a drop-in WP-CLI, or a multi-tenant security boundary. Sites share one origin: only load trusted browser code and trusted theme packages across the entire network. Use separate origins and separate data directories for mutually untrusted sites.
+The native service keeps each site's content, accounts, media and configuration in its own SQLite file. This implements a subset of the [WordPress Network Admin](https://developer.wordpress.org/advanced-administration/multisite/admin/) workflow. It is **not** the PHP database layout, a single shared users table, domain mapping, a drop-in WP-CLI, or a multi-tenant security boundary. Sites share one origin: only load trusted browser code and trusted theme packages across the entire network. Use separate origins and separate data directories for mutually untrusted sites.
 
 A standard WordPress network blog can be [imported separately](MYSQL-IMPORT.md#select-one-public-multisite-blog) with referenced bylines only. It does not link network identities or give them sign-in rights.
 
@@ -18,6 +18,35 @@ wordpress-rust network revoke admin
 `grant` and `revoke` are **local CLI only**. They address an existing primary-site account by username. Only an administrator can receive a grant. They invalidate that account's interactive sessions and reset links. After a grant, sign back in at the primary site and choose **Network sites** (`/wp-admin/network/sites.php`). Revoke only when ready to turn off the privilege. No REST application password can access the network console. Other administrators cannot edit or delete an operator account. A password reset, role change or local `user revoke` clears the network grant as well as the normal revocations. Grant access again explicitly if appropriate.
 
 Unlike a [WordPress super admin](https://developer.wordpress.org/cli/commands/super-admin/), a network operator gets no implicit sign-in to other sites and cannot read or edit their posts through these endpoints. The directory exposes site titles, URLs, active theme, archive state, and summary counts. The console supports search, pagination, state filtering, creating independent sites, archiving and unarchiving. It cannot delete sites, move data, change existing site administrators or grant itself additional privileges.
+
+## Shared sign-in by explicit membership
+
+These commands are different from `network grant`. They correspond to a subset of [adding](https://developer.wordpress.org/reference/functions/add_user_to_blog/), [listing](https://developer.wordpress.org/reference/functions/get_blogs_of_user/) and [removing](https://developer.wordpress.org/reference/functions/remove_user_from_blog/) a primary user's membership of a site, not to network administration.
+
+With `WP_SITE` **unset**, review the primary login and the exact target slug. Run locally as the trusted data-directory operator:
+
+```text
+wordpress-rust network member list journal
+wordpress-rust network member grant journal mei author
+wordpress-rust network member list journal
+```
+
+Sign in on the primary site as `mei`. Open **My Sites** (**参加サイト**, `/wp-admin/my-sites.php`), check the site name, path and role, finish any unsaved work there and select **Open dashboard**. This replaces the current browser's sign-in for that subsite. It neither signs you in to other sites nor gives you network privileges. Only explicit, active links on non-archived sites appear. The primary session and a separate path-specific child cookie are both required. A no-script form submits the primary session nonce and site slug, never credentials in a URL. REST requests still need the child's own nonce.
+
+- Allowed roles: `subscriber`, `contributor`, `author`, `editor`. No administrator, network operator, invitation, sign-up or implicit membership. An already signed-in primary user can use an approved grant. A valid application password is not a browser session.
+- Only a local, password-backed primary account is eligible. The command copies its initial login, slug and display name into a new site-local byline with a random, non-deliverable email alias. Profiles then evolve independently. The primary mailbox and credential hashes are not copied. Login, slug or email matches never attach an existing local account. Imported authors cannot sign in. A reused username does not prove identity.
+- A random primary identity marker connects to a different derived identifier per site. These are not credentials. Because sites use independent files, the primary marker can survive a failed child write; **only a matching, active child record grants access**. The local list reports the child record, not proof that the primary account or a live session still exists. Revoke orphan records explicitly. Backups and CLI listings are private.
+- The child keeps at most 16 linked sessions for one member. Each expires with the primary session or after 24 hours, whichever comes first. Signing out on the primary site invalidates dependent access on the next request; signing out on the child ends only that child session. This is a same-origin network, not an isolation guarantee against untrusted scripts. An in-flight operation can finish.
+- Linked bylines cannot receive a local password, reset link or application key. Use the primary profile to manage credentials. A primary password reset ends active access; after signing in again, approved memberships still apply. To remove a grant use the command below, not `user revoke`.
+
+```text
+wordpress-rust network member grant journal mei contributor
+wordpress-rust network member revoke journal mei
+```
+
+Changing roles ends existing sessions on that site. Reapplying the same active role is a no-op. Revoking keeps authored content and the site's local ID as a disabled byline, including when the site is archived. It never deletes content or silently reassigns it. To approve the same account again, use `grant` and return to **My Sites**. A restored backup requires new approval, not just a fresh sign-in.
+
+For a synthetic rehearsal run `cargo test --locked --test network_members` and `node --test tests/admin-sessions.test.mjs`. These check CLI and HTTP behavior and a simulated dashboard, not real accounts or browser compatibility.
 
 ## Provision and archive
 
@@ -55,7 +84,7 @@ wordpress-rust network restore /private/network-backup /private/rehearsal --appl
 ```
 
 * The default is a **read-only plan**. It identifies the exact manifest hash, site count, archive count, checked content counts and credentials to expire by site, using manifest order (primary first). It reads only a verified, complete current-schema snapshot with an active primary site and matching `home` and `siteurl` for every path. There is no domain migration or partial recovery. The plan digest binds the resolved source and target, manifest, site state and configured origin. Changed input or an existing destination is refused.
-* Application takes each copy through the same [standalone integrity and access checks](OPERATIONS.md#single-site-restore-drill). Only the new files lose interactive sessions, application credentials, post grants, reset markers and network operator grants. Accounts and password hashes, media, theme data and archived-site flags remain private and intact. A primary-site administrator **does not automatically regain network access**. Retain the original backup and recorded hashes.
+* Application takes each copy through the same [standalone integrity and access checks](OPERATIONS.md#single-site-restore-drill). Only the new files lose interactive sessions, application credentials, post grants, reset markers, network operator grants and active memberships. Linked bylines revert to disabled subscriber records, retaining their identity link for explicit reapproval. Ordinary accounts and password hashes, media, theme data and archived-site flags remain private and intact. A primary-site administrator **does not automatically regain network access**. Retain the original backup and recorded hashes.
 * The completed data directory is **`/private/rehearsal/data`**, not the container itself. It is published by one local directory rename after all sites have been scrubbed, checked, and compared with the source manifest again. A failed operation may leave sensitive pending copies; never serve or retry inside that container. Isolate partial output and use another name. This does not turn the original per-site backup into a distributed point-in-time snapshot.
 * Only after success, with `WP_DATA_DIR` selecting that **new data directory**, run `network check` and `network list`. Check each active site, archived responses, scheduled posts and user access. Grant network privileges separately on the restored primary only when authorized. New messaging credentials, DNS or traffic cutover are not part of recovery.
 

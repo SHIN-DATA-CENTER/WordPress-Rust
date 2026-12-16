@@ -1199,6 +1199,12 @@ const JAPANESE: &[(&str, &str, &str)] = &[
         "移行元の執筆者（署名のみ）",
     ),
     ("users", "Network operator", "ネットワーク運用者"),
+    ("users", "Network member", "ネットワーク参加者"),
+    (
+        "profile",
+        "Your email and password are managed on the primary site.",
+        "メールアドレスとパスワードはメインサイトで管理します。",
+    ),
     ("users", "My profile", "プロフィール"),
     ("users", "New role for", "新しい権限グループ:"),
     (

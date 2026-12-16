@@ -24,12 +24,20 @@ struct Review {
 fn plan(c: &Ctx, user: &User, to: i64) -> Result<Review> {
     let actor = c.require(Role::Administrator)?;
     let id = user.id;
-    if id == actor.id || network::operator(c.db, id)? || accounts::imported_byline(c.db, id)? {
+    if id == actor.id
+        || network::operator(c.db, id)?
+        || accounts::imported_byline(c.db, id)?
+        || network::members::managed(c.db, id)?
+    {
         return Err(Fault::denied());
     }
     check_last(c.db, user)?;
     let dest = get(c.db, to)?;
-    if dest.id == id || dest.role < Role::Author || accounts::imported_byline(c.db, dest.id)? {
+    if dest.id == id
+        || dest.role < Role::Author
+        || accounts::imported_byline(c.db, dest.id)?
+        || network::members::managed(c.db, dest.id)?
+    {
         return Err(Fault::bad(
             "Choose a separate local author, editor or administrator.",
         ));

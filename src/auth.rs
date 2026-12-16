@@ -163,7 +163,11 @@ pub fn authenticate(db: &Connection, r: &Http, cookie: &str) -> Result<Option<Ac
     let Some(token) = token.filter(|s| s.len() == 64) else {
         return Ok(None);
     };
-    let Some(a) = load_actor(db, &digest(token), None)? else {
+    browser_actor(db, r, &digest(token))
+}
+
+pub(crate) fn browser_actor(db: &Connection, r: &Http, hash: &str) -> Result<Option<Actor>> {
+    let Some(a) = load_actor(db, hash, None)? else {
         return Ok(None);
     };
     let nonce = r.nonce();
@@ -176,15 +180,25 @@ pub fn authenticate(db: &Connection, r: &Http, cookie: &str) -> Result<Option<Ac
     Ok(Some(a))
 }
 fn cookie(c: &Ctx, token: &str, age: i64) -> Result<HeaderValue> {
-    let secure = if c.base.starts_with("https://") {
-        "; Secure"
-    } else {
-        ""
-    };
-    let s = format!(
-        "{}={token}; Path={}/; Max-Age={age}; HttpOnly; SameSite=Lax{secure}",
-        c.cookie, c.prefix
-    );
+    session_cookie(
+        &c.cookie,
+        &c.prefix,
+        c.base.starts_with("https://"),
+        token,
+        age,
+    )
+}
+
+pub(crate) fn session_cookie(
+    name: &str,
+    prefix: &str,
+    secure: bool,
+    token: &str,
+    age: i64,
+) -> Result<HeaderValue> {
+    let secure = if secure { "; Secure" } else { "" };
+    let s =
+        format!("{name}={token}; Path={prefix}/; Max-Age={age}; HttpOnly; SameSite=Lax{secure}");
     HeaderValue::from_str(&s).map_err(Fault::internal)
 }
 /// Login/out blocks may request a return to a local public post, never an

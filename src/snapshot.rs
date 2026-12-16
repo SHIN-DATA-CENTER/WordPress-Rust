@@ -38,6 +38,7 @@ struct Expire {
     post_grants: u64,
     reset_markers: u64,
     network_roles: u64,
+    network_memberships: u64,
 }
 
 #[derive(Serialize)]
@@ -209,6 +210,9 @@ fn counts(db: &Connection) -> Result<(Catalog, Expire)> {
         reset_markers: count(
             "SELECT COUNT(*) FROM wp_usermeta WHERE meta_key IN ('_wpr_reset_hash','_wpr_reset_until')",
         )?,
+        network_memberships: count(
+            "SELECT COUNT(*) FROM wp_users WHERE user_pass='!network-member-v1'",
+        )?,
         network_roles: count(
             "SELECT COUNT(*) FROM wp_usermeta WHERE meta_key='_wpr_network_operator'",
         )?,
@@ -265,7 +269,8 @@ pub(crate) fn stage(source: &Path, temp: &Path, expected: &Snapshot) -> Result<S
         copy.pragma_update(None, "secure_delete", true)?;
         db::atomic(&copy, || {
             copy.execute_batch(
-                "DELETE FROM sessions;
+                "UPDATE wp_users SET user_pass='!network-revoked-v1',role='subscriber' WHERE user_pass='!network-member-v1';
+                 DELETE FROM sessions;
                  DELETE FROM app_passwords;
                  DELETE FROM post_grants;
                  DELETE FROM wp_usermeta WHERE meta_key IN ('_wpr_reset_hash','_wpr_reset_until','_wpr_network_operator');")?;

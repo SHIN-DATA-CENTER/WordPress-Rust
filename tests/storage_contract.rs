@@ -134,7 +134,7 @@ async fn approved_restore_preserves_content_and_expires_only_the_new_copys_grant
     assert_eq!(verify["snapshot"]["catalog"]["posts"], 2);
     assert_eq!(
         verify["snapshot"]["expire_on_restore"],
-        json!({"sessions":1,"application_passwords":1,"post_grants":1,"reset_markers":2,"network_roles":1})
+        json!({"sessions":1,"application_passwords":1,"post_grants":1,"reset_markers":2,"network_roles":1,"network_memberships":0})
     );
     let destination = "復元 1";
     let path = root.join(destination);

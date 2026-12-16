@@ -350,7 +350,7 @@ fn dispatch(app: &App, mut r: Http) -> Result<Response> {
     if !key.is_empty() {
         crate::network::guard(&db)?;
     }
-    let user = auth::authenticate(&db, &r, &cookie)?;
+    let user = crate::network::members::authenticate(&app.root, &key, &db, &r, &cookie)?;
     let c = Ctx {
         root: &app.root,
         db: &db,

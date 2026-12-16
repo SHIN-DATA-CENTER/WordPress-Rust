@@ -40,6 +40,11 @@ pub(crate) fn imported_byline(db: &Connection, user: i64) -> Result<bool> {
     )?)
 }
 fn require_account(db: &Connection, user: i64) -> Result<()> {
+    if crate::network::members::managed(db, user)? {
+        return Err(Fault::conflict(
+            "A linked membership can only sign in through My Sites.",
+        ));
+    }
     if imported_byline(db, user)? {
         return Err(Fault::conflict(
             "An imported byline cannot receive credentials. Use user reassign-import with a verified local account.",
