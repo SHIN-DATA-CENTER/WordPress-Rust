@@ -1,6 +1,7 @@
 pub(crate) mod collection;
 pub mod privacy;
 mod profile;
+mod reassignment;
 use crate::{
     auth::{self, Role},
     data::{Data, email, iso, link, positive, slug},
@@ -219,6 +220,9 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
             parts.get(2).copied(),
         );
     }
+    if r.q.has("wpr_reassign") {
+        return reassignment::preview(c, r, id.ok_or_else(Fault::not_found)?);
+    }
     if r.read() {
         let edit = r.q.only("context", &["view", "edit", "embed"], "view")? == "edit";
         let admin = c.at_least(Role::Administrator);
@@ -243,32 +247,7 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
     }
     db::atomic(c.db, || {
         if r.is_delete() {
-            let actor = c.require(Role::Administrator)?;
-            let user = get(c.db, id.ok_or_else(Fault::not_found)?)?;
-            if actor.id == user.id
-                || crate::network::operator(c.db, user.id)?
-                || crate::accounts::imported_byline(c.db, user.id)?
-                || !r.q.flag("force", false)?
-            {
-                return Err(Fault::denied());
-            }
-            check_last(c.db, &user)?;
-            let to = get(c.db, r.q.number("reassign", 0)?)?;
-            if to.id == user.id || to.role < Role::Author {
-                return Err(Fault::bad("Reassign content to a different author."));
-            }
-            c.db.execute(
-                "UPDATE wp_posts SET post_author=? WHERE post_author=?",
-                params![to.id, user.id],
-            )?;
-            c.db.execute(
-                "UPDATE revisions SET author=? WHERE author=?",
-                params![to.id, user.id],
-            )?;
-            let previous = user.json(c, true)?;
-            profile::remove(c.db, user.id)?;
-            c.db.execute("DELETE FROM wp_users WHERE ID=?", [user.id])?;
-            Ok(ok(json!({"deleted":true,"previous":previous})))
+            reassignment::remove(c, r, id.ok_or_else(Fault::not_found)?)
         } else if let Some(id) = id {
             let user = get(c.db, id)?;
             update(c, &user, &r.body)?;

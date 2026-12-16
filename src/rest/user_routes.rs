@@ -84,7 +84,8 @@ impl Route {
             };
         }
         if method == "DELETE" {
-            return json!({"force":{"type":"boolean","default":false},"reassign":{"type":"integer","minimum":1,"required":true}});
+            return json!({"force":{"type":"boolean","default":false},"reassign":{"type":"integer","minimum":1,"required":true},
+                "wpr_review":{"type":"string","pattern":"^[0-9a-f]{64}$"},"wpr_discard_private":{"type":"boolean","default":false}});
         }
         let roles = ROLES.iter().map(|r| r.as_str()).collect::<Vec<_>>();
         if method != "GET" {
@@ -115,6 +116,9 @@ impl Route {
         }
         let mut args =
             json!({"context":{"type":"string","enum":["view","embed","edit"],"default":"view"}});
+        if self == Self::Item {
+            args["wpr_reassign"] = json!({"type":"integer","minimum":1,"required":false,"description":"Preview local content reassignment as an administrator in edit context."});
+        }
         if self == Self::Users {
             let additional = json!({
                 "page":{"type":"integer","minimum":1,"default":1},
@@ -158,6 +162,7 @@ fn schema() -> Value {
         ("locale", "string"),
         ("wpr_locale_preference", "string"),
         ("wpr_account_kind", "string"),
+        ("wpr_reassignment", "object"),
         ("email", "string"),
         ("registered_date", "string"),
         ("roles", "array"),
@@ -179,6 +184,7 @@ fn schema() -> Value {
                 | "meta"
                 | "wpr_locale_preference"
                 | "wpr_account_kind"
+                | "wpr_reassignment"
                 | "registered_date"
                 | "capabilities"
                 | "extra_capabilities"
@@ -186,7 +192,19 @@ fn schema() -> Value {
             props[name]["readonly"] = json!(true);
         }
     }
-    props["roles"]["items"] = json!({"type":"string"});
+    props["roles"]["items"] =
+        json!({"type":"string","enum":ROLES.iter().map(|r|r.as_str()).collect::<Vec<_>>()});
+    props["capabilities"]["properties"] = json!({});
+    for &(key, _) in CAPS {
+        props["capabilities"]["properties"][key] = json!({"type":"boolean","readonly":true});
+    }
+    props["capabilities"]["additionalProperties"] = json!(false);
+    props["extra_capabilities"]["properties"] = json!({});
+    for role in ROLES {
+        props["extra_capabilities"]["properties"][role.as_str()] =
+            json!({"type":"boolean","readonly":true});
+    }
+    props["extra_capabilities"]["additionalProperties"] = json!(false);
     props["password"] =
         json!({"type":"string","context":[],"description":"Write only. Never returned."});
     json!({"$schema":"http://json-schema.org/draft-04/schema#","title":"user","type":"object","properties":props})

@@ -1413,7 +1413,63 @@
       show(t('Could not end sessions. Reload this page and try again.'),true,panel.lang);
     } finally {handlingSessions=false;}
   }
+  async function reviewRemoval(){
+    const id=params.get('remove');
+    const back=admin+'users.php';
+    if(!/^[1-9][0-9]{0,14}$/.test(id)||id===document.body.dataset.currentUser)throw new Error(t('Select a different local user.'));
+    const route='users/'+id;
+    const selected=await get(url(route,{context:'edit',_fields:'id,username,wpr_account_kind'}));
+    if(selected.wpr_account_kind!=='local')throw new Error(t('Select a different local user.'));
+    panel.innerHTML=intro(t('Review account removal'),link(back,t('Cancel')))+
+      `<form class="card" id="review-removal">
+        <p><strong>${e(selected.username)} · #${e(id)}</strong></p>
+        <p>${e(t('Back up the site first. Content must be reassigned to a local author, editor or administrator.'))}</p>
+        ${input('reassign',t('New owner: user ID'),'','number','required min="1" step="1"')}
+        <button>${e(t('Review reassignment'))}</button></form><div data-summary aria-live="polite"></div>`;
+    const summary=panel.querySelector('[data-summary]');
+    const owner=panel.querySelector('[name="reassign"]');
+    const review=panel.querySelector('#review-removal');
+    let token=0,deleting=false;
+    const clear=()=>{token++;summary.innerHTML='';};
+    owner.addEventListener('input',clear);
+    submit('#review-removal',async d=>{
+      if(deleting)return;
+      clear();
+      const seq=token;
+      if(!/^[1-9][0-9]{0,14}$/.test(d.reassign)||d.reassign===id)throw new Error(t('Select a different local user.'));
+      const {wpr_reassignment:plan}=await get(url(route,{context:'edit',wpr_reassign:d.reassign,_fields:'wpr_reassignment'}));
+      if(seq!==token||owner.value!==d.reassign)return;
+      if(String(plan.from)!==id||String(plan.to)!==d.reassign||plan.username!==selected.username||!/^[0-9a-f]{64}$/.test(plan.plan_sha256))
+        throw new Error(t('Review the current accounts again.'));
+      const privateWork=plan.private_autosaves>0||plan.private_templates>0;
+      const metrics=[['Content records',plan.content],['Nonpublic or protected',plan.nonpublic_or_protected],['Saved revisions',plan.revisions],
+        ['Former paths',plan.former_paths],['Comments retained',plan.retained_comments],['Private autosaves',plan.private_autosaves],
+        ['Private templates',plan.private_templates]];
+      summary.innerHTML=`<form id="confirm-removal" class="card">
+        <h2>${e(plan.username)} (#${e(plan.from)}) → ${e(plan.assignee)} (#${e(plan.to)} · ${e(t(plan.role))})</h2>
+        <dl>${metrics.map(([k,v])=>`<dt>${e(t(k))}</dt><dd>${e(v)}</dd>`).join('')}</dl>
+        <p>${e(t('This permanently deletes the account, sessions and profile. Comments and their author details remain. This is not a privacy erasure.'))}</p>
+        ${privateWork?`<label><input type="checkbox" required name="discard" value="yes"> ${e(t('Permanently discard the private copies listed above. They cannot transfer to the new owner.'))}</label>`:''}
+        ${input('username',t('Type the username to remove')+': '+plan.username,'','text','required autocomplete="off"')}
+        <button class="danger">${e(t('Delete account and reassign content'))}</button> ${link(back,t('Cancel'))}</form>`;
+      submit('#confirm-removal',async data=>{
+        if(deleting||seq!==token||owner.value!==d.reassign)return;
+        if(data.username!==plan.username||privateWork&&data.discard!=='yes')throw new Error(t('Review the current accounts again.'));
+        if(!confirm(plan.username+' → '+plan.assignee+'\n'+t('Permanently delete this account now?')))return;
+        deleting=true;owner.disabled=true;clear();
+        const params={force:'true',reassign:d.reassign,wpr_review:plan.plan_sha256};
+        if(privateWork)params.wpr_discard_private='true';
+        try{
+          await call(url(route,params),undefined,'DELETE');
+          review.hidden=true;
+          summary.innerHTML=`<p>${link(back,t('Users'))}</p>`;
+          show(t('Account removed and content reassigned.'),false,panel.lang);
+        }catch(error){owner.disabled=false;deleting=false;throw error;}
+      });
+    });
+  }
   async function users(){
+    if(params.has('remove'))return reviewRemoval();
     const search=(params.get('s')||'').trim().slice(0,160);
     const filter=roles.find(([k])=>k===params.get('role'))?.[0]||'';
     const sort=[['name',t('Name')],['registered_date',t('Registered')],['id','ID']];
@@ -1429,7 +1485,8 @@
       if(own(u))return link(admin+'profile.php',t('My profile'));
       if(!local(u))return pill(t(u.wpr_account_kind==='imported_author'?'Imported byline only':'Network operator'));
       return `<div class="inline">${select('next-role-'+u.id,t('New role for')+' '+(u.username||u.name),roles,u.roles[0])}
-        ${button('role:'+u.id,t('Change role'))}${button('logout:'+u.id,t('Log out user'),'danger')}</div>`;
+        ${button('role:'+u.id,t('Change role'))}${button('logout:'+u.id,t('Log out user'),'danger')}
+        ${link(url(admin+'users.php',{remove:u.id}),t('Review account removal'))}</div>`;
     };
     panel.innerHTML = intro(t('Users'))+
       `<form method="get" action="${e(admin+'users.php')}" class="inline card" role="search">
