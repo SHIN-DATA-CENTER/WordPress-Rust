@@ -102,7 +102,11 @@ export function structuralCases(){
     ['rewrite list item','<!-- wp:list --><ul>'+list+'</ul><!-- /wp:list -->'+marker,1,'replaceLine','<li>紅茶</li>',['紅茶'],'<li>紅茶</li>'],
     ['rewrite code',marker+'<!-- wp:code --><pre class="wp-block-code"><code>old</code></pre><!-- /wp:code -->',1,'replaceLine','<code>a &lt; b</code>',['a < b'],'a &lt; b'],
     ['rewrite preformatted',marker+'<!-- wp:preformatted --><pre class="wp-block-preformatted">was</pre><!-- /wp:preformatted -->',1,'replaceLine','>new line</pre>',['new line'],'new line</pre>'],
-    ['rewrite verse',marker+'<!-- wp:verse --><pre class="wp-block-verse">old</pre><!-- /wp:verse -->',1,'replaceLine','>雨音</pre>',['雨音'],'雨音</pre>']
+    ['rewrite verse',marker+'<!-- wp:verse --><pre class="wp-block-verse">old</pre><!-- /wp:verse -->',1,'replaceLine','>雨音</pre>',['雨音'],'雨音</pre>'],
+    ['rewrite button label',marker+'<!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="/trails/">Map</a></div><!-- /wp:button --></div><!-- /wp:buttons -->',2,'replaceLine','>地図を表示</a>',['地図を表示'],'地図を表示</a>'],
+    ['rewrite summary',marker+'<!-- wp:details --><details class="wp-block-details"><summary>Earlier</summary>'+para+'</details><!-- /wp:details -->',1,'replaceLine','<summary>最新の経路</summary>',['最新の経路'],'最新の経路</summary>'],
+    ['rewrite citation',marker+'<!-- wp:quote --><blockquote class="wp-block-quote">'+para+'<cite>Walker</cite></blockquote><!-- /wp:quote -->',1,'replaceLine','<cite>編集部</cite>',['編集部'],'編集部</cite>'],
+    ['rewrite pullquote citation',marker+'<!-- wp:pullquote --><figure class="wp-block-pullquote"><blockquote><p>Read</p><cite>Observer</cite></blockquote></figure><!-- /wp:pullquote -->',1,'replaceLine','<cite>読者</cite>',['読者'],'読者</cite>']
   ]){
     const area={value:source,dispatchEvent(event){assert.equal(event.type,'input');}};
     const outline=window.wprOutline(area);

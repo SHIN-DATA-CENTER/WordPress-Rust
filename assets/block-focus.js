@@ -167,6 +167,14 @@
     ['core/verse',['<pre class="wp-block-verse">','</pre>']],
     ['core/preformatted',['<pre class="wp-block-preformatted">','</pre>']]
   ]);
+  // Only the designated text node is editable. Match pinned block wrappers
+  // literally, not an arbitrary tag. Capture immutable prefix, then one line.
+  const slotShapes=new Map([
+    ['core/button',/^(<div class="wp-block-button"><a class="wp-block-button__link wp-element-button"(?: href="\/(?:[A-Za-z0-9][A-Za-z0-9._/-]{0,1023})?")?>)([^<>]+)<\/a><\/div>$/u],
+    ['core/details',/^(<details class="wp-block-details"><summary>)([^<>]+)<\/summary>\s*<!-- wp:paragraph -->\s*<p>[^<>]*<\/p>\s*<!-- \/wp:paragraph -->\s*<\/details>$/u],
+    ['core/quote',/^(<blockquote class="wp-block-quote">\s*<!-- wp:paragraph -->\s*<p>[^<>]*<\/p>\s*<!-- \/wp:paragraph -->\s*<cite>)([^<>]+)<\/cite><\/blockquote>$/u],
+    ['core/pullquote',/^(<figure class="wp-block-pullquote"><blockquote><p>[^<>]*<\/p><cite>)([^<>]+)<\/cite><\/blockquote><\/figure>$/u]
+  ]);
   function outline(source) {
     if (source.length > 4 * 1024 * 1024) fail();
     const entries = [], stack = [];
@@ -344,13 +352,14 @@
       if(!match||match[2]!== (heading?'h'+level:'p') || (!heading&&match[3]) || !match[4].trim())return null;
       return {kind:heading?match[2]:'paragraph',before:match[1],html:match[4],after:match[5]};
     }
-    // Replace only the text node in one recognized leaf. The raw delimiters,
+    // Replace only one recognized text node. The raw delimiters,
     // optional editor-only label, surrounding whitespace and siblings stay put.
     function line(index){
       const item=region(index);
       if(item.end-item.start>65536||!safeContainer(item.parent))return null;
       const heading=item.name==='core/heading';
-      if(!heading&&!lineShapes.has(item.name))return null;
+      const slot=slotShapes.get(item.name);
+      if(!heading&&!slot&&!lineShapes.has(item.name))return null;
       const {metadata,...attrs}=item.attrs;
       if(!resizable({...item,attrs})||
         Object.keys(attrs).some(key=>!heading||key!=='level'))return null;
@@ -363,6 +372,11 @@
       if(end<=begin)return null;
       const body=raw.slice(begin,end).trim();
       let wrappers=lineShapes.get(item.name);
+      if(slot){
+        const match=slot.exec(body);
+        if(!match)return null;
+        wrappers=[match[1],body.slice(match[1].length+match[2].length)];
+      }
       if(heading){
         const level=Object.hasOwn(attrs,'level')?attrs.level:2;
         if(!Number.isInteger(level)||level<1||level>6)return null;

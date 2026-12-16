@@ -505,6 +505,11 @@ test('line edits preserve opaque neighbors, named leaves, wrapper spellings and 
     ['<!-- wp:code --><pre class="wp-block-code"><code>'+chars+'</code></pre><!-- /wp:code -->',1],
     ['<!-- wp:preformatted --><pre class="wp-block-preformatted">'+chars+'</pre><!-- /wp:preformatted -->',1],
     ['<!-- wp:verse --><pre class="wp-block-verse">'+chars+'</pre><!-- /wp:verse -->',1],
+    ['<!-- wp:buttons --><div><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="/trail/map/">'
+      +chars+'</a></div><!-- /wp:button --></div><!-- /wp:buttons -->',2],
+    ['<!-- wp:details --><details class="wp-block-details"><summary>'+chars+'</summary>\n'+article+'\n</details><!-- /wp:details -->',1],
+    ['<!-- wp:quote --><blockquote class="wp-block-quote">'+article+'<cite>'+chars+'</cite></blockquote><!-- /wp:quote -->',1],
+    ['<!-- wp:pullquote --><figure class="wp-block-pullquote"><blockquote><p>Earlier &amp; fixed</p><cite>'+chars+'</cite></blockquote></figure><!-- /wp:pullquote -->',1],
   ]){
     const area=input(marker+markup+marker);
     const list=window.wprOutline(area);
@@ -526,6 +531,11 @@ test('line edits decline formatting, unknown references, multiline, bindings and
     [raw('Hi <strong>there</strong>')],[raw('&copy;')],[raw('&amp')],[raw('a\nb')],
     [raw('&#x110000;')],[raw('&#xD800;')],[raw('&#0;')],[raw('&#10;')],[raw('x'.repeat(2049))],
     ['<!-- wp:heading {"level":4} --><h2>wrong</h2><!-- /wp:heading -->'],
+    ['<!-- wp:buttons --><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="//example.test/trails">Map</a></div><!-- /wp:button --><!-- /wp:buttons -->',1],
+    ['<!-- wp:buttons --><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button"><span>Rich</span></a></div><!-- /wp:button --><!-- /wp:buttons -->',1],
+    ['<!-- wp:details --><details class="wp-block-details"><summary>Title</summary><summary>Second</summary>'+article+'</details><!-- /wp:details -->'],
+    ['<!-- wp:quote --><blockquote class="wp-block-quote">'+article+'<cite>A</cite><cite>B</cite></blockquote><!-- /wp:quote -->'],
+    ['<!-- wp:pullquote --><figure class="wp-block-pullquote"><blockquote><p>Held</p><cite><em>Name</em></cite></blockquote></figure><!-- /wp:pullquote -->'],
     ['<!-- wp:paragraph {"metadata":{"bindings":{}}} --><p>Bound</p><!-- /wp:paragraph -->'],
     ['<!-- wp:paragraph {"metadata":{"name":"a","name":"b"}} --><p>Copy</p><!-- /wp:paragraph -->'],
     ['<!-- wp:paragraph {"lock":{"move":true}} --><p>No</p><!-- /wp:paragraph -->'],
