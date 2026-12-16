@@ -1,6 +1,7 @@
 //! A local, declarative extension registry. Never loads PHP, libraries, JS or
 //! arbitrary callbacks. Each site owns its own registrations and activation.
 mod block;
+mod release;
 pub(crate) mod shortcode;
 use crate::{
     auth::Role,
@@ -66,7 +67,7 @@ pub struct Field {
     #[serde(default)]
     display: bool,
 }
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Scalar {
     String,
@@ -528,20 +529,43 @@ impl Field {
         })
     }
 }
-fn persist(db: &Connection, entries: &[Installed]) -> Result<()> {
+fn validated_registry(entries: &[Installed]) -> Result<String> {
     Registry::parse(entries)?;
     let raw = serde_json::to_string(entries).map_err(Fault::internal)?;
     if raw.len() > 1024 * 1024 {
         return Err(Fault::bad("Extension registry too large."));
     }
-    db::set(db, OPTION, &raw)
+    Ok(raw)
 }
-pub fn install(db: &Connection, raw: &[u8]) -> Result<()> {
+fn persist(db: &Connection, entries: &[Installed]) -> Result<()> {
+    db::set(db, OPTION, &validated_registry(entries)?)
+}
+fn decode_manifest(raw: &[u8]) -> Result<Manifest> {
     if raw.len() > MAX_MANIFEST as usize {
         return Err(Fault::bad("Extension manifest is too large."));
     }
-    let manifest: Manifest = serde_json::from_slice(raw)
-        .map_err(|_| Fault::bad("Expected a native v1 plugin manifest, not a script or ZIP."))?;
+    serde_json::from_slice(raw)
+        .map_err(|_| Fault::bad("Expected a native v1 plugin manifest, not a script or ZIP."))
+}
+
+fn read_manifest(path: &Path) -> Result<Vec<u8>> {
+    let file = crate::paths::ordinary(path)?;
+    if !file.is_file() {
+        return Err(Fault::bad("Expected a regular, local manifest file."));
+    }
+    crate::wxr::limited_read(&file, MAX_MANIFEST)
+}
+
+/// Build an isolated registry to compare stored markup. Never install it.
+pub(crate) fn check_manifest(path: &Path) -> Result<Registry> {
+    let manifest = decode_manifest(&read_manifest(path)?)?;
+    Registry::parse(&[Installed {
+        active: true,
+        manifest,
+    }])
+}
+pub fn install(db: &Connection, raw: &[u8]) -> Result<()> {
+    let manifest = decode_manifest(raw)?;
     db::atomic(db, || {
         let mut entries = installed(db)?;
         let archives = crate::terms::bases::reserved_roots(db)?;
@@ -603,17 +627,20 @@ pub fn route(c: &Ctx, r: &Http, parts: &[&str]) -> Result<Response> {
 }
 pub fn command(db: &Connection, args: &[String]) -> Result<()> {
     match args {
+        [sub, ..] if matches!(sub.as_str(), "update" | "history" | "rollback") => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&release::command(db, args)?)
+                    .map_err(Fault::internal)?
+            );
+        }
         [sub] if sub == "list" => println!(
             "{}",
             serde_json::to_string_pretty(&installed(db)?.iter().map(describe).collect::<Vec<_>>())
                 .map_err(Fault::internal)?
         ),
         [sub, path] if sub == "install" => {
-            let path = Path::new(path);
-            if !path.symlink_metadata()?.is_file() {
-                return Err(Fault::bad("Expected a regular, local manifest file."));
-            }
-            install(db, &crate::wxr::limited_read(path, MAX_MANIFEST)?)?;
+            install(db, &read_manifest(Path::new(path))?)?;
             println!("Installed inactive. Inspect with plugin list before activating.");
         }
         [sub, id] if matches!(sub.as_str(), "activate" | "deactivate") => {
@@ -621,7 +648,7 @@ pub fn command(db: &Connection, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(Fault::bad(
-                "Use plugin list | plugin install MANIFEST.json | plugin activate ID | plugin deactivate ID.",
+                "Use plugin list | plugin install MANIFEST.json | plugin activate ID | plugin deactivate ID | plugin history ID | plugin update ID FILE.json [--apply PLAN_SHA256] | plugin rollback ID [--apply PLAN_SHA256].",
             ));
         }
     }

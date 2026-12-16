@@ -356,9 +356,14 @@ impl Reader<'_> {
                         super::widgets::option(row.text("option_name"))
                     }
                     // A separate projection, even for reordered complete inserts:
-                    // no account, content, password or option values in inventory rows.
+                    // no accounts, passwords or option values in inventory rows.
+                    // Stored markup is read only when the caller selected block comparison.
                     (_, Some(key)) if inventory.is_some() => match name {
-                        "posts" => matches!(key, "id" | "post_type" | "post_status"),
+                        "posts" => {
+                            matches!(key, "id" | "post_type" | "post_status")
+                                || key == "post_content"
+                                    && inventory.as_ref().is_some_and(|opt| opt.read_blocks)
+                        }
                         "postmeta" | "termmeta" | "commentmeta" => matches!(
                             key,
                             "post_id" | "term_id" | "comment_id" | "meta_key" | "meta_value"

@@ -960,7 +960,10 @@ pub(crate) fn redirect_input(text: &str) -> Result<crate::legacy_links::Input> {
     }
     Ok(Input { source, items })
 }
-pub(crate) fn inventory(text: &str) -> Result<crate::plugin_inventory::Inventory> {
+pub(crate) fn inventory(
+    text: &str,
+    registry: Option<&crate::extensions::Registry>,
+) -> Result<crate::plugin_inventory::Inventory> {
     fn count(
         result: &mut crate::plugin_inventory::Metadata,
         kind: &str,
@@ -972,7 +975,7 @@ pub(crate) fn inventory(text: &str) -> Result<crate::plugin_inventory::Inventory
     }
     let doc = document(text)?;
     let channel = channel(doc.root_element())?;
-    let mut report = crate::plugin_inventory::Inventory::new("wxr");
+    let mut report = crate::plugin_inventory::Inventory::new("wxr", registry.is_some());
     for tag in ["category", "tag", "term"] {
         for term in children(channel, Some(WP), tag) {
             count(&mut report.termmeta, "", term, "termmeta");
@@ -981,6 +984,9 @@ pub(crate) fn inventory(text: &str) -> Result<crate::plugin_inventory::Inventory
     for item in children(channel, None, "item") {
         let kind = field(item, "post_type");
         report.post(&kind);
+        if let (Some(audit), Some(registry)) = (&mut report.blocks, registry) {
+            audit.inspect(registry, &kind, &value(item, Some(CONTENT), "encoded"));
+        }
         count(&mut report.postmeta, &kind, item, "postmeta");
         for comment in children(item, Some(WP), "comment") {
             count(&mut report.commentmeta, "", comment, "commentmeta");

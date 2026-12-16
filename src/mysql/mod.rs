@@ -106,15 +106,26 @@ fn transient(row: &Row) -> bool {
                 | "wp_font_family"
         )
 }
-pub(crate) fn inventory(input: &str, prefix: &str) -> Result<crate::plugin_inventory::Inventory> {
-    let mut info = crate::plugin_inventory::Mysql::default();
+pub(crate) fn inventory(
+    input: &str,
+    prefix: &str,
+    registry: Option<&crate::extensions::Registry>,
+) -> Result<crate::plugin_inventory::Inventory> {
+    let mut info = crate::plugin_inventory::Mysql {
+        read_blocks: registry.is_some(),
+        ..Default::default()
+    };
     let dump = sql::read_mode(input, prefix, Some(&mut info))?;
     info.ignored_inserts = dump.ignored_inserts;
     info.excluded_options = dump.discarded_options;
-    let mut report = crate::plugin_inventory::Inventory::new("mysql");
+    let mut report = crate::plugin_inventory::Inventory::new("mysql", registry.is_some());
     let posts = keyed(dump.rows("posts"), "id")?;
     for post in posts.values() {
-        report.post(post.text("post_type"));
+        let kind = post.text("post_type");
+        report.post(kind);
+        if let (Some(audit), Some(registry)) = (&mut report.blocks, registry) {
+            audit.inspect(registry, kind, post.text("post_content"));
+        }
     }
     for (id, group) in groups(dump.rows("postmeta"), "post_id")? {
         let kind = match posts.get(&id) {

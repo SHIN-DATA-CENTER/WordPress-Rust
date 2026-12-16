@@ -15,8 +15,9 @@ use wordpress_rust::{
 const HELP: &str = "wordpress-rust [serve|install|site-list|network SUBCOMMAND|cron|check|site-health [--strict]|upgrade-db NEW_BACKUP_FILE|user SUBCOMMAND|plugin SUBCOMMAND|theme SUBCOMMAND|backup TARGET|export FILE|export-bundle NEW_DIR|verify-bundle DIR|import-bundle DIR [--dry-run]|import-mysql FILE [--prefix wp_] [--source-url URL] [--source-permalinks] [--uploads DIR] [--settings] [--dry-run]|import FILE [--dry-run] [--uploads DIR]|help]
 Offline: version | package-runtime NEW_DIR | verify-runtime DIR
 Themes: theme convert SOURCE [NEW_DIRECTORY] [--starter-patterns] [--starter-images] [--dry-run] | theme images SLUG SOURCE --author ADMIN_ID [--dry-run | --apply PLAN_SHA256] | theme review FILE | theme install FILE [--expect-revision SHA256] [--replace] | theme activate SLUG [--expect-revision SHA256] | theme history SLUG | theme rollback SLUG [--expect-revision SHA256 --restore-revision SHA256]
+Native plugins: plugin list | plugin install FILE.json | plugin activate ID | plugin deactivate ID | plugin history ID | plugin update ID FILE.json [--dry-run | --apply PLAN_SHA256] | plugin rollback ID [--dry-run | --apply PLAN_SHA256]
 Authors: user imported-authors SOURCE_URL | user reassign-import SOURCE_URL FROM_ID TO_ID [--include-nonpublic] [--dry-run | --apply PLAN_SHA256]
-Inventory: plugin-inventory wxr FILE | plugin-inventory mysql FILE [--prefix wp_]
+Inventory: plugin-inventory wxr FILE [--check-blocks MANIFEST.json] | plugin-inventory mysql FILE [--prefix wp_] [--check-blocks MANIFEST.json]
 Later replies: import-comments wxr|mysql FILE [--prefix wp_] [--source-url URL] [--dry-run | --apply PLAN_SHA256]
 Old paths: import-redirects wxr|mysql FILE [--prefix wp_] [--source-url URL] [--old-slugs] [--remove] [--dry-run | --apply PLAN_SHA256]
 Privacy: privacy export USER_ID --operator ADMIN_ID NEW_DIRECTORY [--dry-run | --apply PLAN_SHA256]

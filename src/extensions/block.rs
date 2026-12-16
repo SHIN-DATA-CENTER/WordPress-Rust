@@ -92,6 +92,11 @@ impl Registry {
     pub(crate) fn block(&self, name: &str) -> Option<&Value> {
         self.blocks.get(name).map(|entry| &entry.schema)
     }
+    pub(crate) fn block_attributes(&self, name: &str, attrs: &Value) -> Option<&str> {
+        let compiled = self.blocks.get(name)?;
+        compiled.body.block_attributes(attrs)?;
+        Some(&compiled.kind)
+    }
     pub(crate) fn render_block(
         &self,
         c: &Ctx,

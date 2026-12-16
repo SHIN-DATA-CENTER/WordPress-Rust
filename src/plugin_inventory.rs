@@ -1,5 +1,6 @@
 //! Offline source inventory only. No site, extension activation, or execution.
 //! All output keys are fixed: never expose a field, table, option name or value.
+mod block_profile;
 use crate::{
     error::{Fault, Result},
     extensions, mysql, paths, wxr,
@@ -7,8 +8,12 @@ use crate::{
 use serde::Serialize;
 use std::{collections::HashMap, path::Path};
 
-const USAGE: &str = "Use plugin-inventory wxr FILE or plugin-inventory mysql FILE [--prefix wp_].";
+const USAGE: &str = "Use plugin-inventory wxr FILE or plugin-inventory mysql FILE [--prefix wp_]. Append --check-blocks MANIFEST.json for an offline comparison.";
 pub fn command(args: &[String]) -> Result<()> {
+    let (args, candidate) = match args {
+        [rest @ .., flag, path] if flag == "--check-blocks" => (rest, Some(path)),
+        _ => (args, None),
+    };
     let (file, prefix) = match args {
         [mode, file] if mode == "wxr" => (file, None),
         [mode, file] if mode == "mysql" => (file, Some("wp_")),
@@ -17,6 +22,9 @@ pub fn command(args: &[String]) -> Result<()> {
         }
         _ => return Err(Fault::bad(USAGE)),
     };
+    let registry = candidate
+        .map(|path| extensions::check_manifest(Path::new(path)))
+        .transpose()?;
     let file = paths::ordinary(Path::new(file))?;
     if !file.is_file() {
         return Err(Fault::bad("Expected a local regular file."));
@@ -24,8 +32,8 @@ pub fn command(args: &[String]) -> Result<()> {
     let bytes = wxr::limited_read(&file, 64 * 1024 * 1024)?;
     let input = std::str::from_utf8(&bytes).map_err(|_| Fault::bad("Expected a UTF-8 export."))?;
     let report = match prefix {
-        Some(prefix) => mysql::inventory(input, prefix)?,
-        None => wxr::inventory(input)?,
+        Some(prefix) => mysql::inventory(input, prefix, registry.as_ref())?,
+        None => wxr::inventory(input, registry.as_ref())?,
     };
     println!(
         "{}",
@@ -47,9 +55,11 @@ pub(crate) struct Inventory {
     pub(crate) termmeta: Metadata,
     pub(crate) commentmeta: Metadata,
     pub(crate) mysql: Option<Mysql>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) blocks: Option<block_profile::Audit>,
 }
 impl Inventory {
-    pub(crate) fn new(source: &'static str) -> Self {
+    pub(crate) fn new(source: &'static str, check_blocks: bool) -> Self {
         Self {
             format: "wordpress-rust/plugin-inventory-v1",
             source,
@@ -62,6 +72,7 @@ impl Inventory {
             termmeta: Metadata::default(),
             commentmeta: Metadata::default(),
             mysql: None,
+            blocks: check_blocks.then(block_profile::Audit::default),
         }
     }
     pub(crate) fn post(&mut self, kind: &str) {
@@ -77,6 +88,8 @@ impl Inventory {
 
 #[derive(Default, Serialize)]
 pub(crate) struct Mysql {
+    #[serde(skip)]
+    pub(crate) read_blocks: bool,
     pub(crate) excluded_options: usize,
     pub(crate) plugin_like_excluded_options: usize,
     pub(crate) ignored_inserts: usize,

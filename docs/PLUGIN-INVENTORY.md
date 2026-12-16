@@ -7,7 +7,20 @@ wordpress-rust plugin-inventory wxr content.xml
 wordpress-rust plugin-inventory mysql site.sql --prefix wp_
 ```
 
-Use a restricted local copy, never a live connection. The entire UTF-8 file (up to 64 MiB) is read into memory; protect it like a backup. No linked paths. For SQL, use the same dump format and prefix as the importer, including a posts table with IDs. Account credentials, content and option values are **not projected into inventory rows**, even when SQL columns are reordered. WXR 1.2 cannot reveal tables or site options: `mysql: null` means *unavailable*, not absent.
+Use a restricted local copy, never a live connection. The entire UTF-8 file (up to 64 MiB) is read into memory; protect it like a backup. No linked paths. For SQL, use the same dump format and prefix as the importer, including a posts table with IDs. Account credentials, content (unless block comparison is requested) and option values are **not projected into inventory rows**, even when SQL columns are reordered. WXR 1.2 cannot reveal tables or site options: `mysql: null` means *unavailable*, not absent.
+
+## Check a block contract
+
+Append `--check-blocks` and a single local [declarative manifest](EXTENSIONS.md#native-dynamic-blocks) to compare stored WordPress block markup before converting a site:
+
+```text
+wordpress-rust plugin-inventory wxr content.xml --check-blocks docs/examples/library.json
+wordpress-rust plugin-inventory mysql site.sql --prefix lab_ --check-blocks docs/examples/library.json
+```
+
+This opt-in comparison reads `content:encoded` or `post_content` in memory, compiles only the proposed text definitions in isolation and adds a `blocks` object to the JSON. No site database or active registry is touched. Empty content counts as inspected. Items larger than 1 MiB and items rejected by the bounded parser are counted separately, not scored. Source data and names never appear in the output.
+
+The six disjoint categories sum to `namespaced_instances` (non-core, slash-delimited block names). In priority order: `unregistered`, `nested_children`, `unsupported_attributes`, `needs_runtime_context` (including Query Loops and reusable templates), `different_post_type` and `structural_candidates`. The last category means that the name, static content type and string attributes fit the proposed rule. It does **not** verify required metadata, authorization, import eligibility, or equivalent runtime behavior. For instance, two occurrences in a Query Loop count as two, not the number of rows they might render. `has_saved_fallback` independently counts blocks with a direct nonblank saved fragment; it does not guarantee visible or safe markup. Shortcodes, resolved references and core blocks are not scored. Review a dry-run import and actual rendered examples before switching.
 
 ## Reading the result
 

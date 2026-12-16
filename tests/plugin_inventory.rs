@@ -227,3 +227,90 @@ fn sql_to_wxr_roundtrip_preserves_unregistered_data_without_enabling_it() {
         assert_eq!(db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(), 1);
     }
 }
+
+#[test]
+fn opt_in_block_preflight_counts_shape_only_in_wxr_and_reordered_sql() {
+    let data = [
+        (
+            "book",
+            r#"<!-- wp:library/book-number {"label":"canary"} /--><!-- wp:library/book-number --><p>canary</p><!-- /wp:library/book-number --><!-- wp:library/book-number {"other":"canary"} /--><!-- wp:library/book-number {"label":23} /--><!-- wp:library/book-number --><!-- wp:paragraph --><p>canary</p><!-- /wp:paragraph --><!-- /wp:library/book-number -->"#,
+        ),
+        (
+            "post",
+            r#"<!-- wp:library/book-number /--><!-- wp:library/source /--><!-- wp:canary/unknown --><b>canary</b><!-- /wp:canary/unknown --><!-- wp:query --><!-- wp:post-template --><!-- wp:library/book-number /--><!-- /wp:post-template --><!-- /wp:query -->"#,
+        ),
+        ("wp_block", "<!-- wp:library/source /-->"),
+        ("post", "<!-- wp:library/source -->unclosed"),
+        (
+            "post",
+            "<!-- wp:core/paragraph --><p>canary</p><!-- /wp:core/paragraph -->",
+        ),
+    ];
+    let mut xml = String::from(
+        r#"<rss xmlns:w="http://wordpress.org/export/1.2/" xmlns:c="http://purl.org/rss/1.0/modules/content/"><channel><w:wxr_version>1.2</w:wxr_version>"#,
+    );
+    let mut sql =
+        String::from("INSERT INTO lab_posts(post_password,post_content,post_type,ID) VALUES ");
+    let large = "canary".repeat(175_000);
+    for (i, (kind, body)) in data
+        .into_iter()
+        .chain([("post", large.as_str())])
+        .enumerate()
+    {
+        let id = i + 1;
+        xml.push_str(&format!("<item><w:post_id>{id}</w:post_id><w:post_type>{kind}</w:post_type><c:encoded><![CDATA[{body}]]></c:encoded></item>"));
+        if i != 0 {
+            sql.push(',')
+        }
+        sql.push_str(&format!("('canary','{body}','{kind}',{id})"));
+    }
+    xml.push_str("</channel></rss>");
+    sql.push(';');
+    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/examples/library.json");
+    let report = run("wxr", &xml, &["--check-blocks", manifest], true);
+    let mysql = run(
+        "mysql",
+        &sql,
+        &["--prefix", "lab_", "--check-blocks", manifest],
+        true,
+    );
+    let blocks = &report["blocks"];
+    assert_eq!(*blocks, mysql["blocks"]);
+    assert_eq!(
+        *blocks,
+        serde_json::json!({
+            "inspected_items":4,"oversized_items":1,"unparsed_items":1,
+            "items_with_namespaced_blocks":3,"namespaced_instances":10,
+            "unregistered":1,"nested_children":1,"unsupported_attributes":2,
+            "needs_runtime_context":2,"different_post_type":1,"structural_candidates":3,
+            "has_saved_fallback":2
+        })
+    );
+    for report in [&report, &mysql] {
+        let encoded = report.to_string();
+        for word in ["canary", "library", "book-number", "label", "paragraph"] {
+            assert!(!encoded.contains(word));
+        }
+    }
+    assert!(
+        run("mysql", &sql, &["--prefix", "lab_"], true)
+            .get("blocks")
+            .is_none()
+    );
+    assert!(run("wxr", &xml, &[], true).get("blocks").is_none());
+}
+
+#[test]
+fn invalid_manifest_is_refused_before_preflight() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("candidate.json");
+    fs::write(&file,r#"{"api_version":1,"id":"library","name":"Demo","version":"1","blocks":{"library/book":{"post_type":"post","title":"Demo","template":"{{meta:canary}}"}}}"#).unwrap();
+    let xml = r#"<rss xmlns:w="http://wordpress.org/export/1.2/"><channel><w:wxr_version>1.2</w:wxr_version></channel></rss>"#;
+    run(
+        "wxr",
+        xml,
+        &["--check-blocks", file.to_str().unwrap()],
+        false,
+    );
+    run("wxr", xml, &["--check-blocks"], false);
+}

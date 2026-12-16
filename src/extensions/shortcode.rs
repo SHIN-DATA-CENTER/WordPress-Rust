@@ -166,23 +166,28 @@ impl Compiled {
         p: &Post,
         input: &serde_json::Value,
     ) -> Result<Option<String>> {
-        let Some(params) = input.as_object() else {
+        let Some(attributes) = self.block_attributes(input) else {
             return Ok(None);
         };
-        if params.len() > self.defaults.len() {
-            return Ok(None);
-        }
-        let mut attributes = Map::new();
-        for (key, v) in params {
-            let Some(s) = v
-                .as_str()
-                .filter(|s| text(s, 256) && self.defaults.contains_key(key))
-            else {
-                return Ok(None);
-            };
-            attributes.insert(key.clone(), s.to_owned());
-        }
         self.render_text(c, p, &attributes)
+    }
+    pub(super) fn block_attributes(
+        &self,
+        input: &serde_json::Value,
+    ) -> Option<Map<String, String>> {
+        let params = input.as_object()?;
+        if params.len() > self.defaults.len() {
+            return None;
+        }
+        params
+            .iter()
+            .map(|(key, v)| {
+                let value = v
+                    .as_str()
+                    .filter(|s| text(s, 256) && self.defaults.contains_key(key))?;
+                Some((key.clone(), value.to_owned()))
+            })
+            .collect()
     }
 
     fn render_text(
