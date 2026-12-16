@@ -16,6 +16,7 @@ const HELP: &str = "wordpress-rust [serve|install|site-list|network SUBCOMMAND|c
 Offline: version | package-runtime NEW_DIR | verify-runtime DIR
 Network membership: network member list SITE | grant SITE PRIMARY_LOGIN ROLE | revoke SITE LOGIN
 Network drill: network restore BACKUP_DIR NEW_CONTAINER [--dry-run | --apply PLAN_SHA256]
+Network jobs: network cron [--dry-run | --run]
 Recovery: verify-backup FILE [--expect SHA256] | restore-backup FILE NEW_DATA_DIR [--dry-run | --apply PLAN_SHA256]
 Themes: theme convert SOURCE [NEW_DIRECTORY] [--starter-patterns] [--starter-images] [--dry-run] | theme images SLUG SOURCE --author ADMIN_ID [--dry-run | --apply PLAN_SHA256] | theme review FILE | theme install FILE [--expect-revision SHA256] [--replace] | theme activate SLUG [--expect-revision SHA256] | theme history SLUG | theme rollback SLUG [--expect-revision SHA256 --restore-revision SHA256]
 Native plugins: plugin list | plugin install FILE.json | plugin activate ID | plugin deactivate ID | plugin history ID | plugin update ID FILE.json [--dry-run | --apply PLAN_SHA256] | plugin rollback ID [--dry-run | --apply PLAN_SHA256]
@@ -58,22 +59,23 @@ async fn serve(app: App, listen: SocketAddr) -> Result<()> {
     }
     let socket = tokio::net::TcpListener::bind(listen).await?;
     let root = app.root.clone();
+    let origin = app.origin.clone();
     let run = tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(30));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             interval.tick().await;
             let root = root.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                let Ok(sites) = db::all_sites(&root) else {
-                    return;
-                };
-                for (_, p) in sites {
-                    if let Err(e) = db::open(&p, false).and_then(|db| db::cron(&db)) {
-                        eprintln!("Scheduled job: {e}")
-                    }
-                }
+            let origin = origin.clone();
+            match tokio::task::spawn_blocking(move || {
+                wordpress_rust::network::scheduled(&root, &origin)
             })
-            .await;
+            .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => eprintln!("Scheduled job incomplete. Check network cron --dry-run."),
+                Err(_) => eprintln!("Scheduled worker stopped before completion."),
+            }
         }
     });
     println!(

@@ -1,6 +1,8 @@
 //! A local network is a set of independent site files. Authority to manage
 //! other sites is deliberately separate from the administrator role.
+pub(crate) mod jobs;
 pub(crate) mod members;
+pub use jobs::scheduled;
 mod snapshots;
 
 use crate::{
@@ -264,12 +266,13 @@ pub fn command(root: &Path, origin: &str, args: &[String]) -> Result<()> {
             set_status(&db, *op == "archive", None)?;
             print_json(&details(&db, origin, key)?)
         }
+        ["cron", options @ ..] => jobs::command(root, origin, options),
         ["check"] => snapshots::check_all(root),
         ["backup", directory] => snapshots::backup(root, Path::new(directory)),
         ["verify", directory] => snapshots::verify(Path::new(directory)),
         ["restore", options @ ..] => snapshots::restore::run(origin, options),
         _ => Err(Fault::bad(
-            "Use network list|operators|member SUBCOMMAND|grant LOGIN|revoke LOGIN|archive SLUG|unarchive SLUG|check|backup NEW_DIR|verify DIR|restore DIR NEW_CONTAINER [--dry-run | --apply PLAN_SHA256].",
+            "Use network list|operators|member SUBCOMMAND|grant LOGIN|revoke LOGIN|archive SLUG|unarchive SLUG|cron [--dry-run | --run]|check|backup NEW_DIR|verify DIR|restore DIR NEW_CONTAINER [--dry-run | --apply PLAN_SHA256].",
         )),
     }
 }

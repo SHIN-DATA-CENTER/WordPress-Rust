@@ -61,6 +61,39 @@ wordpress-rust network unarchive journal
 
 The native REST extension under `/wp-json/wp/v2/network/sites` requires a primary operator's interactive session and REST nonce. GET the collection (optional `search`, `archived`, `page`, `per_page`) or a subsite by slug. POST to the collection with `slug`, `title`, `user`, `email`, `password`, `current_password`, and `empty: true` for an empty blog. POST to `/network/sites/{slug}` with `archived`, the last observed `version` and `current_password`. A stale update returns HTTP 409. Use HTTPS outside local loopback. Never put passwords in URLs or logs.
 
+## Scheduled jobs
+
+The server checks [scheduled publication](../wp-includes/post.php) and local
+expiration every 30 seconds. A private operating-system operator can inspect
+the same queue or run it without starting a listener. Use the matching
+`WP_ORIGIN` and data directory; unset `WP_SITE`. The network CLI requires
+a primary site. These are native maintenance jobs, not arbitrary PHP hooks.
+
+```text
+wordpress-rust network cron --dry-run
+wordpress-rust network cron --run
+```
+
+* With no flag the command only counts due posts and expired sessions,
+  protected-post grants and sign-in limits. Counts use the clock when each
+  site is visited; this is not a lock or a replayable preview.
+  `--run` **publishes due posts** and removes expired records, reporting
+  actual changes. It does not edit drafts or publish future-dated posts early.
+* Each site has its own transaction and UTC cutoff. Concurrent workers
+  serialize on that database. Archived sites are skipped. Each site must
+  match its configured `home` and `siteurl`; wrong origins, access failures
+  or failed transactions produce `unavailable`. No failed site releases a
+  partial set of changes. Other sites can commit; the command exits nonzero
+  after printing the per-site report if a site failed.
+* Recheck the affected site and retry. Already completed work is not
+  repeated; new jobs may have become due. This is **not** one transaction
+  across the network. Single-site `cron` continues to target only the
+  selected database.
+
+`cargo test --test network network_jobs` runs two independent CLI workers
+against a synthetic network, skips an archived site, simulates an interrupted
+publication and a mismatched origin, then checks success after correction.
+
 ## Verify a private snapshot
 
 ```text

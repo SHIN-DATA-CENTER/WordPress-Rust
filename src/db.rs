@@ -314,15 +314,7 @@ fn install_inner(
     })
 }
 pub fn cron(db: &Connection) -> Result<usize> {
-    atomic(db, || {
-        if crate::network::archived(db)? {
-            return Ok(0);
-        }
-        db.execute("DELETE FROM sessions WHERE expires<=unixepoch()", [])?;
-        db.execute("DELETE FROM post_grants WHERE expires<=unixepoch()", [])?;
-        db.execute("DELETE FROM failed_logins WHERE until<=unixepoch()", [])?;
-        Ok(db.execute("UPDATE wp_posts SET post_status='publish', version=version+1, post_modified=CURRENT_TIMESTAMP WHERE post_status='future' AND post_date<=CURRENT_TIMESTAMP",[])?)
-    })
+    crate::network::jobs::local(db)
 }
 pub fn all_sites(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     let mut sites = vec![];

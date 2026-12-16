@@ -162,6 +162,207 @@ async fn network_requires_explicit_operator_and_an_interactive_session() {
         .expect(403);
 }
 
+fn jobs_db(s: &Site, key: &str) -> rusqlite::Connection {
+    db::open(&db::site_path(s.temp.path(), key).unwrap(), false).unwrap()
+}
+fn jobs_fixture(s: &Site, key: &str) {
+    jobs_db(s,key).execute_batch(r#"
+      INSERT INTO wp_posts(ID,post_author,post_type,post_title,post_name,post_status,post_date) VALUES
+        (501,1,'post','Restricted-memo','now-due','future','2001-01-01 01:00:00'),
+        (502,1,'page','Not due','wait','future','2199-01-01 01:00:00'),
+        (503,1,'post','Not public','draft-untouched','draft','2001-01-01 01:00:00');
+      INSERT INTO sessions(token_hash,user_id,nonce,expires) VALUES
+        ('old-session',1,'never-print',10),('live-session',1,'never-print',7258118400);
+      INSERT INTO post_passwords(post_id,password_hash) VALUES (502,'not-a-real-hash');
+      INSERT INTO post_grants(token_hash,post_id,expires) VALUES
+        ('old-grant',502,10),('live-grant',502,7258118400);
+      INSERT INTO failed_logins(account,attempts,until) VALUES
+        ('expired-block',1,10),('keep-block',1,7258118400);
+    "#).unwrap();
+}
+fn check_jobs(s: &Site, key: &str, done: bool) {
+    let db = jobs_db(s, key);
+    let (state, version): (String, i64) = db
+        .query_row(
+            "SELECT post_status,version FROM wp_posts WHERE ID=501",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(state, if done { "publish" } else { "future" });
+    assert_eq!(version, if done { 2 } else { 1 });
+    let unchanged:i64=db.query_row("SELECT count(*) FROM wp_posts WHERE version=1 AND ((ID=502 AND post_status='future') OR (ID=503 AND post_status='draft'))",[],|r|r.get(0)).unwrap();
+    assert_eq!(unchanged, 2);
+    for (table, col, old, live) in [
+        ("sessions", "token_hash", "old-session", "live-session"),
+        ("post_grants", "token_hash", "old-grant", "live-grant"),
+        ("failed_logins", "account", "expired-block", "keep-block"),
+    ] {
+        // Unarchive, unlike a scheduler tick, also revokes live grants.
+        let revoked = done && key == "archive" && table != "failed_logins";
+        for (name, expected) in [(old, !done), (live, !revoked)] {
+            let present: bool = db
+                .query_row(
+                    &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE {col}=?)"),
+                    [name],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(present, expected, "{key}/{table}/{name}");
+        }
+    }
+}
+fn jobs_report(out: Output, ok: bool) -> Value {
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.success(), ok, "{stderr}");
+    for marker in [
+        "Restricted-memo",
+        "never-print",
+        "expired-block",
+        "old-grant",
+        "old-session",
+        "unexpected.invalid",
+        "librarian",
+        "Science & tools",
+    ] {
+        assert!(!stdout.contains(marker) && !stderr.contains(marker));
+    }
+    serde_json::from_str(&stdout).unwrap()
+}
+#[tokio::test]
+async fn network_jobs_two_concurrent_cli_workers_publish_and_expire_once_then_restart() {
+    let s = Site::new(true);
+    enable(&s);
+    let a = s.admin().await;
+    for key in ["archive", "later"] {
+        s.api(
+            &a,
+            "POST",
+            "network/sites",
+            create(&s, key, &auth::random()),
+        )
+        .await
+        .expect(201);
+    }
+    run(&s, &["network", "archive", "archive"]);
+    for key in ["", "archive", "later"] {
+        jobs_fixture(&s, key);
+    }
+    let preview = jobs_report(cmd(s.temp.path(), &["network", "cron"]), true);
+    assert_eq!(
+        preview,
+        jobs_report(cmd(s.temp.path(), &["network", "cron", "--dry-run"]), true)
+    );
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(preview["failures"], 0);
+    assert_eq!(
+        preview["sites"][1],
+        json!({"slug":"archive","state":"archived"})
+    );
+    let one =
+        json!({"due_posts":1,"expired_sessions":1,"expired_grants":1,"expired_login_limits":1});
+    let zero =
+        json!({"due_posts":0,"expired_sessions":0,"expired_grants":0,"expired_login_limits":0});
+    for pos in [0, 2] {
+        assert_eq!(preview["sites"][pos]["counts"], one);
+    }
+    for bad in [
+        vec!["--apply"],
+        vec!["--run", "--dry-run"],
+        vec!["--run", "--run"],
+    ] {
+        assert!(
+            !cmd(s.temp.path(), &[&["network", "cron"][..], &bad].concat())
+                .status
+                .success()
+        );
+    }
+    for key in ["", "archive", "later"] {
+        check_jobs(&s, key, false);
+    }
+    let root = s.temp.path();
+    let gate = std::sync::Barrier::new(2);
+    let worker = || {
+        gate.wait();
+        jobs_report(cmd(root, &["network", "cron", "--run"]), true)
+    };
+    let (pass1, pass2) = std::thread::scope(|scope| {
+        let running = scope.spawn(worker);
+        let other = worker();
+        (running.join().unwrap(), other)
+    });
+    for pos in [0, 2] {
+        let x = &pass1["sites"][pos]["counts"];
+        let y = &pass2["sites"][pos]["counts"];
+        assert!((x == &one && y == &zero) || (x == &zero && y == &one));
+    }
+    for pass in [&pass1, &pass2] {
+        assert_eq!(pass["dry_run"], false);
+        assert_eq!(pass["failures"], 0);
+        assert_eq!(pass["sites"][1], preview["sites"][1]);
+    }
+    for key in ["", "later"] {
+        check_jobs(&s, key, true);
+    }
+    check_jobs(&s, "archive", false);
+    wordpress_rust::network::scheduled(root, BASE).unwrap();
+    for key in ["", "later"] {
+        check_jobs(&s, key, true);
+    }
+    check_jobs(&s, "archive", false);
+    run(&s, &["network", "unarchive", "archive"]);
+    let retry = jobs_report(cmd(root, &["network", "cron", "--run"]), true);
+    assert_eq!(retry["sites"][1]["counts"]["due_posts"], 1);
+    check_jobs(&s, "archive", true);
+}
+
+#[tokio::test]
+async fn network_jobs_skip_unknown_origin_and_recover_after_one_site_rollback() {
+    let s = Site::new(true);
+    enable(&s);
+    let a = s.admin().await;
+    for key in ["first", "middle", "third"] {
+        s.api(
+            &a,
+            "POST",
+            "network/sites",
+            create(&s, key, &auth::random()),
+        )
+        .await
+        .expect(201);
+        jobs_fixture(&s, key);
+    }
+    let root = s.temp.path();
+    db::set(&jobs_db(&s, "first"), "home", "https://unexpected.invalid").unwrap();
+    // Synthetic interruption: failed publication must roll back earlier
+    // expiration updates on the same site, without blocking the next one.
+    jobs_db(&s,"middle").execute_batch("CREATE TRIGGER interrupted BEFORE UPDATE OF post_status ON wp_posts BEGIN SELECT RAISE(ABORT,'Synthetic interruption'); END;").unwrap();
+    let failed = jobs_report(cmd(root, &["network", "cron", "--run"]), false);
+    assert_eq!(failed["failures"], 2);
+    for pos in [1, 2] {
+        assert_eq!(failed["sites"][pos]["state"], "unavailable");
+    }
+    check_jobs(&s, "first", false);
+    check_jobs(&s, "middle", false);
+    check_jobs(&s, "third", true);
+    db::set(
+        &jobs_db(&s, "first"),
+        "home",
+        &format!("{BASE}/sites/first"),
+    )
+    .unwrap();
+    jobs_db(&s, "middle")
+        .execute_batch("DROP TRIGGER interrupted;")
+        .unwrap();
+    let pass = jobs_report(cmd(root, &["network", "cron", "--run"]), true);
+    assert_eq!(pass["failures"], 0);
+    assert_eq!(pass["sites"][3]["counts"]["due_posts"], 0);
+    for key in ["first", "middle", "third"] {
+        check_jobs(&s, key, true);
+    }
+}
+
 #[tokio::test]
 async fn provisioning_archive_restart_and_cron_keep_content_isolated() {
     let mut s = Site::new(true);
