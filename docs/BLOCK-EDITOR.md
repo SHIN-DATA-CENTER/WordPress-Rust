@@ -200,6 +200,14 @@ On a post or page, save this source to display two public posts at a time:
 
 Run `cargo test --test query_loop` for request isolation, pagination, filtering, localization, synced references and WXR ID remapping.
 
+### Article cards in lists and single-post layouts
+
+For `core/post-excerpt`, a nonempty manual excerpt takes precedence; otherwise the text before the article's More divider is used. Word boundaries (or characters for Japanese), entity decoding, the 1–500 unit length range, visible ellipsis and optional inline or separate read-more link are handled natively. Lists can also display linked post titles, category/tag/registered term links with a prefix, separator and suffix, and localized read-more links. Link text is plain text. The target may be `_blank`; the HTML sanitizer controls relationships. The ordinary REST excerpt field and the Latest Posts excerpt use their own existing policies.
+
+`core/post-featured-image` supports links and standard local thumbnail, medium, medium_large, large and full variants. Missing sizes fall back to the approved original. With `useFirstImageFromPost`, the first supported unbound Image block with a local ID can stand in for an unavailable feature. This does not scrape HTML, visit a remote URL or follow nested references. Every attachment must still pass public visibility checks, even in a preview. A protected loop row cannot supply fallback text or imagery. Expanded sources are read under a per-render 16 MiB budget. CSS dimensions, overlays, remote fallback images and arbitrary custom sizes are not reproduced.
+
+`core/query-title` supports the `post-type` title in an article or a Query Loop, with a level, text alignment and an optional prefix. An article does not supply the global archive or search request used by the corresponding template titles in WordPress. Those titles remain empty in the singular renderer. These tests check HTML structure, privacy and persisted source, not pixel parity. Run `cargo test --test article_cards --test query_loop --test latest_blocks`.
+
 ## Keyboard save
 
 With focus inside the editor form, **Ctrl+S** (Windows/Linux) or **Command+S** (macOS) runs the regular **Save** action, not **Save working copy**. This updates an already published item immediately. If you changed visibility, the publication date or password protection, the shortcut instead focuses **Save** for explicit review. An untouched form, held key or save already in progress does not submit again. Shortcuts do not override composition or keys handled by a block.

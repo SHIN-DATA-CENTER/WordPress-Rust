@@ -46,6 +46,13 @@ const MEDIA_PATHS: &[(&str, Resource)] = &[
     ("/:id/edit", MediaEdit),
     ("/:id/post-process", MediaProcess),
 ];
+pub(super) fn kind<'a>(c: &Ctx, ep: &'a str) -> Option<&'a str> {
+    if let Some(kind) = posts::type_name(ep) {
+        Some(kind)
+    } else {
+        c.registry.types.contains_key(ep).then_some(ep)
+    }
+}
 fn route_set(kind: &str) -> impl Iterator<Item = (&'static str, Resource)> {
     ROUTES
         .iter()
@@ -111,6 +118,7 @@ impl Resource {
         if help {
             route["schema"] = post_schema::schema(kind, self);
         }
+        post_schema::details(c, kind, self, &mut route);
         route
     }
 
@@ -122,7 +130,7 @@ impl Resource {
         if self == Collection {
             return Ok(if c.at_least(posts::editable_kind(kind)) {
                 all()
-            } else if edit {
+            } else if edit || matches!(kind, "wp_block" | "wp_navigation") {
                 vec![]
             } else {
                 vec!["GET"]

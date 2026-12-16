@@ -21,7 +21,7 @@ async fn native_and_builtin_term_schemas_follow_their_routes_and_batch_capabilit
     for (name, tax, parent, batch) in [
         ("categories", "category", true, true),
         ("tags", "post_tag", false, true),
-        ("genre", "genre", true, false),
+        ("genre", "genre", true, true),
     ] {
         let path = format!("/wp/v2/{name}");
         assert!(brief["routes"][&path].get("schema").is_none());

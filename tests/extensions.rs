@@ -411,3 +411,102 @@ async fn only_registered_public_scalar_fields_can_bind_to_block_text() {
     assert_eq!(locked["meta"], json!({}));
     assert_eq!(locked["content"]["rendered"], "");
 }
+
+#[tokio::test]
+async fn extension_rest_discovery_matches_active_public_fields_and_assigned_taxonomies() {
+    let site = Site::new(true);
+    install(&site);
+    let guest = Client::default();
+    let admin = site.admin().await;
+    let route = "/wp/v2/book";
+    let index = site
+        .visit("/wp-json/wp/v2?context=help")
+        .await
+        .expect(200)
+        .json();
+    let info = &index["routes"][route];
+    assert_eq!(info["methods"], json!(["GET", "POST"]));
+    assert_eq!(info["schema"]["title"], "book");
+    assert_eq!(
+        info["schema"]["properties"]["genre"]["items"]["type"],
+        "integer"
+    );
+    assert_eq!(
+        info["schema"]["properties"]["meta"]["properties"]["year"]["type"],
+        "integer"
+    );
+    assert_eq!(
+        info["endpoints"][0]["args"]["genre_exclude"]["type"],
+        "array"
+    );
+    assert_eq!(info["endpoints"][1]["args"]["genre"]["type"], "array");
+    assert_eq!(
+        info["endpoints"][1]["args"]["meta"]["properties"]["isbn"]["type"],
+        json!(["string", "null"])
+    );
+    assert_eq!(
+        index["routes"]["/wp/v2/posts"]["schema"]["properties"]["meta"]["properties"]["source"]["type"],
+        "string"
+    );
+    assert!(
+        index["routes"]["/wp/v2/pages"]["schema"]["properties"]["meta"]
+            .get("properties")
+            .is_none()
+    );
+    assert!(!info.to_string().contains("review_score"));
+    assert_eq!(info["endpoints"][1]["allow_batch"]["v1"], true);
+    for (actor, allow) in [(&guest, "GET"), (&admin, "GET, POST")] {
+        let options = site.api(actor, "OPTIONS", "book", Value::Null).await;
+        assert_eq!(options.expect(200).json(), *info);
+        assert_eq!(options.headers["allow"], allow);
+    }
+    let book = site
+        .api(
+            &admin,
+            "POST",
+            "book",
+            json!({"title":"Shared","status":"publish","meta":{"isbn":"test","review_score":3.5}}),
+        )
+        .await
+        .expect(201)
+        .json();
+    let item = format!("book/{}", book["id"]);
+    assert_eq!(
+        site.api(&guest, "OPTIONS", &item, Value::Null)
+            .await
+            .expect(200)
+            .headers["allow"],
+        "GET"
+    );
+    let edit = site.api(&admin, "OPTIONS", &item, Value::Null).await;
+    assert_eq!(edit.headers["allow"], "GET, POST, PUT, PATCH, DELETE");
+    assert_eq!(edit.json(), index["routes"][r"/wp/v2/book/(?P<id>[\d]+)"]);
+    site.api(&admin, "PUT", "book", json!({"title":"Do not create"}))
+        .await
+        .expect(404);
+    assert_eq!(
+        site.api(&guest, "GET", "book", Value::Null)
+            .await
+            .expect(200)
+            .json()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    command(&site, &["plugin", "deactivate", "library"]);
+    let after = site
+        .visit("/wp-json/wp/v2?context=help")
+        .await
+        .expect(200)
+        .json();
+    assert!(after["routes"].get(route).is_none());
+    assert!(
+        after["routes"]["/wp/v2/posts"]["schema"]["properties"]["meta"]
+            .get("properties")
+            .is_none()
+    );
+    site.api(&admin, "GET", &item, Value::Null)
+        .await
+        .expect(404);
+}

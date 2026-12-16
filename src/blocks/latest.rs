@@ -1,16 +1,16 @@
 //! Recent article and discussion lists, bounded by the same render
 //! budget as the containing post. No remote avatar lookups.
-mod text;
+pub(super) mod text;
 use super::{Ctx, Fault, Post, Renderer, Result, Value, author, number, posts, query_loop, yes};
 use crate::{
     data::{esc, link},
     permalink,
 };
 use chrono::SecondsFormat;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::OptionalExtension;
 use std::fmt::Write as _;
 
-fn literal(value: &str) -> String {
+pub(super) fn literal(value: &str) -> String {
     esc(value).replace('[', "&#91;").replace(']', "&#93;")
 }
 
@@ -145,21 +145,10 @@ fn featured(c: &Ctx, p: &Post, a: &Value, title: &str, href: &str) -> Result<Str
         .as_str()
         .filter(|value| matches!(*value, "full" | "medium" | "medium_large" | "large"))
         .unwrap_or("thumbnail");
-    let row=c.db.query_row(
-        "SELECT coalesce(s.filename,m.filename),substr(m.alt_text,1,2048),
-         coalesce(s.width,m.width),coalesce(s.height,m.height)
-         FROM media m JOIN wp_posts p ON p.ID=m.attachment
-         LEFT JOIN media_sizes s ON s.attachment=m.attachment AND s.size=?2
-         WHERE m.attachment=?1 AND m.width>0 AND m.height>0 AND p.post_type='attachment'
-         AND p.post_status='inherit' AND NOT EXISTS(SELECT 1 FROM post_passwords WHERE post_id=p.ID)",
-        params![p.featured,size],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?))
-    ).optional()?;
-    let Some((file, alt, width, height)) = row else {
+    let Some(image) = crate::media::public_rendition(c.db, p.featured, size)? else {
         return Ok(String::new());
     };
-    if width <= 0 || height <= 0 {
-        return Ok(String::new());
-    }
+    let (file, alt, width, height) = (image.filename, image.alt, image.width, image.height);
     let width_max = number(&a["featuredImageSizeWidth"], width).clamp(1, width);
     let height_max = number(&a["featuredImageSizeHeight"], height).clamp(1, height);
     let ratio = (width_max as f64 / width as f64).min(height_max as f64 / height as f64);

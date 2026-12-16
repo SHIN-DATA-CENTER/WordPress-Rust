@@ -123,17 +123,10 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
             comment_routes::register(c, help, &mut routes);
             continue;
         }
-        if matches!(ep, "posts" | "pages" | "media")
-            && let Some(kind) = posts::type_name(ep)
-        {
+        if let Some(kind) = post_routes::kind(c, ep) {
             post_routes::register(c, kind, help, &mut routes);
             continue;
         }
-        let group = if c.registry.types.contains_key(ep) {
-            "posts"
-        } else {
-            ep
-        };
         if ep == "site-design-imports" && !c.at_least(Role::Administrator) {
             continue;
         }
@@ -174,11 +167,9 @@ fn index(c: &Ctx, namespace: bool, help: bool) -> Result<Value> {
             }
             continue;
         }
-        let name = format!("/wp/v2/{ep}");
-        routes[&name] = json!({"namespace":"wp/v2","methods":methods(group).into_iter().filter(|m|*m!="DELETE").collect::<Vec<_>>(),"_links":{"self":[{"href":format!("{}/wp-json{}",c.base,name)}]}});
-        if methods(group).contains(&"DELETE") {
-            routes[format!("{name}/(?P<id>[\\d]+)")] =
-                json!({"namespace":"wp/v2","methods":methods(group)})
+        if ep == "site-design-imports" {
+            let name = format!("/wp/v2/{ep}");
+            routes[&name] = json!({"namespace":"wp/v2","methods":methods(ep),"_links":{"self":[{"href":format!("{}/wp-json{}",c.base,name)}]}});
         }
     }
     if namespace {
@@ -497,18 +488,12 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     if ep == "comments" {
         return comment_routes::route(c, r, rest);
     }
-    if matches!(ep, "posts" | "pages" | "media")
-        && let Some(kind) = posts::type_name(ep)
-    {
+    if let Some(kind) = post_routes::kind(c, ep) {
         return post_routes::route(c, r, kind, rest);
     }
-    let group = if c.registry.types.contains_key(ep) {
-        "posts"
-    } else if ENDPOINTS.contains(&ep) {
-        ep
-    } else {
+    if !ENDPOINTS.contains(&ep) {
         return Err(Fault::not_found());
-    };
+    }
     if ep == "network" && r.method != axum::http::Method::OPTIONS {
         return crate::network::route(c, r, rest);
     }
@@ -519,7 +504,7 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
         let m = if ep == "plugins" && rest.is_empty() {
             vec!["GET"]
         } else {
-            methods(group)
+            methods(ep)
         };
         let mut response = ok(json!({"namespace":"wp/v2","methods":m,"endpoints":[{"methods":m}]}));
         response.headers_mut().insert(
@@ -528,7 +513,7 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
         );
         return Ok(response);
     }
-    if !r.read() && !methods(group).contains(&r.method.as_str()) {
+    if !r.read() && !methods(ep).contains(&r.method.as_str()) {
         return Err(Fault::denied());
     }
     if ep == "site-design-imports" {
@@ -542,12 +527,6 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
     }
     if ep == "plugins" {
         return crate::extensions::route(c, r, rest);
-    }
-    if c.registry.types.contains_key(ep) {
-        return posts::route(c, r, ep, rest);
-    }
-    if let Some(kind) = posts::type_name(ep) {
-        return posts::route(c, r, kind, rest);
     }
     if ep == "settings" && rest.is_empty() {
         if r.read() {

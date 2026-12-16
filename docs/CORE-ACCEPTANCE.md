@@ -10,7 +10,7 @@ Run the two read-only surface checks from the checkout with the pinned source pr
 cargo test --locked --offline --test reference_surface -- --nocapture
 ```
 
-The first compares the names and eight metadata fields of **all 115** shipped `block.json` files with authenticated Rust discovery and prints the number flagged dynamic. Some static blocks rely on saved HTML. An empty server preview does not prove a dynamic block works. The second checks discovery visibility and thirteen index/OPTIONS schema pairs. Counts refer to **native route patterns**, not distinct PHP controllers, user workflows or client compatibility.
+The first compares the names and eight metadata fields of **all 115** shipped `block.json` files with authenticated Rust discovery and prints the number flagged dynamic. Some static blocks rely on saved HTML. An empty server preview does not prove a dynamic block works. The second checks discovery visibility and fifteen index/OPTIONS schema pairs. Counts refer to **native route patterns**, not distinct PHP controllers, user workflows or client compatibility.
 
 ## P0 · before any cutover recommendation
 

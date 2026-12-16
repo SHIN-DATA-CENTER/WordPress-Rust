@@ -40,7 +40,6 @@ fn schema(tax: &str, hierarchical: bool) -> Value {
 }
 fn describe(c: &Ctx, tax: &str, item: bool, help: bool) -> Value {
     let hierarchical = c.registry.hierarchical(tax);
-    let batch = matches!(tax, "category" | "post_tag");
     let mut read =
         json!({"context":{"type":"string","enum":["view","embed","edit"],"default":"view"}});
     if !item {
@@ -85,10 +84,8 @@ fn describe(c: &Ctx, tax: &str, item: bool, help: bool) -> Value {
             json!({"methods":["DELETE"],"args":{"force":{"type":"boolean","required":true}}}),
         );
     }
-    if batch {
-        for endpoint in &mut endpoints[1..] {
-            endpoint["allow_batch"] = json!({"v1":true});
-        }
+    for endpoint in &mut endpoints[1..] {
+        endpoint["allow_batch"] = json!({"v1":true});
     }
     let mut result = json!({"namespace":"wp/v2","methods":methods(item),"endpoints":endpoints});
     if !item {

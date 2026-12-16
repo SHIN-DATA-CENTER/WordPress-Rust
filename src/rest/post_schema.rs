@@ -2,7 +2,7 @@
 //! upstream arguments. In particular, plugin-private fields and password values
 //! never become part of response schemas.
 use super::post_routes::Resource::{self, *};
-use crate::posts::FORMATS;
+use crate::{posts::FORMATS, web::Ctx};
 use serde_json::{Value, json};
 
 const ALL: &[&str] = &["view", "edit", "embed"];
@@ -166,6 +166,56 @@ fn text_object(context: &[&str], protected: bool, history: bool) -> Value {
             json!({"type":"boolean","readonly":true,"context":context});
     }
     field
+}
+
+// Native content types share the same post controller, but only declared
+// public fields and assigned taxonomies belong in the discoverable shape.
+// Editor-only fields remain behind the separate authorized edit context.
+pub(super) fn details(c: &Ctx, kind: &str, resource: Resource, route: &mut Value) {
+    if !matches!(resource, Collection | Item) {
+        return;
+    }
+    let help = route.get("schema").is_some();
+    let collection = resource == Collection;
+    for tax in c.registry.taxes(kind) {
+        if collection {
+            let filters = &mut route["endpoints"][0]["args"];
+            filters[tax] = ids();
+            filters[format!("{tax}_exclude")] = ids();
+            filters["tax_relation"] = json!({"type":"string","enum":["AND","OR"]});
+        }
+        route["endpoints"][1]["args"][tax] = ids();
+        if help {
+            let field = &mut route["schema"]["properties"][tax];
+            *field = ids();
+            field["context"] = json!(NORMAL);
+        }
+    }
+    let mut readable = json!({});
+    let mut writable = json!({});
+    if let Some(fields) = c.registry.schema(kind, false).as_object() {
+        for (key, data) in fields {
+            let scalar = &data["type"];
+            readable[key] = json!({"type":scalar,"description":data["label"]});
+            writable[key] = json!({"type":[scalar,"null"],"description":data["label"]});
+        }
+    }
+    if kind == "wp_block" {
+        let sync = crate::blocks::patterns::SYNC;
+        writable[sync] = json!({"type":["string","null"],"enum":["partial","unsynced",null]});
+        if help {
+            let fields = &mut route["schema"]["properties"];
+            fields[sync] = json!({"type":["string","null"],"enum":["","partial","unsynced",null],"context":NORMAL,"readonly":true});
+            fields["wpr_pattern_sync_unavailable"] =
+                json!({"type":"boolean","readonly":true,"context":["edit"]});
+        }
+    }
+    if writable != json!({}) {
+        route["endpoints"][1]["args"]["meta"]["properties"] = writable;
+    }
+    if help && readable != json!({}) {
+        route["schema"]["properties"]["meta"]["properties"] = readable;
+    }
 }
 
 pub(super) fn schema(kind: &str, resource: Resource) -> Value {

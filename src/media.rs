@@ -355,7 +355,7 @@ pub fn add_fields(c: &Ctx, p: &Post, v: &mut Value, edit: bool) -> Result<()> {
 }
 pub(crate) struct PublicImage {
     pub(crate) filename: String,
-    alt: String,
+    pub(crate) alt: String,
     pub(crate) width: i64,
     pub(crate) height: i64,
 }
@@ -387,6 +387,27 @@ pub(crate) fn public_file(db: &rusqlite::Connection, id: i64) -> Result<Option<P
             },
         )
         .optional()?)
+}
+/// Resolve a named image size only after the same public attachment check
+/// used by full-size and oEmbed output. Never select a private icon rendition.
+pub(crate) fn public_rendition(
+    db: &rusqlite::Connection,
+    id: i64,
+    size: &str,
+) -> Result<Option<PublicImage>> {
+    let Some(mut image) = public_file(db, id)? else {
+        return Ok(None);
+    };
+    if matches!(size,"thumbnail"|"medium"|"medium_large"|"large")
+        && let Some((filename,width,height))=db.query_row(
+            "SELECT filename,width,height FROM media_sizes WHERE attachment=? AND size=? AND width>0 AND height>0",
+            params![id,size],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).optional()?{
+        image.filename=filename;
+        image.width=width;
+        image.height=height;
+    }
+    image.alt.truncate(image.alt.floor_char_boundary(8192));
+    Ok(Some(image))
 }
 pub fn featured(c: &Ctx, id: i64) -> Result<String> {
     Ok(match public_image(c, id)? {

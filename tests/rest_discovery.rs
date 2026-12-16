@@ -304,3 +304,121 @@ async fn empty_fields_is_an_unfiltered_response_not_an_empty_object() {
         }
     }
 }
+
+#[tokio::test]
+async fn navigation_and_pattern_discovery_respect_editor_only_content_and_history() {
+    let site = Site::new(true);
+    let admin = site.admin().await;
+    let guest = Client::default();
+    let index = site
+        .visit("/wp-json/wp/v2?context=help")
+        .await
+        .expect(200)
+        .json();
+    for (ep, kind) in [("blocks", "wp_block"), ("navigation", "wp_navigation")] {
+        let path = format!("/wp/v2/{ep}");
+        let shape = &index["routes"][&path];
+        let options = site.api(&guest, "OPTIONS", ep, Value::Null).await;
+        assert_eq!(options.expect(200).json(), *shape);
+        assert!(!options.headers.contains_key("allow"));
+        assert_eq!(shape["methods"], json!(["GET", "POST"]));
+        assert_eq!(shape["schema"]["title"], kind);
+        assert_eq!(shape["endpoints"][1]["allow_batch"]["v1"], true);
+        let sync = "wp_pattern_sync_status";
+        if ep == "blocks" {
+            assert_eq!(shape["schema"]["properties"][sync]["readonly"], true);
+            assert_eq!(
+                shape["endpoints"][1]["args"]["meta"]["properties"][sync]["enum"],
+                json!(["partial", "unsynced", null])
+            );
+        } else {
+            assert!(!shape.to_string().contains(sync))
+        }
+        site.api(&guest, "GET", ep, Value::Null).await.expect(401);
+        assert_eq!(
+            site.api(&admin, "OPTIONS", ep, Value::Null)
+                .await
+                .expect(200)
+                .headers["allow"],
+            "GET, POST"
+        );
+        let create = site
+            .api(
+                &admin,
+                "POST",
+                ep,
+                json!({"title":"Editorial","status":"publish",
+          "content":"<!-- wp:paragraph --><p>Saved view</p><!-- /wp:paragraph -->"}),
+            )
+            .await;
+        let row = create.expect(201).json();
+        assert_eq!(create.headers["allow"], "GET, POST");
+        let item = format!("{ep}/{}", row["id"]);
+        site.api(&guest, "GET", &item, Value::Null)
+            .await
+            .expect(404);
+        for (suffix, shape, methods) in [
+            ("", r"/(?P<id>[\d]+)", "GET, POST, PUT, PATCH, DELETE"),
+            ("/autosaves", r"/(?P<id>[\d]+)/autosaves", "GET, POST"),
+            ("/revisions", r"/(?P<parent>[\d]+)/revisions", "GET"),
+        ] {
+            let route = format!("{item}{suffix}");
+            let key = format!("{path}{shape}");
+            let untrusted = site.api(&guest, "OPTIONS", &route, Value::Null).await;
+            assert!(!untrusted.headers.contains_key("allow"));
+            let authorized = site.api(&admin, "OPTIONS", &route, Value::Null).await;
+            assert_eq!(authorized.expect(200).json(), index["routes"][key]);
+            assert_eq!(authorized.headers["allow"], methods);
+            assert_eq!(authorized.text().contains("allow_batch"), suffix.is_empty());
+        }
+        let saved = site
+            .api(
+                &admin,
+                "POST",
+                &format!("{item}/autosaves"),
+                json!({
+            "version":row["version"],"autosave_id":0,"title":"Work in progress"}),
+            )
+            .await
+            .expect(201)
+            .json();
+        let working = format!("{item}/autosaves/{}", saved["id"]);
+        assert_eq!(
+            site.api(&admin, "GET", &working, Value::Null)
+                .await
+                .expect(200)
+                .json()["title"]["raw"],
+            "Work in progress"
+        );
+        let edit=site.api(&admin,"PATCH",&item,json!({"version":row["version"],"autosave_id":saved["id"],"title":"Published edit"})).await.expect(200).json();
+        assert_eq!(edit["title"]["raw"], "Published edit");
+        let previous = site
+            .api(&admin, "GET", &format!("{item}/revisions"), Value::Null)
+            .await
+            .expect(200)
+            .json();
+        let restore = format!("{item}/revisions/{}/restore", previous[0]["id"]);
+        assert_eq!(
+            site.api(&admin, "OPTIONS", &restore, Value::Null)
+                .await
+                .expect(200)
+                .headers["allow"],
+            "POST"
+        );
+        assert_eq!(
+            site.api(&admin, "POST", &restore, json!({"version":edit["version"]}))
+                .await
+                .expect(200)
+                .json()["title"]["raw"],
+            "Editorial"
+        );
+        let wrong = site
+            .api(&admin, "OPTIONS", &format!("{item}/unrelated"), Value::Null)
+            .await;
+        assert_eq!(wrong.expect(200).json(), json!([]));
+        assert!(!wrong.headers.contains_key("allow"));
+        site.api(&admin, "DELETE", ep, Value::Null)
+            .await
+            .expect(404);
+    }
+}

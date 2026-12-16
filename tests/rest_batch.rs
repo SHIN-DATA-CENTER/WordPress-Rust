@@ -347,3 +347,89 @@ async fn output_cutoff_retains_last_committed_receipt_and_stops_before_the_next_
         version
     );
 }
+
+#[tokio::test]
+async fn native_editor_resource_batches_validate_taxonomies_roles_and_active_registrations() {
+    let site = Site::new(true);
+    let admin = site.admin().await;
+    let password = wordpress_rust::auth::random();
+    site.api(&admin,"POST","users",json!({"username":"writer","email":"writer@example.test","password":password,"roles":["contributor"]})).await.expect(201);
+    let writer = site.login("writer", &password).await;
+    wordpress_rust::extensions::install(
+        &site.db(),
+        include_bytes!("../docs/examples/library.json"),
+    )
+    .unwrap();
+    site.api(
+        &admin,
+        "POST",
+        "plugins/library",
+        json!({"status":"active"}),
+    )
+    .await
+    .expect(200);
+    let payload = json!({"validation":"require-all-validate","requests":[
+        {"path":"/wp/v2/blocks","body":{"title":"Reusable","status":"draft","content":"<!-- wp:paragraph --><p>Saved</p><!-- /wp:paragraph -->"}},
+        {"path":"/wp/v2/navigation","body":{"title":"Sections","status":"draft","content":"<!-- wp:home-link /-->"}},
+        {"path":"/wp/v2/genre","body":{"name":"Adventure"}},
+        {"path":"/wp/v2/book","body":{"title":"Mountain trails","status":"publish"}}
+    ]});
+    let denied = submit(&site, &writer, payload.clone())
+        .await
+        .expect(207)
+        .json();
+    assert_eq!(statuses(&denied), [403, 403, 403, 403]);
+    assert_eq!(
+        site.db()
+            .query_row("SELECT count(*) FROM wp_posts", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    let created = submit(&site, &admin, payload.clone())
+        .await
+        .expect(207)
+        .json();
+    assert_eq!(statuses(&created), [201, 201, 201, 201]);
+    let receipt = |i: usize| created["responses"][i]["body"]["id"].as_i64().unwrap();
+    let (block, nav, genre, book) = (receipt(0), receipt(1), receipt(2), receipt(3));
+    let edit = json!({"validation":"require-all-validate","requests":[
+        {"method":"PATCH","path":format!("/wp/v2/blocks/{block}"),"body":{"title":"Revised","version":1}},
+        {"method":"PUT","path":format!("/wp/v2/navigation/{nav}"),"body":{"title":"Sections 2","version":1}},
+        {"path":"/wp/v2/genre","body":{"name":"Hiking","parent":genre}},
+        {"method":"POST","path":format!("/wp/v2/book/{book}"),"body":{"genre":[genre],"version":1}}
+    ]});
+    let updated = submit(&site, &admin, edit).await.expect(207).json();
+    assert_eq!(statuses(&updated), [200, 200, 201, 200]);
+    assert_eq!(updated["responses"][2]["body"]["parent"], genre);
+    assert_eq!(updated["responses"][3]["body"]["genre"], json!([genre]));
+    let rejected=submit(&site,&admin,json!({"validation":"require-all-validate","requests":[
+        {"path":"/wp/v2/blocks","body":{"title":"Should not run"}},
+        {"path":"/wp/v2/book","body":{"title":"Bad assignment","genre":"one"}},
+        {"path":"/wp/v2/blocks","body":{"title":"No metadata","meta":{"wp_pattern_sync_status":"partial"}}},
+        {"path":"/wp/v2/media","body":{"title":"Individual uploads only"}},
+        {"method":"DELETE","path":format!("/wp/v2/genre/{genre}")}
+    ]})).await.expect(207).json();
+    assert_eq!(rejected["failed"], "validation");
+    assert_eq!(statuses(&rejected), [0, 400, 400, 400, 400]);
+    assert_eq!(
+        site.db()
+            .query_row(
+                "SELECT COUNT(*) FROM wp_posts WHERE post_type='wp_block'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        1
+    );
+    site.api(
+        &admin,
+        "POST",
+        "plugins/library",
+        json!({"status":"inactive"}),
+    )
+    .await
+    .expect(200);
+    let stale = submit(&site, &admin, payload).await.expect(207).json();
+    assert_eq!(stale["failed"], "validation");
+    assert_eq!(statuses(&stale), [0, 0, 400, 400]);
+}

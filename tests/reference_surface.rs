@@ -69,6 +69,9 @@ async fn editor_discovery_matches_all_shipped_block_metadata_not_a_render_score(
     assert!(seen.iter().copied().eq(origin.keys().map(String::as_str)));
     for required in [
         "core/query",
+        "core/query-title",
+        "core/post-excerpt",
+        "core/post-featured-image",
         "core/post-title",
         "core/post-content",
         "core/site-title",
@@ -114,6 +117,8 @@ async fn key_routes_discoverable_options_and_read_permissions_are_distinct() {
         "statuses",
         "taxonomies",
         "block-types",
+        "blocks",
+        "navigation",
     ] {
         let path = format!("/wp/v2/{key}");
         assert!(
@@ -147,6 +152,8 @@ async fn key_routes_discoverable_options_and_read_permissions_are_distinct() {
         "taxonomies",
         "search",
         "block-types",
+        "blocks",
+        "navigation",
     ] {
         let path = format!("/wp/v2/{key}");
         let options = s
@@ -165,13 +172,13 @@ async fn key_routes_discoverable_options_and_read_permissions_are_distinct() {
             "{key}"
         );
     }
-    for key in ["settings", "plugins", "block-types"] {
+    for key in ["settings", "plugins", "block-types", "blocks", "navigation"] {
         s.api(&g, "GET", key, Value::Null).await.expect(401);
         s.api(&a, "GET", key, Value::Null).await.expect(200);
     }
     println!(
         "{}",
         json!({"surface":"wp72/native-discovery","anonymous_patterns":public.len(),
-        "admin_patterns":authorized.len(),"controller_pairs_checked":13,"full_reference_route_equivalence_tested":false})
+        "admin_patterns":authorized.len(),"controller_pairs_checked":15,"full_reference_route_equivalence_tested":false})
     );
 }

@@ -39,7 +39,7 @@ impl TokenSink for Text {
     }
 }
 
-pub(super) fn excerpt(source: &str, length: usize, ja: bool) -> (String, bool) {
+pub(in crate::blocks) fn excerpt(source: &str, length: usize, ja: bool) -> (String, bool) {
     let html = posts::render(source);
     let input = BufferQueue::default();
     input.push_back(html.as_str().into());

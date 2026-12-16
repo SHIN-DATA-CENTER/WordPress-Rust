@@ -1,7 +1,10 @@
 //! Bounded WordPress /batch/v1 writes. Subrequests never originate an HTTP
 //! request or choose a new site, identity, credentials or method override.
 //! Validation is a preflight, NOT a transaction across the batch.
-use super::{post_routes::Resource, post_schema, transport};
+use super::{
+    post_routes::{self, Resource},
+    post_schema, term_routes, transport,
+};
 use crate::{
     data::{Data, positive},
     error::{Fault, Result},
@@ -42,7 +45,7 @@ fn unsupported() -> Fault {
     Fault(
         StatusCode::BAD_REQUEST,
         "rest_batch_not_allowed",
-        "Use local posts, pages, categories or tags writes in batches.".into(),
+        "Use batch-enabled local content or taxonomy writes.".into(),
     )
 }
 fn invalid() -> Fault {
@@ -104,6 +107,13 @@ fn post_data(c: &Ctx, kind: &str, item: bool, d: &Data) -> Result<()> {
         if matches!(key.as_str(), "password" | "id" | "meta") {
             return Err(unsupported());
         }
+        if c.registry.taxes(kind).any(|name| name == key) {
+            if !value.is_array() {
+                return Err(invalid());
+            }
+            d.ids(key)?;
+            continue;
+        }
         let attr = args.get(key).ok_or_else(unsupported)?;
         if let Some(choices) = attr["enum"].as_array()
             && !choices.contains(value)
@@ -140,11 +150,11 @@ fn post_data(c: &Ctx, kind: &str, item: bool, d: &Data) -> Result<()> {
     Ok(())
 }
 
-fn term_data(ep: &str, item: bool, d: &Data) -> Result<()> {
+fn term_data(hierarchical: bool, item: bool, d: &Data) -> Result<()> {
     for (key, value) in &d.0 {
         match key.as_str() {
             "name" | "description" | "slug" if value.is_string() => {}
-            "parent" if ep == "categories" && d.number(key, 0)? >= 0 => {}
+            "parent" if hierarchical && d.number(key, 0)? >= 0 => {}
             _ => return Err(invalid()),
         }
     }
@@ -157,14 +167,13 @@ fn term_data(ep: &str, item: bool, d: &Data) -> Result<()> {
     Ok(())
 }
 
-fn deletion(ep: &str, query: &mut Data, data: &Data) -> Result<()> {
+fn deletion(term: bool, query: &mut Data, data: &Data) -> Result<()> {
     for (k, v) in &data.0 {
         if query.has(k) {
             return Err(invalid());
         }
         query.set(k, v.clone());
     }
-    let term = matches!(ep, "categories" | "tags");
     if query
         .0
         .keys()
@@ -197,7 +206,9 @@ fn prepare(c: &Ctx, row: &Map<String, Value>) -> Result<Http> {
         .ok_or_else(unsupported)?
         .split('/');
     let ep = parts.next().unwrap_or_default();
-    if !matches!(ep, "posts" | "pages" | "categories" | "tags") {
+    let post = post_routes::kind(c, ep).filter(|k| *k != "attachment");
+    let taxonomy = term_routes::taxonomy(c, ep);
+    if post.is_some() == taxonomy.is_some() {
         return Err(unsupported());
     }
     let item = parts.next();
@@ -224,19 +235,15 @@ fn prepare(c: &Ctx, row: &Map<String, Value>) -> Result<Http> {
             .unwrap_or_default(),
     );
     if method == Method::DELETE {
-        deletion(ep, &mut q, &body)?;
+        deletion(taxonomy.is_some(), &mut q, &body)?;
     } else {
         if !q.0.is_empty() || body.0.is_empty() {
             return Err(invalid());
         }
-        match ep {
-            "posts" | "pages" => post_data(
-                c,
-                if ep == "posts" { "post" } else { "page" },
-                item.is_some(),
-                &body,
-            )?,
-            _ => term_data(ep, item.is_some(), &body)?,
+        if let Some(kind) = post {
+            post_data(c, kind, item.is_some(), &body)?;
+        } else if let Some(tax) = taxonomy {
+            term_data(c.registry.hierarchical(tax), item.is_some(), &body)?;
         }
     }
     Ok(Http {

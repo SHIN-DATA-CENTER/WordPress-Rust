@@ -4,6 +4,7 @@ mod archives;
 mod author;
 mod bindings;
 mod breadcrumbs;
+mod cards;
 pub(crate) mod controls;
 pub(crate) mod conversation;
 mod latest;
@@ -156,6 +157,7 @@ const DYNAMIC: &[&str] = &[
     "calendar",
     "latest-comments",
     "query",
+    "query-title",
     "post-template",
     "query-no-results",
     "query-total",
@@ -231,6 +233,7 @@ struct Renderer<'a, 'b> {
     shortcode_budget: usize,
     pages: query_loop::Request,
     reading: reading::Cache,
+    cards: cards::Cache,
     note_lists: std::collections::HashSet<i64>,
     forms: controls::Forms,
     comments: Option<conversation::Slots>,
@@ -250,6 +253,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
             shortcode_budget: crate::extensions::shortcode::LIMIT,
             pages: query_loop::Request::default(),
             reading: reading::Cache::default(),
+            cards: cards::Cache::default(),
             note_lists: std::collections::HashSet::new(),
             forms: controls::Forms::default(),
             comments: None,
@@ -396,6 +400,8 @@ impl<'a, 'b> Renderer<'a, 'b> {
     ) -> Result<()> {
         let c = self.c;
         let mut s = String::new();
+        let row =
+            rows.is_some() || self.inside_row || self.refs.first().is_some_and(|id| *id != p.id);
         match k {
             "accordion" => return self.accordion(a, inner, p, rows, depth),
             "tabs" => return self.tabs(a, inner, p, rows, depth),
@@ -463,16 +469,16 @@ impl<'a, 'b> Renderer<'a, 'b> {
                     p.link(c)?
                 };
                 let body = if yes(&a["isLink"]) || (site && a["isLink"].is_null()) {
-                    link(&url, &text)
+                    cards::title_link(&url, &text, a)
                 } else {
-                    esc(&text)
+                    latest::literal(&text)
                 };
-                s = format!("<{tag} class=\"wp-block-{k}\">{body}</{tag}>")
+                s = format!(
+                    "<{tag} class=\"wp-block-{k}{}\">{body}</{tag}>",
+                    author::align(a)
+                )
             }
             "post-time-to-read" => {
-                let row = rows.is_some()
-                    || self.inside_row
-                    || self.refs.first().is_some_and(|id| *id != p.id);
                 s = self.reading(p, a, row)?;
             }
             "breadcrumbs" => s = self.breadcrumbs(p, a)?,
@@ -543,8 +549,8 @@ impl<'a, 'b> Renderer<'a, 'b> {
                     s = conversation::heading(c, p, a)?;
                 }
             }
-            "post-featured-image" => s = media::featured(c, p.featured)?,
-            "post-excerpt" => s = p.summary(),
+            "post-featured-image" => s = self.featured_card(p, a, row)?,
+            "post-excerpt" => s = self.excerpt(p, a, row)?,
             "post-terms" if p.id > 0 => {
                 let tax = a["term"].as_str().unwrap_or("category");
                 if !matches!(tax, "post_tag" | "category")
@@ -555,9 +561,9 @@ impl<'a, 'b> Renderer<'a, 'b> {
                 let mut out = vec![];
                 for id in terms::relationships(c.db, p.id, tax)?.into_iter().take(100) {
                     let t = terms::get(c.db, tax, id)?;
-                    out.push(link(&t.archive_link(c), &t.name));
+                    out.push(cards::title_link(&t.archive_link(c), &t.name, &Value::Null));
                 }
-                s = out.join(&esc(a["separator"].as_str().unwrap_or(", ")))
+                s = cards::terms(a, &out, tax)
             }
             "post-content" if p.id > 0 && rows.is_some() && !self.inside_row => {
                 self.nested(p.id, &p.kind, p, depth, None)?;
@@ -565,7 +571,7 @@ impl<'a, 'b> Renderer<'a, 'b> {
             "post-comments-count" => {
                 s = crate::comments::approved_count(c.db, p.id)?.to_string();
             }
-            "read-more" => s = link(&p.link(c)?, a["content"].as_str().unwrap_or("Read more")),
+            "read-more" => s = cards::read_more(c, p, a)?,
             "page-list" => {
                 s = menus::pages::render(c, a, p.id, &mut self.operations)?;
             }
@@ -608,6 +614,9 @@ impl<'a, 'b> Renderer<'a, 'b> {
                     }
                     self.add("</ul>")?;
                 }
+            }
+            "query-title" => {
+                s = cards::query_title(c, rows.map_or(p.kind.as_str(), |q| q.post_type.as_str()), a)
             }
             "query-total" => {
                 if let Some(state) = rows {

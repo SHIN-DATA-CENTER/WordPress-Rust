@@ -179,6 +179,7 @@ pub(super) fn latest(c: &Ctx, kind: &str, a: &Value, limit: i64) -> Result<Vec<P
 
 pub(super) struct Loop {
     pub(super) items: Vec<Post>,
+    pub(super) post_type: String,
     current: i64,
     total: i64,
     start: i64,
@@ -198,6 +199,11 @@ impl Loop {
         let current = request.active.get(&page_key).copied().unwrap_or(1);
         let mut state = Self {
             items: Vec::new(),
+            post_type: if yes(&options["inherit"]) {
+                post.kind.clone()
+            } else {
+                kind.to_owned()
+            },
             current,
             total: 0,
             start: 0,
