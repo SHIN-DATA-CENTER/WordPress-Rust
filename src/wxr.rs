@@ -9,6 +9,7 @@ pub mod join;
 mod links;
 pub(crate) use links::Links as ImportedLinks;
 mod menus;
+mod visibility;
 use crate::{
     data::{date, esc, link, now, slug},
     db,
@@ -76,6 +77,7 @@ pub struct Report {
     pub images_created: usize,
     pub other_files_created: usize,
     pub pending_attachments: usize,
+    pub inherited_made_private: usize,
     pub protected_made_private: usize,
     pub unsupported_types_private: usize,
     pub design_records_private: usize,
@@ -1052,12 +1054,32 @@ pub(crate) fn import_with_links(
         if old == 0 || old > i64::MAX / 2 || !seen.insert(old) {
             return Err(Fault::bad("Missing, oversized or repeated WXR post ID."));
         }
+        visibility::validate(item)?;
         let count = state.report.created;
         state.item(item, old)?;
-        state.track_links(item, old)?;
         if count != state.report.created {
             pending.push(item)
         }
+    }
+    // Apply only to this transaction's new media and before indexing any
+    // links, featured images, or derived files. Preserve editorial decisions
+    // and the append-only import contract on retries.
+    let restricted = visibility::restricted(&state, channel)?;
+    for &item in &pending {
+        let old = integer(item, "post_id")?;
+        if restricted.contains(&old) {
+            let id = state
+                .mapped("post", &old.to_string())?
+                .ok_or_else(Fault::not_found)?;
+            state.report.inherited_made_private += state.db.execute(
+                "UPDATE wp_posts SET post_status='private'
+                   WHERE ID=? AND post_type='attachment' AND post_status='inherit'",
+                [id],
+            )?;
+        }
+    }
+    for item in children(channel, None, "item") {
+        state.track_links(item, integer(item, "post_id")?)?;
     }
     for &item in &pending {
         state.reconcile(item)?

@@ -66,6 +66,26 @@ Query Loop block remapping covers author IDs (including comma-separated lists), 
 
 [Classic menu import](CLASSIC-MENUS.md) creates review-only private navigation snapshots in addition to preserving source rows. It never selects a new live header. Avatar block `userId` fields follow remapped authors; missing explicit references do not fall back to the administrator.
 
+### Inherited attachment visibility
+
+WXR, bundles and SQL imports share the same rule. When supported bytes exist,
+detached (`post_parent=0`) files marked `inherit` can be public. For a nonzero
+parent, the current source batch must show a published, unprotected post, page
+or registered public type, and the mapped local parent must still be public,
+unprotected and of the same type. Item order and local ID collisions do not
+change this decision. This is deliberately stricter than the
+[upstream missing-parent fallback](https://developer.wordpress.org/reference/functions/get_post_status/).
+Use [split-WXR assembly](#split-wxr-exports) first if the parent is in another part.
+
+`inherited_made_private` counts newly decoded or copied files held **with**
+their bytes and derivatives for review. This is distinct from
+`pending_attachments` without local bytes. It does not change prior imports.
+The importer won't make held files public featured images or replace their
+source URLs with public local URLs. Manually review old external URLs before
+cutover. Use [audit-import](IMPORT-AUDIT.md) and review the Media Library;
+a later editorial approval is not undone by a retry. This is a transfer
+policy, not ongoing propagation of changes in a parent's status.
+
 ## Admin Tools: browser import and export
 
 These PHP-free screens mirror the workflow of WordPress's [Tools > Import](https://wordpress.org/documentation/article/tools-import-screen/) and [Tools > Export](https://wordpress.org/documentation/article/tools-export-screen/). The WXR importer is built in. No importer plugin, shell command, remote fetch or source database access is involved.

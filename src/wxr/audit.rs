@@ -256,10 +256,20 @@ fn check_replies(
     Ok(())
 }
 
-fn check_item(state: &mut Import<'_>, out: &mut Checks, item: Element, id: i64) -> Result<()> {
+fn check_item(
+    state: &mut Import<'_>,
+    out: &mut Checks,
+    item: Element,
+    id: i64,
+    inherited_private: bool,
+) -> Result<()> {
     let kind = field(item, "post_type");
     let source_status = field(item, "status");
-    let status = expected_status(state, item, &kind, &source_status);
+    let status = if inherited_private {
+        "private"
+    } else {
+        expected_status(state, item, &kind, &source_status)
+    };
     let post = crate::posts::by_id(state.db, id)?;
     let d = &mut out.differences;
     out.checked_items += 1;
@@ -431,16 +441,8 @@ fn inspect(
     };
     catalog::definitions(&mut state, root, &mut out)?;
     for item in children(root, None, "item") {
-        for key in [
-            "post_id",
-            "post_parent",
-            "post_type",
-            "post_password",
-            "status",
-            "post_name",
-            "post_date",
-            "post_date_gmt",
-        ] {
+        super::visibility::validate(item)?;
+        for key in ["post_name", "post_date", "post_date_gmt"] {
             if children(item, Some(WP), key).count() > 1 {
                 return Err(Fault::bad("Ambiguous source item."));
             }
@@ -470,8 +472,10 @@ fn inspect(
     }
     let mut replies = HashSet::new();
     let mut reply_targets = HashSet::new();
+    let restricted = super::visibility::restricted(&state, root)?;
     for (item, id) in records {
-        check_item(&mut state, &mut out, item, id)?;
+        let inherited_private = restricted.contains(&integer(item, "post_id")?);
+        check_item(&mut state, &mut out, item, id, inherited_private)?;
         check_replies(
             &mut state,
             item,

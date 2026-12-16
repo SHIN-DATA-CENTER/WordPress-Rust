@@ -1,0 +1,303 @@
+//! Paired source formats, remapped parents, and decoded image bytes. No live data.
+use super::{BASE, Site, Value, fs, run};
+use rusqlite::Connection;
+use std::fmt::Write as _;
+
+const SOURCE: &str = "https://canary.example.test";
+const DATE: &str = "2026-04-01 07:30:20";
+const MEDIA: [(i64, i64, bool); 4] = [
+    (21, 1, false), // password-protected
+    (22, 2, true),  // published
+    (23, 3, false), // draft
+    (24, 0, true),  // detached
+];
+
+fn colour(id: i64) -> image::Rgb<u8> {
+    image::Rgb([(id * 7) as u8, 50, 30])
+}
+
+fn write_sources(site: &Site) -> (String, String) {
+    let mut wxr = format!(
+        r#"<rss xmlns:wp="http://wordpress.org/export/1.2/" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+        <wp:wxr_version>1.2</wp:wxr_version><wp:base_blog_url>{SOURCE}</wp:base_blog_url>"#
+    );
+    let mut sql =
+        format!("INSERT INTO wp_options(option_name,option_value) VALUES('home','{SOURCE}');");
+    // WXR children precede their parents. The SQL projection orders by source ID.
+    for (id, parent, _) in MEDIA
+        .into_iter()
+        .chain([(1, 0, false), (2, 0, true), (3, 0, false)])
+    {
+        let mut tags = String::new();
+        let mut body = String::new();
+        let mut metadata = None;
+        let (kind, status, password) = if id >= 21 {
+            let path = format!("2026/{:02}/cover.png", id - 20);
+            let dest = site.temp.path().join("uploads").join(&path);
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            image::RgbImage::from_pixel(400, 240, colour(id))
+                .save(&dest)
+                .unwrap();
+            write!(
+                tags,
+                "<wp:attachment_url>{SOURCE}/wp-content/uploads/{path}</wp:attachment_url>"
+            )
+            .unwrap();
+            metadata = Some(("_wp_attached_file", path));
+            ("attachment", "inherit", "")
+        } else {
+            if id == 2 {
+                body = format!(r#"<img src="{SOURCE}/wp-content/uploads/2026/02/cover.png">"#);
+                metadata = Some(("_thumbnail_id", "22".to_owned()));
+            }
+            (
+                "page",
+                if id == 3 { "draft" } else { "publish" },
+                if id == 1 { "CanarySecret" } else { "" },
+            )
+        };
+        if let Some((k, v)) = metadata {
+            write!(tags, "<wp:postmeta><wp:meta_key>{k}</wp:meta_key><wp:meta_value>{v}</wp:meta_value></wp:postmeta>").unwrap();
+            writeln!(
+                sql,
+                "INSERT INTO wp_postmeta(post_id,meta_key,meta_value) VALUES({id},'{k}','{v}');"
+            )
+            .unwrap();
+        }
+        write!(wxr, r#"<item><title>Row {id}</title><wp:post_name>row-{id}</wp:post_name><wp:post_type>{kind}</wp:post_type>
+            <wp:post_date_gmt>{DATE}</wp:post_date_gmt><wp:post_id>{id}</wp:post_id><wp:post_parent>{parent}</wp:post_parent>
+            <wp:status>{status}</wp:status><wp:post_password>{password}</wp:post_password>
+            <content:encoded><![CDATA[{body}]]></content:encoded>{tags}</item>"#).unwrap();
+        writeln!(sql, "INSERT INTO wp_posts(ID,post_type,post_name,post_title,post_content,post_status,post_password,post_parent,post_date_gmt)
+            VALUES({id},'{kind}','row-{id}','Row {id}','{body}','{status}','{password}',{parent},'{DATE}');").unwrap();
+    }
+    wxr.push_str("</channel></rss>");
+    (wxr, sql)
+}
+
+fn local(db: &Connection, external: i64) -> i64 {
+    if external == 0 {
+        return 0;
+    }
+    db.query_row(
+        "SELECT local_id FROM wxr_objects WHERE source=? AND kind='post' AND external_id=?",
+        [SOURCE, &external.to_string()],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+fn stats(result: &Value) -> &Value {
+    result.get("content").unwrap_or(result)
+}
+
+async fn verify_import(mysql: bool) {
+    let site = Site::new(false);
+    let (xml, sql) = write_sources(&site);
+    let (command, format, name, content) = if mysql {
+        ("import-mysql", "mysql", "input.sql", sql)
+    } else {
+        ("import", "wxr", "input.xml", xml)
+    };
+    fs::write(site.temp.path().join(name), content).unwrap();
+    let db = site.db();
+    let import = [command, name, "--uploads", "uploads", "--dry-run"];
+    let preview = run(&site, &import, true);
+    let count = || {
+        db.query_row("SELECT COUNT(*) FROM media", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    assert_eq!(count(), 0);
+    let actual = run(&site, &import[..4], true);
+    assert_eq!(count(), 4);
+    assert_ne!(local(&db, 1), 1);
+    for (old, parent, public) in MEDIA {
+        let id = local(&db, old);
+        let (status, p): (String, i64) = db
+            .query_row(
+                "SELECT post_status,post_parent FROM wp_posts WHERE ID=?",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(p, local(&db, parent));
+        assert_eq!(
+            status,
+            if public { "inherit" } else { "private" },
+            "attachment {old}"
+        );
+        let files = db
+            .prepare(
+                "SELECT filename,bytes FROM media WHERE attachment=?1
+             UNION ALL SELECT filename,bytes FROM media_sizes WHERE attachment=?1",
+            )
+            .unwrap()
+            .query_map([id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(files.len() >= 3);
+        for (filename, bytes) in files {
+            let decoded = image::load_from_memory(&bytes).unwrap().to_rgb8();
+            assert_eq!(decoded.get_pixel(0, 0), &colour(old));
+            let path = format!("/wp-content/uploads/{filename}");
+            let response = site.visit(&path).await;
+            if public {
+                response.expect(200);
+                assert_eq!(response.bytes, bytes);
+            } else {
+                response.expect(404);
+            }
+        }
+        site.visit(&format!("/wp-json/wp/v2/media/{id}"))
+            .await
+            .expect(if public { 200 } else { 404 });
+    }
+    let (body, thumb): (String, i64) = db
+        .query_row(
+            "SELECT post_content,featured_media FROM wp_posts WHERE ID=?",
+            [local(&db, 2)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(thumb, local(&db, 22));
+    assert!(body.contains(&format!("{BASE}/wp-content/uploads/")));
+    for result in [&preview, &actual] {
+        let s = stats(result);
+        assert_eq!(s["images_created"], 4);
+        assert_eq!(s["pending_attachments"], 0);
+        assert_eq!(s["inherited_made_private"], 2);
+    }
+    let audit = [
+        "audit-import",
+        format,
+        name,
+        "--uploads",
+        "uploads",
+        "--strict",
+    ];
+    let review = run(&site, &audit, true);
+    assert_eq!(review["checks"]["checked_originals"], 4);
+    assert_eq!(review["checks"]["policy_private"], 3);
+    assert_eq!(review["needs_review"], false);
+    // An explicit post-import approval must be reported, never undone on retries.
+    db.execute(
+        "UPDATE wp_posts SET post_status='inherit' WHERE ID=?",
+        [local(&db, 21)],
+    )
+    .unwrap();
+    let repeat = run(&site, &import[..4], true);
+    assert_eq!(stats(&repeat)["skipped_existing"], 7);
+    assert_eq!(stats(&repeat)["inherited_made_private"], 0);
+    assert_eq!(count(), 4);
+    let drift = run(&site, &audit, false);
+    assert_eq!(drift["checks"]["differences"]["now_public"], 1);
+}
+
+#[tokio::test]
+async fn wxr_resolves_forward_inherited_visibility_and_audits_images() {
+    verify_import(false).await;
+}
+
+#[tokio::test]
+async fn mysql_resolves_inherited_visibility_and_audits_images() {
+    verify_import(true).await;
+}
+
+#[test]
+fn attachment_import_requires_current_proof_at_both_ends_without_following_raw_ids() {
+    let site = Site::new(false);
+    let db = site.db();
+    let (xml, _) = write_sources(&site);
+    let source = site.temp.path().join("rows.xml");
+    let args = ["import", "rows.xml", "--uploads", "uploads"];
+    let header = xml.split_once("<item>").unwrap().0;
+    let parent = xml
+        .split("<item>")
+        .find(|item| item.starts_with("<title>Row 2</title>"))
+        .unwrap();
+    fs::write(&source, format!("{header}<item>{parent}</channel></rss>")).unwrap();
+    run(&site, &args, true);
+    db.execute(
+        "INSERT INTO post_passwords(post_id,password_hash) VALUES(?,'placeholder')",
+        [local(&db, 2)],
+    )
+    .unwrap();
+    // The incoming file still says the parent is published. The destination
+    // owner has since protected it. Another file refers to an absent parent.
+    let xml = xml.replacen(
+        "<wp:post_parent>0</wp:post_parent>",
+        "<wp:post_parent>912</wp:post_parent>",
+        1,
+    );
+    fs::write(&source, xml).unwrap();
+    let outcome = run(&site, &args, true);
+    assert_eq!(outcome["missing_parents"], 1);
+    assert_eq!(outcome["inherited_made_private"], 4);
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM wp_posts WHERE post_type='attachment' AND post_status='private'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        4
+    );
+}
+
+#[test]
+fn hidden_files_do_not_become_featured_media_or_url_targets_and_ambiguous_input_rolls_back() {
+    let site = Site::new(true);
+    let db = site.db();
+    let (xml, _) = write_sources(&site);
+    let source = site.temp.path().join("rows.xml");
+    let args = ["import", "rows.xml", "--uploads", "uploads"];
+    let ambiguous = xml.replacen(
+        "<wp:post_parent>1</wp:post_parent>",
+        "<wp:post_parent>0</wp:post_parent><wp:post_parent>1</wp:post_parent>",
+        1,
+    );
+    fs::write(&source, ambiguous).unwrap();
+    run(&site, &args, false);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM wp_posts", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    let xml = xml
+        .replace(
+            "<wp:meta_value>22</wp:meta_value>",
+            "<wp:meta_value>21</wp:meta_value>",
+        )
+        .replace(
+            r#"src="https://canary.example.test/wp-content/uploads/2026/02/cover.png"#,
+            r#"src="https://canary.example.test/wp-content/uploads/2026/01/cover.png"#,
+        );
+    fs::write(&source, xml).unwrap();
+    let report = run(&site, &args, true);
+    assert_eq!(report["missing_featured_images"], 1);
+    let (body, thumb): (String, i64) = db
+        .query_row(
+            "SELECT post_content,featured_media FROM wp_posts WHERE ID=?",
+            [local(&db, 2)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(thumb, 0);
+    assert!(body.contains(&format!("{SOURCE}/wp-content/uploads/2026/01/cover.png")));
+    let audit = run(
+        &site,
+        &[
+            "audit-import",
+            "wxr",
+            "rows.xml",
+            "--uploads",
+            "uploads",
+            "--strict",
+        ],
+        false,
+    );
+    assert_eq!(audit["checks"]["differences"]["featured_image_changes"], 1);
+}

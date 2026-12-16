@@ -48,6 +48,12 @@ Use `--settings` for SQL only when the matching import used the same flag. It co
 
 ## Compare original uploads
 
+[Inherited attachments](MIGRATION.md#inherited-attachment-visibility) are
+compared against the source and mapped destination parent. `policy_private`
+includes media held for review. If a held file has since become public,
+`now_public` and `status_changes` require review, including intentional releases.
+This check never changes visibility or regenerates missing bytes.
+
 Pass `--uploads DIR` to either input format. DIR must point to the same trusted tree used for import; the relative filenames come only from `_wp_attached_file`. No remote links are requested. Use a direct local path, without links or reparse points. Limit each run to 512 attachments, 10 MiB per original and 64 MiB in total.
 
 This optional pass decodes recognized images, applies the current orientation and size policy, and re-encodes in memory, just as a fresh import would. The stored original is compared by type, dimensions and bytes, **not** filename. Derivatives are compared by registered size key, dimensions and bytes. A source matching the currently selected square site icon also checks its four expected icon renditions. Old generated icon renditions left on an unselected image appear as extra sizes and need review. Other supported media compare as exact original bytes. Missing source files, unsupported originals, original byte drift, missing/changed derivative rows and extra sizes are separate differences. A changed local size policy or encoder, an edited asset or sizes regenerated from an already re-encoded original can all cause legitimate drift. The command does not rewrite anything.

@@ -1,3 +1,5 @@
+#[path = "import_audit/attachments.rs"]
+mod attachments;
 mod common;
 use common::{BASE, Site};
 use serde_json::Value;
