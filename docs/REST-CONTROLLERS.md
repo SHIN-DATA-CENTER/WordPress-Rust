@@ -1,6 +1,6 @@
 # WordPress 7.2 REST controller probes
 
-**43 of 48 selected controller probes** have a local read path. This is **not** a percentage of WordPress, the REST API, or a compatibility score. It counts exactly one deliberately limited probe per matching controller source file. A collection read can pass with no rows; it says nothing about writes, secondary routes, schema equality or the behavior of third-party software.
+**44 of 48 selected controller probes** have a local read path. This is **not** a percentage of WordPress, the REST API, or a compatibility score. It counts exactly one deliberately limited probe per matching controller source file. A collection read can pass with no rows; it says nothing about writes, secondary routes, schema equality or the behavior of third-party software.
 
 The denominator is the set of `class-wp-rest-*-controller.php` files directly in the [pinned endpoint directory](../wp-includes/rest-api/endpoints/). This includes inherited and conditional controllers, and excludes the base class, unrepresented providers, other directories, theme or plugin registrations, native extensions, and additional routes for the same controller. The [registration code](../wp-includes/rest-api.php) and the pinned controllers are references, **not executed**. Some controllers share route shapes. A route in the PHP source is not evidence it is enabled on every installation.
 
@@ -53,7 +53,7 @@ For **gap** rows the test checks the selected path family is not advertised by t
 | `templates` | `wp/v2/templates` | 401 | `list` |
 | `terms` | `wp/v2/categories` | 200 | `list` |
 | `themes` | `wp/v2/themes` | 401 | `list` |
-| `url-details` | `wp-block-editor/v1/url-details` | gap | No arbitrary remote URL previews |
+| `url-details` | `wp-block-editor/v1/url-details?url=http%3A%2F%2F127.0.0.1%3A8787%2F%3Fp%3D{post}` | 401 | `title` |
 | `users` | `wp/v2/users` | 200 | `list` |
 | `view-config` | `wp/v2/view-config?kind=postType&name=page` | 401 | `default_view` |
 | `widget-types` | `wp/v2/widget-types` | 401 | `list` |

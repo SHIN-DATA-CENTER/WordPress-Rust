@@ -57,7 +57,7 @@ fn invalid() -> Fault {
 }
 /// Parse an absolute URL with the exact configured origin and site prefix.
 /// Do not traverse subsites, old-path redirects, archives or external URLs.
-fn locate(c: &Ctx, raw: &str) -> Result<Option<Post>> {
+pub(crate) fn locate(c: &Ctx, raw: &str) -> Result<Option<Post>> {
     if raw.len() > 4096 || raw.contains('\\') || raw.chars().any(char::is_control) {
         return Ok(None);
     }
