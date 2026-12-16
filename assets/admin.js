@@ -2335,7 +2335,12 @@
         <p>${e(t('Review before publishing. Entries not in the file and private copies stay untouched.'))}</p>
         ${button('review',t('Review changes'))}
         <div data-review aria-live="polite"></div>
-        <button type="button" data-action="apply" disabled>${e(t('Publish reviewed changes'))}</button></section>`;
+        <button type="button" data-action="apply" disabled>${e(t('Publish reviewed changes'))}</button></section>
+        <section class="card">
+        <h2>${e(t('WordPress block theme'))}</h2>
+        <p>${e(t('This ZIP is a starting point, not a backup. It includes published layouts and global styles but not theme CSS, scripts, media or widgets. Review the text and wpr-export.json before sharing.'))}</p>
+        ${button('block-zip',t('Download block theme ZIP'))}
+        <p data-zip-info role="status"></p></section>`;
     const input=panel.querySelector('[data-design-source]');
     const report=panel.querySelector('[data-review]');
     const publish=panel.querySelector('[data-action="apply"]');
@@ -2344,6 +2349,32 @@
     function clear(){
       reviewed=null;report.innerHTML='';publish.disabled=true;
     }
+    function download(blob,name){
+      const href=URL.createObjectURL(blob);
+      const anchor=document.createElement('a');
+      anchor.href=href;anchor.download=name;
+      try{anchor.click();}finally{setTimeout(()=>URL.revokeObjectURL(href),30000);}
+    }
+    async function blockTheme(){
+      const status=panel.querySelector('[data-zip-info]');
+      status.textContent='';
+      try{
+        const response=await fetch(root+'/wp-json/wp-block-editor/v1/export',{
+          method:'GET',headers:{'X-WP-Nonce':nonce},credentials:'same-origin',redirect:'error',cache:'no-store'
+        });
+        const size=Number(response.headers.get('content-length'));
+        if(!response.ok||response.headers.get('content-type')!=='application/zip'||
+          !Number.isSafeInteger(size)||size<22||size>4*1024*1024)throw new Error();
+        const blob=await response.blob();
+        if(blob.size!==size||await blob.slice(0,4).text()!=='PK\x03\x04')throw new Error();
+        const filename=/^attachment; filename=(wpr-[a-z][a-z0-9-]{0,47}\.zip)$/
+          .exec(response.headers.get('content-disposition')||'')?.[1]||'wpr-block-theme.zip';
+        download(blob,filename);
+        status.textContent=t('Download started. Review the ZIP before use.');
+      }catch{
+        show(t('The theme ZIP could not be downloaded. Check the active theme and published layouts.'),true,lang);
+      }
+    }
     input.onchange=clear;
     panel.onclick=ev=>act(async()=>{
       const action=ev.target.closest('button[data-action]')?.dataset.action;
@@ -2351,13 +2382,11 @@
       const file=input.files[0];
       busy=true;
       try{
+        if(action==='block-zip'){await blockTheme();return;}
         if(action==='download'){
           const info=await get(route);
           if(!info.count){summary.textContent=t('No published overrides to export.');return;}
-          const href=URL.createObjectURL(new Blob([info.file],{type:'application/json'}));
-          const anchor=document.createElement('a');
-          anchor.href=href;anchor.download=info.theme+'.wpr-design.json';
-          try{anchor.click();}finally{setTimeout(()=>URL.revokeObjectURL(href),30000);}
+          download(new Blob([info.file],{type:'application/json'}),info.theme+'.wpr-design.json');
           summary.textContent=info.theme+' · '+info.revision+' · SHA-256 '+info.file_sha256;
           return;
         }

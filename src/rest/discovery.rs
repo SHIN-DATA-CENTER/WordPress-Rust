@@ -36,7 +36,8 @@ fn namespace(c: &Ctx, ns: &str, help: bool) -> Result<Value> {
         EMBED => json!({(oembed::PATH):oembed::describe()}),
         BLOCK_EDITOR => {
             json!({(super::navigation_fallback::PATH):super::navigation_fallback::describe(help),
-                (super::url_details::PATH):super::url_details::describe(help)})
+                (super::url_details::PATH):super::url_details::describe(help),
+                (super::theme_export::PATH):super::theme_export::describe()})
         }
         _ => return Err(Fault::not_found()),
     };
@@ -73,6 +74,7 @@ fn root(c: &Ctx, r: &Http, help: bool) -> Result<Value> {
         routes[oembed::PATH] = oembed::describe();
         routes[super::navigation_fallback::PATH] = super::navigation_fallback::describe(help);
         routes[super::url_details::PATH] = super::url_details::describe(help);
+        routes[super::theme_export::PATH] = super::theme_export::describe();
         abilities::register(&mut routes, help);
         diagnostics::register(&mut routes, help);
         info["routes"] = routes;

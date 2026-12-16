@@ -136,6 +136,15 @@ fn model(change: &Change) -> Result<Value> {
     validate(&value, "")?;
     Ok(value)
 }
+pub(crate) fn for_export(c: &Ctx, theme: &str) -> Result<Value> {
+    let change = layouts::selected(c.db, theme, KEY)?;
+    let v = model(&change)?;
+    check(&v)?;
+    if !v["styles"].is_object() || !v["settings"].is_object() {
+        return Err(Fault::conflict("Incomplete global styles."));
+    }
+    Ok(v)
+}
 fn merge(current: &mut Value, changes: &Value, level: usize) -> Result<()> {
     if level > 6 {
         return Err(Fault::bad("Style nesting limit exceeded."));

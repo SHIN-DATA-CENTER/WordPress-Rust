@@ -19,7 +19,7 @@ export async function withLoopback(binary,cwd,env,inspect) {
     const first=(await lines[Symbol.asyncIterator]().next()).value||'';
     const match=first.match(/^Listening on http:\/\/127\.0\.0\.1:(\d+);/);
     assert.ok(match,'server did not announce a loopback port');
-    async function send(path,expected=200,{cookie,nonce,body}={}){
+    async function send(path,expected=200,{cookie,nonce,body,archive=false}={}){
       assert.ok(path.startsWith('/')&&!path.startsWith('//'));
       const headers={host:new URL(env.WP_ORIGIN).host};
       if(cookie)headers.cookie=cookie;
@@ -35,6 +35,17 @@ export async function withLoopback(binary,cwd,env,inspect) {
         req.on('error',fail);
         req.end(body?JSON.stringify(body):undefined);
       });
+      if(archive){
+        const chunks=[];
+        let size=0;
+        for await(const chunk of res){
+          size+=chunk.length;
+          assert.ok(size<=4*1024*1024);
+          chunks.push(chunk);
+        }
+        assert.equal(res.statusCode,expected,path+' returned '+res.statusCode);
+        return {bytes:Buffer.concat(chunks),headers:res.headers};
+      }
       let text='';
       res.setEncoding('utf8');
       for await(const chunk of res)text+=chunk;
@@ -47,10 +58,12 @@ export async function withLoopback(binary,cwd,env,inspect) {
       const cookie=result.headers['set-cookie'][0].split(';')[0];
       const {text:nonce}=await send('/wp-admin/admin-ajax.php?action=rest-nonce',200,{cookie});
       assert.equal(nonce.length,64);
-      return async(route,body,expected=200)=>{
+      const api=async(route,body,expected=200)=>{
         const {text}=await send('/wp-json/wp/v2/'+route,expected,{cookie,nonce,body});
         return JSON.parse(text);
       };
+      api.themeArchive=()=>send('/wp-json/wp-block-editor/v1/export',200,{cookie,nonce,archive:true});
+      return api;
     };
     return await inspect(anonymous,login);
   }finally{

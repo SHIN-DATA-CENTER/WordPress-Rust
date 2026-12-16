@@ -1,10 +1,10 @@
 # WordPress 7.2 REST controller probes
 
-**45 of 48 selected controller probes** have a local read path. This is **not** a percentage of WordPress, the REST API, or a compatibility score. It counts exactly one deliberately limited probe per matching controller source file. A collection read can pass with no rows; it says nothing about writes, secondary routes, schema equality or the behavior of third-party software.
+**46 of 48 selected controller probes** have a local read path. This is **not** a percentage of WordPress, the REST API, or a compatibility score. It counts exactly one deliberately limited probe per matching controller source file. A collection read can pass with no rows; it says nothing about writes, secondary routes, schema equality or the behavior of third-party software.
 
 The denominator is the set of `class-wp-rest-*-controller.php` files directly in the [pinned endpoint directory](../wp-includes/rest-api/endpoints/). This includes inherited and conditional controllers, and excludes the base class, unrepresented providers, other directories, theme or plugin registrations, native extensions, and additional routes for the same controller. The [registration code](../wp-includes/rest-api.php) and the pinned controllers are references, **not executed**. Some controllers share route shapes. A route in the PHP source is not evidence it is enabled on every installation.
 
-Run `cargo test --locked --test rest_controller_matrix -- --nocapture`. The test parses the table below, compares the file set exactly, provisions an isolated site, a published post, a published navigation menu and a local font with one face, and calls the Rust HTTP router with an interactive administrator session and anonymously. Positive rows require a local OPTIONS descriptor advertising GET, administrator GET 200, HEAD with matching status and no body, the listed top-level shape and the indicated anonymous GET/HEAD status. `list` means a JSON array. Other checks name a required object field. `{post}`, `{style}` and `{font}` are fixture IDs; the double slash in template IDs is significant. Paths are relative to `/wp-json/`.
+Run `cargo test --locked --test rest_controller_matrix -- --nocapture`. The test parses the table below, compares the file set exactly, provisions an isolated site, a published post, a published navigation menu and a local font with one face, and calls the Rust HTTP router with an interactive administrator session and anonymously. Positive rows require a local OPTIONS descriptor advertising GET, administrator GET 200, HEAD with matching status and no body, the listed top-level shape and the indicated anonymous GET/HEAD status. `list` means a JSON array. `zip` means an application/zip response with a ZIP file signature. Other checks name a required object field. `{post}`, `{style}` and `{font}` are fixture IDs; the double slash in template IDs is significant. Paths are relative to `/wp-json/`.
 
 For **gap** rows the test checks the selected path family is not advertised by the local administrator index. It does not send a network request, attempt a remote fetch, install anything or call an action. The example path is a pointer to the missing resource, not always a complete request. Native plugins are not PHP plugins. The design API, menus, widget areas and block renderer have narrower behavior than their namesakes; see [the client notes](REST.md) and [core acceptance gates](CORE-ACCEPTANCE.md).
 
@@ -23,7 +23,7 @@ For **gap** rows the test checks the selected path family is not advertised by t
 | `block-types` | `wp/v2/block-types/core/site-title` | 401 | `name` |
 | `blocks` | `wp/v2/blocks` | 401 | `list` |
 | `comments` | `wp/v2/comments` | 200 | `list` |
-| `edit-site-export` | `wp-block-editor/v1/export` | gap | Native design transfer is not a WordPress ZIP |
+| `edit-site-export` | `wp-block-editor/v1/export` | 401 | `zip` |
 | `entity-actions` | `wp/v2/entity-actions?kind=postType&name=page` | 401 | `actions` |
 | `entity-fields` | `wp/v2/entity-fields?kind=postType&name=page` | 401 | `fields` |
 | `font-collections` | `wp/v2/font-collections/bundled` | 401 | `font_families` |

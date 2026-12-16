@@ -171,6 +171,21 @@ async fn measured_reads_have_an_explicit_source_denominator_and_no_silent_omissi
             if code != 200 {
                 continue;
             }
+            if *shape == "zip" {
+                if response
+                    .headers
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok())
+                    != Some("application/zip")
+                    || !response.bytes.starts_with(b"PK\x03\x04")
+                    || response.headers.get("content-length") != head.headers.get("content-length")
+                {
+                    errors.push(format!(
+                        "{controller}: expected a ZIP file and matching HEAD metadata"
+                    ));
+                }
+                continue;
+            }
             let value = response.json();
             let valid = if *shape == "list" {
                 value.is_array()

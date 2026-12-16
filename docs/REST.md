@@ -116,6 +116,10 @@ Search matches the qualified name, English label or keywords, e.g. `/wp-json/wp/
 
 `GET /wp-json/wp-block-editor/v1/url-details?url=...` follows the [7.2 URL details schema](../wp-includes/rest-api/endpoints/class-wp-rest-url-details-controller.php) for **local** published posts and pages. Use an absolute, URL-encoded canonical link or numeric post/page URL from the current site. A contributor or above receives `title`, a bounded text-only excerpt or summary as `description`, and the current public site icon and featured image URLs as `icon` and `image` (empty when unavailable). The endpoint reads one database snapshot, without DNS, redirects, HTTP, scraping or a persistent metadata cache. Unlike remote head parsing in PHP, this reflects local content, not arbitrary SEO plugin overrides. The same source restrictions as local oEmbed apply even to administrators; hidden, locked and other-site records return 404. Run `cargo test --locked --test rest_url_details --test oembed`.
 
+## Block theme download
+
+The [7.2 edit-site export route](../wp-includes/rest-api/endpoints/class-wp-rest-edit-site-export-controller.php) is available as `GET /wp-json/wp-block-editor/v1/export`. Administrators receive a private `application/zip` attachment containing a [limited portable block theme](SITE-EDITOR.md#download-a-block-theme-zip), not native package source. Anonymous and other accounts get `rest_cannot_export_templates` (401 and 403 respectively). There is no ZIP import route. Use the separate native design JSON for override transfers.
+
 ## Navigation fallback
 
 `GET /wp-json/wp-block-editor/v1/navigation-fallback` follows the [pinned controller](../wp-includes/rest-api/endpoints/class-wp-rest-navigation-fallback-controller.php): Editor or Administrator only, returns the `id` of an existing published `wp_navigation` menu plus an embeddable `self` link to the same site. It uses [publication date descending](https://developer.wordpress.org/reference/classes/wp_navigation_fallback/get_fallback/), breaking ties by descending ID. It is not the header selector. Draft, trashed, private and password-protected records cannot win. `_embed=self` expands only a brief representation. `_fields=id` omits the link.
@@ -162,7 +166,7 @@ See [Term collections](REST-TERMS.md) for taxonomy-specific visibility, direct a
 
 ## Site design discovery
 
-The admin-only native [design transfer](SITE-EDITOR.md#transfer-design) resource `/wp/v2/site-design-imports/transfer` supports GET, POST and a matching OPTIONS descriptor. It does not implement the WordPress ZIP endpoint.
+The admin-only native [design transfer](SITE-EDITOR.md#transfer-design) resource `/wp/v2/site-design-imports/transfer` supports GET, POST and a matching OPTIONS descriptor. This JSON API is intentionally separate from the [block theme ZIP](#block-theme-download).
 
 This is an administrator-only subset of the pinned [template controller](../wp-includes/rest-api/endpoints/class-wp-rest-templates-controller.php), [template revisions](../wp-includes/rest-api/endpoints/class-wp-rest-template-revisions-controller.php), [template autosaves](../wp-includes/rest-api/endpoints/class-wp-rest-template-autosaves-controller.php), [global styles](../wp-includes/rest-api/endpoints/class-wp-rest-global-styles-controller.php) and [style revisions](../wp-includes/rest-api/endpoints/class-wp-rest-global-styles-revisions-controller.php).
 

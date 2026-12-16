@@ -6,6 +6,7 @@ pub(crate) mod generated;
 mod history;
 pub(crate) mod images;
 pub(crate) mod listing;
+pub(crate) mod portable;
 mod review;
 pub(crate) use history::{checked_rollback, history};
 pub(crate) mod starters;

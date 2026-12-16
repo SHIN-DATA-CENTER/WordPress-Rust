@@ -1442,6 +1442,31 @@ const JAPANESE: &[(&str, &str, &str)] = &[
     ),
     (
         "site_editor",
+        "WordPress block theme",
+        "WordPress 用ブロックテーマ",
+    ),
+    (
+        "site_editor",
+        "This ZIP is a starting point, not a backup. It includes published layouts and global styles but not theme CSS, scripts, media or widgets. Review the text and wpr-export.json before sharing.",
+        "この ZIP は移行のたたき台です。バックアップではありません。公開中のレイアウトとグローバルスタイルを収録しますが、テーマの CSS、スクリプト、メディア、ウィジェットは含みません。共有前に本文と wpr-export.json を確認してください。",
+    ),
+    (
+        "site_editor",
+        "Download block theme ZIP",
+        "ブロックテーマを ZIP でダウンロード",
+    ),
+    (
+        "site_editor",
+        "The theme ZIP could not be downloaded. Check the active theme and published layouts.",
+        "テーマの ZIP をダウンロードできませんでした。有効なテーマと公開中のレイアウトを確認してください。",
+    ),
+    (
+        "site_editor",
+        "Download started. Review the ZIP before use.",
+        "ダウンロードを開始しました。使用前に ZIP の内容を確認してください。",
+    ),
+    (
+        "site_editor",
         "Download live overrides",
         "公開中のカスタマイズをダウンロード",
     ),

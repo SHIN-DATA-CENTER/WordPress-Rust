@@ -159,9 +159,9 @@ test('discard only affects the private copy; editors do not open the site editor
   assert.equal(denied.panel.onclick,undefined);
 });
 
-async function transferUI({role='administrator',wait=false,fail=false,count=1,changes=1}={}){
+async function transferUI({role='administrator',wait=false,fail=false,count=1,changes=1,zip}={}){
   const input={files:[]},summary={},report={},publish={};
-  const queries={'[data-design-source]':input,'[data-file-info]':summary,'[data-review]':report,'[data-action="apply"]':publish};
+  const queries={'[data-zip-info]':{},'[data-design-source]':input,'[data-file-info]':summary,'[data-review]':report,'[data-action="apply"]':publish};
   const panel={setAttribute(){},querySelector:sel=>queries[sel]},notice={};
   const calls=[],downloads=[];
   const document={documentElement:{lang:'ja'},body:{dataset:{page:'site_editor',root:'/sites/journal',role,nonce:'fixture',
@@ -171,6 +171,7 @@ async function transferUI({role='administrator',wait=false,fail=false,count=1,ch
   let release,approved=false;
   const content='  {"test":"ニュース"}\n';
   const fetch=async(url,req)=>{
+    if(zip)return zip(url,req);
     assert.equal(url,prefix+'site-design-imports/transfer');
     assert.equal(req.headers['X-WP-Nonce'],'fixture');
     const data=req.body&&JSON.parse(req.body);
@@ -223,6 +224,36 @@ test('pending and stale reviews cannot be reused after changing files or a faile
   assert.match(ui.notice.textContent,/Review again/);
   assert.equal(ui.publish.disabled,true);
   await ui.click('apply');assert.equal(ui.calls.length,2);
+});
+test('block theme download uses the current site, nonce, bounded ZIP and a safe filename',async()=>{
+  const zip=new Blob(['PK\x03\x04',new Uint8Array(24)],{type:'application/zip'});
+  for(const fault of ['none','bad-name','403','html','short','oversize','wrong-signature','connection']){
+    let request;
+    const ui=await transferUI({zip:async(url,init)=>{
+      request={url,init};
+      if(fault==='connection')throw new Error('transport');
+      const headers={
+        'content-type':fault==='html'?'text/html':'application/zip',
+        'content-disposition':'attachment; filename='+(fault==='bad-name'?'../other.zip':'wpr-paper.zip'),
+        'content-length':String(fault==='short'?3:fault==='oversize'?5000000:zip.size)
+      };
+      return {ok:fault!=='403',headers:{get:key=>headers[key]},blob:async()=>fault==='wrong-signature'?new Blob([new Uint8Array(zip.size)]):zip};
+    }});
+    assert.match(ui.panel.innerHTML,/Download block theme ZIP/);
+    await ui.click('block-zip');
+    assert.equal(request.url,'/sites/journal/wp-json/wp-block-editor/v1/export');
+    assert.equal(request.init.headers['X-WP-Nonce'],'fixture');
+    assert.equal(request.init.credentials,'same-origin');
+    assert.equal(request.init.redirect,'error');
+    if(fault==='none'||fault==='bad-name'){
+      assert.equal(ui.saved(),zip);
+      assert.deepEqual(ui.downloads,[fault==='none'?'wpr-paper.zip':'wpr-block-theme.zip']);
+    }else{
+      assert.equal(ui.saved(),undefined);
+      assert.equal(ui.notice.className,'error');
+      assert.equal(ui.notice.lang,'ja');
+    }
+  }
 });
 test('no-op and empty exports, oversized input, invalid UTF-8 and non-admin accounts',async()=>{
   const t=await transferUI({count:0,changes:0});

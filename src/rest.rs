@@ -26,6 +26,7 @@ mod search;
 mod selection;
 mod settings_schema;
 mod term_routes;
+mod theme_export;
 mod theme_routes;
 pub(crate) mod transport;
 mod url_details;
@@ -414,6 +415,7 @@ fn endpoint(c: &Ctx, r: &Http) -> Result<Response> {
         "/wp-json/oembed/1.0" => return discovery::route(c, r, "oembed/1.0"),
         "/wp-json/oembed/1.0/embed" => return crate::oembed::route(c, r),
         "/wp-json/wp-block-editor/v1" => return discovery::route(c, r, "wp-block-editor/v1"),
+        "/wp-json/wp-block-editor/v1/export" => return theme_export::route(c, r),
         "/wp-json/wp-block-editor/v1/url-details" => return url_details::route(c, r),
         "/wp-json/wp-block-editor/v1/navigation-fallback" => {
             return navigation_fallback::route(c, r);
