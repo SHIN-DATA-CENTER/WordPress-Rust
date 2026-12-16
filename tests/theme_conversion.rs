@@ -156,6 +156,45 @@ async fn pinned_default_block_theme_converts_without_php_and_serves_its_font() {
     assert!(script.contains("export function mount") && !script.contains("<?php"));
 }
 #[test]
+fn policy_file_maps_without_evaluating_php_or_executing_theme_code() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("privacy");
+    classic(&source);
+    fs::write(source.join("privacy-policy.php"),"<?php get_header(); ?><main class=\"terms\"><?php the_content(); ?></main><?php get_footer(); ?>").unwrap();
+    let output = analyze(&source, &Options::default()).unwrap();
+    let result: serde_json::Value = serde_json::from_str(&output.package).unwrap();
+    assert!(
+        result["templates"]["privacyPolicy"]
+            .as_str()
+            .unwrap()
+            .contains("terms")
+    );
+    assert!(!output.package.contains("the_content()"));
+    let root = tmp.path().join("policy-block");
+    fs::create_dir_all(root.join("templates")).unwrap();
+    fs::write(
+        root.join("style.css"),
+        "/*\nTheme Name: Policy template\nLicense: GPL-2.0-or-later\n*/",
+    )
+    .unwrap();
+    fs::write(
+        root.join("templates/index.html"),
+        "<!-- wp:post-content /-->",
+    )
+    .unwrap();
+    fs::write(root.join("templates/privacy-policy.html"),"<!-- wp:group --><div class=\"wp-block-group\"><!-- wp:post-content /--></div><!-- /wp:group -->").unwrap();
+    let output = analyze(&root, &Options::default()).unwrap();
+    let result: serde_json::Value = serde_json::from_str(&output.package).unwrap();
+    assert!(
+        result["templates"]["privacyPolicy"]
+            .as_str()
+            .unwrap()
+            .contains("{{content}}")
+    );
+    Package::parse(&output.package).unwrap();
+}
+
+#[test]
 fn classic_privacy_link_maps_to_a_site_local_slot_only() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("classic");

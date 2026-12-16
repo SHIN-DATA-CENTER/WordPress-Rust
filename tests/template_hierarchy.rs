@@ -200,3 +200,136 @@ async fn original_v1_packages_retain_the_documented_view_fallbacks() {
     let raw = package("wrong", &["index", "front-static"], true);
     assert!(Package::parse(&raw.to_string()).is_err());
 }
+
+#[tokio::test]
+async fn policy_selection_follows_the_saved_page_not_a_slug_or_url_hint() {
+    let mut s = Site::new(true);
+    let a = s.admin().await;
+    let id = publish(&s, &a, "pages", "Notice").await;
+    let off = publish(&s, &a, "pages", "Privacy Policy").await;
+    publish(&s, &a, "posts", "Public News").await;
+    install(
+        &s,
+        "legal",
+        &["index", "front", "home", "page", "privacyPolicy"],
+        true,
+    );
+    expect(&s, "/notice/", "page", "page").await;
+    s.api(
+        &a,
+        "POST",
+        "settings",
+        json!({"page_for_privacy_policy":id}),
+    )
+    .await
+    .expect(200);
+    s.reset_server();
+    for path in [
+        "/notice/".to_owned(),
+        format!("/?page_id={id}"),
+        "/?pagename=notice".to_owned(),
+    ] {
+        let html = expect(&s, &path, "privacyPolicy", "privacyPolicy").await;
+        assert!(html.contains("body of Notice"));
+    }
+    expect(&s, "/privacy-policy/", "page", "page").await;
+    s.api(&a,"POST","templates",json!({"slug":"privacy-policy","theme":"legal","content":"<main class=\"view-edited\">{{content}}</main>","version":0})).await.expect(201);
+    expect(&s, "/notice/", "edited", "privacyPolicy").await;
+    let page = s
+        .api(&a, "GET", &format!("pages/{id}?context=edit"), Value::Null)
+        .await
+        .expect(200)
+        .json();
+    let body = json!({"post_type":"page","id":id,"version":page["version"],"title":"Review","content":"Preview this policy"});
+    let preview = s
+        .request(
+            &a,
+            "POST",
+            "/wp-admin/post-preview.php",
+            &[("content-type", "application/json")],
+            serde_json::to_vec(&body).unwrap(),
+        )
+        .await
+        .expect(200)
+        .text();
+    assert!(preview.contains("view-edited") && preview.contains("Preview this policy"));
+    assert!(
+        !s.visit("/notice/")
+            .await
+            .expect(200)
+            .text()
+            .contains("Preview this policy")
+    );
+    s.api(
+        &a,
+        "DELETE",
+        "templates/legal//privacy-policy?force=true&version=1",
+        Value::Null,
+    )
+    .await
+    .expect(200);
+    expect(&s, "/notice/", "privacyPolicy", "privacyPolicy").await;
+    s.api(
+        &a,
+        "POST",
+        "settings",
+        json!({"show_on_front":"page","page_on_front":id,"page_for_posts":off}),
+    )
+    .await
+    .expect(200);
+    expect(&s, "/", "front", "front").await;
+    install(
+        &s,
+        "no-front",
+        &["index", "privacyPolicy", "page", "home"],
+        true,
+    );
+    expect(&s, "/", "privacyPolicy", "front").await;
+    s.api(
+        &a,
+        "POST",
+        "settings",
+        json!({"page_for_privacy_policy":off}),
+    )
+    .await
+    .expect(200);
+    expect(&s, "/", "page", "front").await;
+    let news = expect(&s, "/privacy-policy/", "home", "home").await;
+    assert!(!news.contains("body of Privacy Policy"));
+    assert!(news.contains("Public News"));
+}
+
+#[tokio::test]
+async fn a_prior_per_page_choice_survives_and_is_only_shadowed_by_the_specific_route() {
+    let s = Site::new(true);
+    let a = s.admin().await;
+    let install_with_choice = |slug, views: &[&str]| {
+        let mut raw = package(slug, views, true);
+        raw["customTemplates"] = json!([{"name":"privacy-policy","title":"Old choice","postTypes":["page"],"layout":"<main class=\"view-custom\">{{content}}</main>"}]);
+        let db = s.db();
+        Package::parse(&raw.to_string())
+            .unwrap()
+            .install(&db, false)
+            .unwrap();
+        themes::activate(&db, slug).unwrap();
+    };
+    install_with_choice("compat", &["index", "page"]);
+    let saved=s.api(&a,"POST","pages",json!({"title":"Terms","status":"publish","template":"privacy-policy","content":"Existing terms"})).await.expect(201).json();
+    s.api(
+        &a,
+        "POST",
+        "settings",
+        json!({"page_for_privacy_policy":saved["id"]}),
+    )
+    .await
+    .expect(200);
+    expect(&s, "/terms/", "custom", "page").await;
+    install_with_choice("priority", &["index", "page", "privacyPolicy"]);
+    let result = expect(&s, "/terms/", "privacyPolicy", "privacyPolicy").await;
+    assert!(!result.contains("data-post-template="));
+    s.api(&a, "POST", "settings", json!({"page_for_privacy_policy":0}))
+        .await
+        .expect(200);
+    let restored = expect(&s, "/terms/", "custom", "page").await;
+    assert!(restored.contains("data-post-template=\"privacy-policy\""));
+}

@@ -32,7 +32,14 @@ async fn site_editor_preview_revisions_reset_and_package_isolation() {
         .await
         .expect(200)
         .json();
-    assert_eq!(views.as_array().unwrap().len(), 15);
+    assert_eq!(views.as_array().unwrap().len(), 16);
+    assert!(
+        views
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|template| template["slug"] == "privacy-policy")
+    );
     let original = site
         .api(&admin, "GET", HOME, Value::Null)
         .await

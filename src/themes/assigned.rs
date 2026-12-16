@@ -35,7 +35,10 @@ pub(crate) fn valid_name(s: &str) -> bool {
         let mut segments = classic.split('/');
         return segments.clone().count() <= 2 && segments.all(segment);
     }
-    segment(s) && !crate::layouts::template_views().any(|(file, key)| s == file || s == key)
+    // Existing packages may have a separate per-page choice called
+    // privacy-policy. Its metadata namespace is distinct from the global view.
+    s == "privacy-policy"
+        || segment(s) && !crate::layouts::template_views().any(|(file, key)| s == file || s == key)
 }
 
 impl Assignment {

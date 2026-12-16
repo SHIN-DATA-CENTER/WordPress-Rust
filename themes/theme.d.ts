@@ -1,6 +1,6 @@
 /** Public authoring interface, version 1. All strings in the definition are literal. */
 type WprView = 'index' | 'front' | 'home' | 'archive' | 'category' | 'tag' | 'taxonomy'
-  | 'author' | 'date' | 'search' | 'single' | 'page' | 'singular' | 'attachment' | 'notFound';
+  | 'author' | 'date' | 'search' | 'single' | 'page' | 'privacyPolicy' | 'singular' | 'attachment' | 'notFound';
 interface WprTheme {
   apiVersion: 1;
   slug: string;

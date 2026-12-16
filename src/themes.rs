@@ -478,8 +478,9 @@ impl Active {
     // Older v1 browser modules were only given the original view names.
     fn browser_view<'a>(&self, route: &'a str) -> &'a str {
         match route {
-            "front-static" if self.wordpress_hierarchy() => "front",
-            "front-static" => "page",
+            "front-static" | "front-privacy" if self.wordpress_hierarchy() => "front",
+            "front-static" | "front-privacy" => "page",
+            "privacyPolicy" if self.exact("privacyPolicy").is_none() => "page",
             "category" | "tag" | "taxonomy" | "author" | "date" | "home"
                 if !self.wordpress_hierarchy() =>
             {

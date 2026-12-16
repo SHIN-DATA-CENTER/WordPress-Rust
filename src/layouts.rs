@@ -28,6 +28,7 @@ const VIEWS: &[(&str, &str)] = &[
     ("singular", "All singular content"),
     ("single", "Single post"),
     ("page", "Page"),
+    ("privacy-policy", "Privacy policy"),
     ("search", "Search results"),
     ("attachment", "Media attachment"),
     ("404", "Not found"),
@@ -37,6 +38,7 @@ const HISTORY: usize = 12;
 fn slug(view: &str) -> &str {
     match view {
         "front" => "front-page",
+        "privacyPolicy" => "privacy-policy",
         "notFound" => "404",
         x => x,
     }
@@ -44,6 +46,7 @@ fn slug(view: &str) -> &str {
 fn view(slug: &str) -> &str {
     match slug {
         "front-page" => "front",
+        "privacy-policy" => "privacyPolicy",
         "404" => "notFound",
         x => x,
     }
@@ -69,9 +72,14 @@ pub(crate) fn part_areas() -> Value {
 
 // WordPress checks the first matching template at each level, consulting
 // the site's edits before the package at that *same* level. Never treat
-// query values as template names. "front-static" is an internal route only.
+// query values as template names. Compound front routes are internal only.
 fn candidates(view: &str, wordpress: bool) -> Vec<&str> {
     match view {
+        "front-privacy" if wordpress => vec!["front", "privacyPolicy", "page", "singular", "index"],
+        "front-privacy" | "privacyPolicy" if !wordpress => {
+            vec!["privacyPolicy", "page", "singular", "single", "index"]
+        }
+        "privacyPolicy" => vec!["privacyPolicy", "page", "singular", "index"],
         "front-static" if wordpress => vec!["front", "page", "singular", "index"],
         "front" if wordpress => vec!["front", "home", "index"],
         "front" => vec!["front", "home", "archive", "index"],
@@ -275,9 +283,9 @@ pub(crate) fn resolve_assigned(
 ) -> Result<(String, bool)> {
     let part = matches!(kind, "header" | "footer");
     for candidate in candidates(kind, theme.wordpress_hierarchy()) {
-        // On a static front page only front-page outranks an assigned
-        // custom page template. An ordinary post/page uses its assignment first.
-        if candidate != "front"
+        // Front-page and privacy-policy precede the normal page lookup;
+        // their absence still falls through to the assigned page template.
+        if !matches!(candidate, "front" | "privacyPolicy")
             && let Some(layout) = assigned
         {
             return Ok((layout.to_owned(), true));

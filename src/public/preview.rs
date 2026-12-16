@@ -35,17 +35,13 @@ pub(crate) fn route(c: &Ctx, r: &Http) -> Result<Response> {
     let mut page = posts::preview_record(c, &r.body)?;
     let static_home =
         page.kind == "page" && page.id > 0 && c.opt("show_on_front", "posts")? == "page";
-    let view = if static_home && c.opt("page_on_front", "0")? == page.id.to_string() {
-        "front-static"
-    } else if static_home && c.opt("page_for_posts", "0")? == page.id.to_string() {
+    let front = static_home && c.opt("page_on_front", "0")? == page.id.to_string();
+    if static_home && !front && c.opt("page_for_posts", "0")? == page.id.to_string() {
         return Err(Fault::bad(
             "The posts page displays an archive, not this page's text.",
         ));
-    } else if page.kind == "page" {
-        "page"
-    } else {
-        "single"
-    };
+    }
+    let view = super::singular_view(c, &page, front)?;
     // Do not advertise a public alternate or a comment form for an unsaved copy.
     page.status = "draft".into();
     let mut query = Data::default();

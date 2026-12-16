@@ -16,6 +16,22 @@ use axum::{http::HeaderValue, response::Response};
 use rusqlite::OptionalExtension;
 use std::fmt::Write as _;
 
+// This is a presentation choice only. The caller must still enforce
+// visibility, password access, and any posts-index assignment.
+fn singular_view(c: &Ctx, p: &Post, front: bool) -> Result<&'static str> {
+    if p.kind != "page" {
+        return Ok("single");
+    }
+    let policy =
+        p.id > 0 && !p.protected && c.opt("wp_page_for_privacy_policy", "0")? == p.id.to_string();
+    Ok(match (front, policy) {
+        (true, true) => "front-privacy",
+        (true, false) => "front-static",
+        (false, true) => "privacyPolicy",
+        (false, false) => "page",
+    })
+}
+
 /// Resolve the assigned page for an anonymous visitor, not the signed-in editor.
 /// Assignments survive a draft interval, but never advertise unpublished,
 /// password-protected or replaced-by-an-archive content.
@@ -245,20 +261,14 @@ fn singular_page(c: &Ctx, p: Post, r: &Http, number: Option<usize>) -> Result<Re
     }
     let static_reading =
         p.kind == "page" && p.status == "publish" && c.opt("show_on_front", "posts")? == "page";
-    let view = if static_reading && c.opt("page_on_front", "0")? == p.id.to_string() {
-        "front-static"
-    } else if p.kind == "page" {
-        "page"
-    } else {
-        "single"
-    };
+    let front = static_reading && c.opt("page_on_front", "0")? == p.id.to_string();
+    let view = singular_view(c, &p, front)?;
     if !p.unlocked(c) {
         return public_page(c, view, &p.title, &crate::post_access::form(c, &p, false));
     }
     // A designated posts page is an index, not the body of a page. Use the
     // same visibility gate for pretty, pagename and page_id requests.
-    if static_reading && view != "front-static" && c.opt("page_for_posts", "0")? == p.id.to_string()
-    {
+    if static_reading && !front && c.opt("page_for_posts", "0")? == p.id.to_string() {
         let mut q = Data::default();
         q.set("per_page", c.opt("posts_per_page", "10")?);
         let n = if let Some(n) = number {
