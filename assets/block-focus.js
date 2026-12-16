@@ -110,6 +110,33 @@
     if(empty && source[to]===' ')to++;
     return source.slice(0,from)+(empty?'':next+(item.raw?'':' '))+source.slice(to);
   }
+  // Changing the block count has stricter rules than a move. Never clone
+  // per-document identities, duplicate named fields, remove the last child
+  // of a constrained container, or silently bypass an ancestor lock.
+  const resizable = entry => {
+    const parent=entry.parent;
+    const child=fixed.get(parent?.name);
+    if (child ? entry.name!==child : !content.has(entry.name)||(parent&&!parentTypes.has(parent.name)))return false;
+    if ((!entry.name.startsWith('core/')) || !window.wp.blocks?.getBlockType?.(entry.name))return false;
+    if (entry.raw.length>65536 || entry.attrs.anchor!==undefined || entry.attrs.ref!==undefined ||
+        ['id','identifier','uniqueId','clientId','blockId'].some(key=>Object.hasOwn(entry.attrs,key)) ||
+        entry.attrs.metadata!==undefined || entry.attrs.templateLock!==undefined && entry.attrs.templateLock!==false)return false;
+    const locks=entry.attrs.lock;
+    if(locks!==undefined && (!locks||typeof locks!=='object'||Array.isArray(locks)||
+        Object.keys(locks).some(k=>!['remove','move'].includes(k)||locks[k]!==false)))return false;
+    try{
+      const keys=members(entry.raw||'{}');
+      if(keys.has('lock'))members(keys.get('lock').value);
+    }catch{return false;}
+    return true;
+  };
+  const safeContainer = parent => {
+    for(let p=parent;p;p=p.parent){
+      if(!parentTypes.has(p.name)&&!fixed.has(p.name))return false;
+      if(!resizable(p))return false;
+    }
+    return true;
+  };
   function outline(source) {
     if (source.length > 4 * 1024 * 1024) fail();
     const entries = [], stack = [];
@@ -183,7 +210,50 @@
       if(!/^[ \n\r\f\t]*$/.test(gap)) return null;
       return {a,b,gap};
     }
+    let bytes;
+    function splicePlan(index,insert){
+      const from=region(index);
+      if(!safeContainer(from.parent))return null;
+      let end=index+1;
+      while(end<entries.length&&entries[end].start<from.end)end++;
+      const group=entries.slice(index,end);
+      const raw=snapshot.slice(from.start,from.end);
+      if(/[\s<](?:id|name|for|headers|aria-labelledby|aria-describedby|aria-controls|aria-owns)\s*=/i.test(raw)||
+          /(?:["']#|\bdata-footnote|\bwp:more\b|<!--\s*nextpage\b)/i.test(raw)||
+          group.some(item=>!resizable(item)))return null;
+      if(insert){
+        if(entries.length+group.length>4096 ||
+          group.some(item=>!window.wp.blocks.getBlockSupport?.(item.name,'multiple',true)))return null;
+        const encoder=new TextEncoder();
+        bytes??=encoder.encode(snapshot).length;
+        if(bytes+encoder.encode(raw).length>4*1024*1024)return null;
+        return {from,end,raw,selection:end};
+      }
+      const siblings=entries.filter(item=>item.parent===from.parent);
+      const at=siblings.indexOf(from);
+      if(siblings.length<2)return null;
+      return {from,end,raw,selection:at+1<siblings.length?index:entries.indexOf(siblings[at-1])};
+    }
+    function resize(index,insert){
+      const plan=splicePlan(index,insert);
+      if(!plan)throw new Error('This block count is protected. Check locks, identities, size and structure.');
+      const {from,end,raw,selection}=plan;
+      const next=snapshot.slice(0,insert?from.end:from.start)+(insert?raw:'')+snapshot.slice(from.end);
+      const expected=insert
+        ? [...entries.slice(0,end),...entries.slice(index)]
+        : [...entries.slice(0,index),...entries.slice(end)];
+      const after=outline(next);
+      if(expected.length!==after.length||expected.some((item,i)=>item.name!==after[i].name||
+          item.raw!==after[i].raw||item.depth!==after[i].depth))fail();
+      area.value=next;
+      area.dispatchEvent(new Event('input',{bubbles:true}));
+      return selection;
+    }
     return {
+      canDuplicate:index=>!!splicePlan(index,true),
+      canRemove:index=>!!splicePlan(index,false),
+      duplicate:index=>resize(index,true),
+      remove:index=>resize(index,false),
       canMove:(index,step)=>!!swap(index,step),
       move(index,step){
         const pair=swap(index,step);

@@ -78,3 +78,26 @@ export function outlineCases(){
   assert.deepEqual(new Set(seen.keys()),new Set(registry.keys()));
   return Array.from(seen.values());
 }
+
+export function structuralCases(){
+  const window={wp:{blocks,blockSerializationDefaultParser:{parse:parseDocument}}};
+  runInNewContext(read('../assets/block-focus.js'),{window,Event,TextEncoder},{timeout:1500,contextCodeGeneration:{strings:false,wasm:false}});
+  const marker='<!-- wp:example/unsupported {"code":"do not rewrite"} /-->';
+  const para='<!-- wp:paragraph --><p>Evening dispatch</p><!-- /wp:paragraph -->';
+  const title='<!-- wp:heading --><h2>Headlines</h2><!-- /wp:heading -->';
+  const list='<!-- wp:list-item --><li>Entry</li><!-- /wp:list-item -->';
+  const tested=[];
+  for(const [name,source,index,op,want] of [
+    ['duplicate nested paragraph',marker+'<!-- wp:group --><div>'+para+title+'</div><!-- /wp:group -->',2,'duplicate',para+para],
+    ['remove heading',marker+title+para,1,'remove',marker+para],
+    ['duplicate list item','<!-- wp:list --><ul>'+list+'</ul><!-- /wp:list -->'+marker,1,'duplicate',list+list]
+  ]){
+    const area={value:source,dispatchEvent(event){assert.equal(event.type,'input');}};
+    const outline=window.wprOutline(area);
+    const at=outline[op](index);
+    assert.ok(area.value.includes(want),name);assert.ok(area.value.includes(marker));
+    assert.ok(window.wprOutline(area).labels[at]);
+    tested.push({name,source,edited:area.value});
+  }
+  return tested;
+}

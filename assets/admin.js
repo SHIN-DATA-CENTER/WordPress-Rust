@@ -972,6 +972,7 @@
         <div class="actions"><label>List label <input data-outline-name type="text" maxlength="128" autocomplete="off" placeholder="Clear to reset"></label>${button('outline-rename','Apply label')}</div>
         <small data-outline-hint></small>
         <div class="actions">${button('outline-select','Select in source')}${button('outline-visual','Edit this block visually')}${button('outline-up','Move up')}${button('outline-down','Move down')}</div>
+        <div class="actions">${button('outline-copy','Duplicate') }${button('outline-remove','Remove','danger')}${button('outline-undo','Undo list edit')}</div>
         <small data-outline-status role="status"></small>
         <small>Only supported blocks can open visually. The rest of your source stays intact. Save still saves the whole document.</small>
       </div>`}
@@ -1038,7 +1039,7 @@
       await editor();
       show('Saved as '+saved.status+'.');
     });
-    let loadingPattern=false, outline;
+    let loadingPattern=false, outline, undoList;
     const chooser=form.querySelector('[data-block-outline]');
     const area=form.querySelector('textarea[name="content"]');
     function showOutline(selected=0){
@@ -1063,6 +1064,9 @@
         const up=chooser.querySelector('[data-action="outline-up"]'),down=chooser.querySelector('[data-action="outline-down"]');
         up.disabled=!outline.canMove(index.selectedIndex,-1);
         down.disabled=!outline.canMove(index.selectedIndex,1);
+        chooser.querySelector('[data-action="outline-copy"]').disabled=!outline.canDuplicate(index.selectedIndex);
+        chooser.querySelector('[data-action="outline-remove"]').disabled=!outline.canRemove(index.selectedIndex);
+        chooser.querySelector('[data-action="outline-undo"]').disabled=!undoList||area.value!==undoList.after;
         chooser.querySelector('[data-outline-status]').textContent=up.disabled&&down.disabled
           ? 'No unlocked adjacent content block at this level.' : 'Move swaps adjacent blocks without saving.';
       };
@@ -1072,7 +1076,7 @@
       index.focus();
     }
     if(chooser) form.addEventListener('input',event=>{
-      if(event.target===area){chooser.hidden=true;outline=undefined;}
+      if(event.target===area){chooser.hidden=true;outline=undoList=undefined;}
     });
     handle(async (op,rid) => {
       if(form.dataset.busy||loadingPattern) return;
@@ -1086,17 +1090,40 @@
         if(panel.querySelector('#editor')!==form||form.dataset.busy||unmount)return;
         return showOutline();
       }
+      if(op==='outline-undo'&&outline&&chooser&&!chooser.hidden){
+        if(!undoList||area.value!==undoList.after)throw new Error('The source changed. Undo is unavailable.');
+        const {before,at}=undoList;
+        undoList=undefined;
+        area.value=before;
+        area.dispatchEvent(new Event('input',{bubbles:true}));
+        showOutline(at);show('Restored the previous list edit in source. Save to keep it.');
+        return;
+      }
+      if((op==='outline-copy'||op==='outline-remove')&&outline&&chooser&&!chooser.hidden){
+        const at=chooser.querySelector('[data-outline-index]').selectedIndex;
+        const before=area.value,copy=op==='outline-copy';
+        if(!copy&&!confirm('Remove '+outline.labels[at]+' and its contents from this draft?'))return;
+        const selected=copy?outline.duplicate(at):outline.remove(at);
+        undoList={before,after:area.value,at};
+        showOutline(selected);
+        show(copy?'Duplicated the block. Save to keep the copy.':'Removed from the source buffer only. Save to keep the change.');
+        return;
+      }
       if(op==='outline-rename'&&outline&&chooser&&!chooser.hidden){
         const at=chooser.querySelector('[data-outline-index]').selectedIndex;
         const label=chooser.querySelector('[data-outline-name]');
+        const before=area.value;
         if(!outline.rename(at,label.value)) {show('Label unchanged.');return;}
+        undoList={before,after:area.value,at};
         showOutline(at);
         show('Updated '+outline.labels[at]+'. Save to keep the change.');
         return;
       }
       if((op==='outline-up'||op==='outline-down')&&outline&&chooser&&!chooser.hidden){
         const at=chooser.querySelector('[data-outline-index]').selectedIndex;
+        const before=area.value;
         const moved=outline.move(at,op==='outline-up'?-1:1);
+        if(before!==area.value)undoList={before,after:area.value,at};
         showOutline(moved);
         show('Moved '+outline.labels[moved]+'. Save to keep this order.');
         return;

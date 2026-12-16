@@ -7,11 +7,11 @@ import { mkdtempDisposableSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
 import test from 'node:test';
-import { outlineCases } from './outline-cases.mjs';
+import { outlineCases, structuralCases } from './outline-cases.mjs';
 import { withLoopback } from './loopback.mjs';
 import { parseDocument } from './pinned-parser.mjs';
 
-test('115 saved shapes: edit → working copy → save → process restart → revision restore',async t=>{
+test('115 saved shapes and three list operations: edit → working copy → save → process restart → revision restore',async t=>{
   const binary=resolve(process.env.WPR_BIN||join(import.meta.dirname,'..','target','debug',
     process.platform==='win32'?'wordpress-rust.exe':'wordpress-rust'));
   const temp=mkdtempDisposableSync(join(tmpdir(),'wpr-outline-'));
@@ -37,7 +37,7 @@ test('115 saved shapes: edit → working copy → save → process restart → r
     const api=await login(loginName,password);
     const found=await api('block-types/core?_fields=name');
     assert.deepEqual(new Set(found.map(b=>b.name)),new Set(cases.map(b=>b.name)));
-    for(const {name,source,edited} of cases){
+    for(const {name,source,edited} of [...cases,...structuralCases()]){
       const draft=await api('posts',{status:'draft',title:'Probe '+name,content:source},201);
       const item='posts/'+draft.id;
       assert.equal(draft.content.raw,source,name);
@@ -69,5 +69,5 @@ test('115 saved shapes: edit → working copy → save → process restart → r
       await guest('/wp-json/wp/v2/'+item,404);
     }
   });
-  t.diagnostic('108 metadata.name edits, 7 explicit source edits. No PHP or visual browser comparison.');
+  t.diagnostic('108 metadata.name edits, 7 explicit source edits and 3 list edits. No PHP or visual browser comparison.');
 });

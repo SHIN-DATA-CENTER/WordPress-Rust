@@ -10,7 +10,7 @@ import { parseDocument } from './pinned-parser.mjs';
 const outline = new Script(readFileSync(new URL('../assets/block-focus.js', import.meta.url), 'utf8'));
 
 const admin = new Script(readFileSync(new URL('../assets/admin.js', import.meta.url), 'utf8'));
-async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', starters = [], savedPatterns=[], selectedPattern, extensionBlocks=[], registeredBlock, patternMode, defaultFormat, postFormat, notes, recoveredNotes, blockedNotes=false, secure=true } = {}) {
+async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', starters = [], savedPatterns=[], selectedPattern, extensionBlocks=[], registeredBlock, patternMode, defaultFormat, postFormat, notes, recoveredNotes, blockedNotes=false, secure=true, accept=true } = {}) {
   const notice = {}, writes = [], previews=[];
   const isPattern=patternMode!==undefined;
   const record = { id:42, status, template, version:7, title:{raw:'Title'}, content:{raw:'Body'}, excerpt:{raw:''},
@@ -32,9 +32,10 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     set innerHTML(value) {this.selectedIndex=Number(/<option value="(\d+)" selected>/.exec(value)[1]);},
     focus(){this.focused=true;}
   };
-  const up={},down={},info={},label={},apply={},hint={};
+  const up={},down={},info={},label={},apply={},hint={},copy={},remove={},undo={};
   const chooser={hidden:true,querySelector:sel=>({
     '[data-outline-name]':label,'[data-action="outline-rename"]':apply,'[data-outline-hint]':hint,
+    '[data-action="outline-copy"]':copy,'[data-action="outline-remove"]':remove,'[data-action="outline-undo"]':undo,
     '[data-outline-index]':list,'[data-action="outline-up"]':up,
     '[data-action="outline-down"]':down,'[data-outline-status]':info
   })[sel]};
@@ -100,11 +101,11 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
   document.head={append(css,script){
     assert.ok(css.href.endsWith('editor.css'));
     assert.ok(script.src.endsWith('editor.js'));
-    outline.runInNewContext({window,Event},{timeout:1500,contextCodeGeneration:{strings:false,wasm:false}});
+    outline.runInNewContext({window,Event,TextEncoder},{timeout:1500,contextCodeGeneration:{strings:false,wasm:false}});
     window.wprMount=()=>{};
     script.onload();
   }};
-  admin.runInNewContext({document,window,fetch,FormData,File:class {},URLSearchParams,Event,crypto,confirm:()=>true,
+  admin.runInNewContext({document,window,fetch,FormData,File:class {},URLSearchParams,Event,crypto,confirm:()=>accept,
     location:{search:isPattern?'?post=42&post_type=wp_block':existing ? '?post=42' : ''},history:{replaceState(){}},setInterval:()=>1,clearInterval(){}});
   await flush();
   assert.match(panel.html,/data-save aria-keyshortcuts="Control\+S Meta\+S"/);
@@ -117,7 +118,7 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     return event.defaultPrevented;
   };
   const act=async action=>{panel.onclick({target:{closest:()=>({dataset:{action}})}});await flush();};
-  return {form,edit,key,fields,writes,notice,save,panel,previews,act,noteFields,chooser,list,up,down,info,label,apply,hint};
+  return {form,edit,key,fields,writes,notice,save,panel,previews,act,noteFields,chooser,list,up,down,info,label,apply,hint,copy,remove,undo};
 }
 
 test('block labels can be applied from the keyboard without submitting until an explicit save',async()=>{
@@ -447,4 +448,38 @@ test('Insert a currently registered native block in source mode without saving',
     assert.equal(stale.notice.className,'error');
     assert.equal(stale.writes.length,0);
   }
+});
+
+test('duplicate, remove and one-step undo stay in the source form until deliberate save',async()=>{
+  const ui=await editor();
+  const p='<!-- wp:paragraph --><p>Body</p><!-- /wp:paragraph -->';
+  const q='<!-- wp:heading --><h2>Title</h2><!-- /wp:heading -->';
+  ui.fields.content.value=p+'\n'+q;
+  await ui.act('outline');
+  assert.equal(ui.copy.disabled,false);assert.equal(ui.remove.disabled,false);assert.equal(ui.undo.disabled,true);
+  await ui.act('outline-copy');
+  assert.equal(ui.fields.content.value,p+p+'\n'+q);assert.equal(ui.list.selectedIndex,1);
+  assert.equal(ui.undo.disabled,false);
+  await ui.act('outline-undo');
+  assert.equal(ui.fields.content.value,p+'\n'+q);assert.equal(ui.list.selectedIndex,0);
+  assert.equal(ui.undo.disabled,true);
+  await ui.act('outline-remove');
+  assert.equal(ui.fields.content.value,'\n'+q);assert.equal(ui.remove.disabled,true);
+  assert.equal(ui.writes.length,0);
+  await ui.act('outline-undo');
+  await ui.act('outline-copy');
+  ui.key();await flush();
+  assert.equal(ui.writes.length,1);assert.equal(ui.writes[0].body.content,p+p+'\n'+q);
+});
+test('confirmation can cancel removal and a changed source cannot be undone from a stale list',async()=>{
+  const ui=await editor({accept:false});
+  const p='<!-- wp:paragraph --><p>Body</p><!-- /wp:paragraph -->';
+  ui.fields.content.value=p+p;await ui.act('outline');
+  await ui.act('outline-remove');assert.equal(ui.fields.content.value,p+p);
+  await ui.act('outline-copy');assert.equal(ui.fields.content.value,p+p+p);
+  ui.fields.content.value='Later source';
+  await ui.act('outline-undo');
+  assert.equal(ui.fields.content.value,'Later source');
+  assert.match(ui.notice.textContent,/Undo is unavailable/);
+  assert.equal(ui.writes.length,0);
 });

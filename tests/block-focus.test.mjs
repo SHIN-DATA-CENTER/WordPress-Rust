@@ -9,7 +9,7 @@ const read = file => readFileSync(new URL(file,import.meta.url),'utf8').replaceA
 const source = read('./fixtures/editor-mixed.html');
 const code = read('../assets/block-focus.js');
 const window = { wp:{blocks,blockSerializationDefaultParser:{parse:parseDocument}} };
-runInNewContext(code,{window,Event},{timeout:1500,contextCodeGeneration:{strings:false,wasm:false}});
+runInNewContext(code,{window,Event,TextEncoder},{timeout:1500,contextCodeGeneration:{strings:false,wasm:false}});
 function input(value=source) {
   return {
     value, events:[],
@@ -298,4 +298,71 @@ test('saved-shape cases cover the entire distribution and preserve every unedite
   assert.equal(expected.size,115);
   assert.equal(names.delete('example/trail-badge'),true);
   assert.deepEqual(names,expected);
+});
+
+test('copy and remove preserve complete subtrees, raw spacing and unrelated source exactly',()=>{
+  const a='<!-- wp:paragraph {"custom":9007199254741003} --><p>First 📖</p><!-- /wp:paragraph -->';
+  const b='<!-- wp:heading --><h2>Section</h2><!-- /wp:heading -->';
+  const group='<!-- wp:group --><div>'+a+'\n\n'+b+'</div><!-- /wp:group -->';
+  const prefix='Legacy <!-- wp:example/opaque {"version":3} /-->\n';
+  const suffix='\n<!-- retained -->';
+  const area=input(prefix+group+suffix);
+  let outline=window.wprOutline(area);
+  assert.equal(outline.canDuplicate(1),true);
+  assert.equal(outline.duplicate(1),4);
+  assert.equal(area.value,prefix+group+group+suffix);
+  assert.equal(area.events.length,1);
+  assert.throws(()=>outline.remove(1),/changed/);
+  outline=window.wprOutline(area);
+  assert.equal(outline.remove(4),1);
+  assert.equal(area.value,prefix+group+suffix);
+  outline=window.wprOutline(area);
+  assert.equal(outline.duplicate(2),3);
+  assert.equal(area.value,prefix+group.replace(a,a+a)+suffix);
+  assert.equal(window.wprOutline(area).remove(3),3);
+  assert.equal(area.value,prefix+group+suffix);
+  assert.equal(window.wprOutline(area).remove(3),2);
+  assert.equal(area.value,prefix+group.replace(b,'')+suffix);
+  assert.equal(window.wprOutline(area).canRemove(2),false);
+  assert.equal(area.events.length,5);
+  assert.ok(area.events.every(event=>event.bubbles&&event.kind==='input'));
+});
+test('structural operations reject locks, bound or unique fields, document references and size limits',()=>{
+  const tail='<!-- wp:paragraph --><p>Unchanged</p><!-- /wp:paragraph -->';
+  for(const raw of ['{"lock":{"remove":true}}','{"lock":{"move":true}}','{"lock":{"remove":true,"remove":false}}',
+    '{"metadata":{"name":"Label"}}','{"metadata":{"bindings":{}}}','{"anchor":"intro"}','{"clientId":"local"}']){
+    const area=input('<!-- wp:paragraph '+raw+' --><p>Item</p><!-- /wp:paragraph -->'+tail);
+    const outline=window.wprOutline(area);
+    assert.equal(outline.canDuplicate(0),false,raw);assert.equal(outline.canRemove(0),false,raw);
+    assert.throws(()=>outline.duplicate(0),/protected/);assert.throws(()=>outline.remove(0),/protected/);
+    assert.deepEqual(area.events,[]);
+  }
+  for(const prefix of ['<!-- wp:group {"templateLock":"insert"} -->','<!-- wp:group {"templateLock":"all"} -->',
+    '<!-- wp:group {"templateLock":"contentOnly"} -->','<!-- wp:query -->']){
+    const area=input(prefix+tail+tail+(prefix.includes('query')?'<!-- /wp:query -->':'<!-- /wp:group -->'));
+    assert.equal(window.wprOutline(area).canDuplicate(1),false);
+    assert.equal(window.wprOutline(area).canRemove(1),false);
+  }
+  for(const child of ['<!-- wp:example/entry /-->','<!-- wp:block {"ref":3} /-->',
+    '<!-- wp:paragraph --><p id="one">One</p><!-- /wp:paragraph -->']){
+    const area=input('<!-- wp:group -->'+child+'<!-- /wp:group -->'+tail);
+    assert.equal(window.wprOutline(area).canDuplicate(0),false);
+    assert.equal(window.wprOutline(area).canRemove(0),false);
+  }
+  const large=input('<!-- wp:paragraph --><p>'+'あ'.repeat(770000)+'</p><!-- /wp:paragraph -->');
+  assert.equal(window.wprOutline(large).canDuplicate(0),false);
+  assert.equal(window.wprOutline(input(tail)).canRemove(0),false);
+});
+test('list items duplicate next to the original, never outside their owning list',()=>{
+  const item='<!-- wp:list-item --><li>Only</li><!-- /wp:list-item -->';
+  const source='<!-- wp:list --><ul>'+item+'</ul><!-- /wp:list -->';
+  const area=input(source);
+  const list=window.wprOutline(area);
+  assert.equal(list.canRemove(1),false);
+  assert.equal(list.duplicate(1),2);
+  const tree=parseDocument(area.value);
+  assert.equal(tree.length,1);assert.equal(tree[0].innerBlocks.length,2);
+  assert.deepEqual(tree[0].innerBlocks[0],tree[0].innerBlocks[1]);
+  assert.equal(window.wprOutline(area).remove(2),1);
+  assert.equal(area.value,source);
 });
