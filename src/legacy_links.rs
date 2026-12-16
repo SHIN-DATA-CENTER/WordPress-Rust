@@ -441,15 +441,21 @@ fn apply(c: &Ctx, plan: &Plan, remove: bool) -> Result<usize> {
 }
 
 pub fn command(db: &Connection, base: &str, root: &Path, args: &[String]) -> Result<()> {
-    let usage = "Use import-redirects wxr|mysql FILE [--prefix wp_] [--source-url URL] [--old-slugs] [--remove] [--dry-run | --apply PLAN_SHA256].";
+    let usage = "Use import-redirects wxr|mysql FILE [--prefix wp_] [--source-url URL | --blog-id N] [--old-slugs] [--remove] [--dry-run | --apply PLAN_SHA256].";
     let [format, input_file, flags @ ..] = args else {
         return Err(Fault::bad(usage));
     };
     let mut iter = flags.iter().map(String::as_str);
     let (mut prefix, mut source_url, mut approved) = (None, None, None);
+    let mut blog = None;
     let (mut remove, mut dry, mut old_slugs) = (false, false, false);
     while let Some(flag) = iter.next() {
         match flag {
+            "--blog-id" if format == "mysql" && blog.is_none() => {
+                blog = Some(mysql::blog_id(
+                    iter.next().ok_or_else(|| Fault::bad(usage))?,
+                )?)
+            }
             "--prefix" if format == "mysql" && prefix.is_none() => {
                 prefix = Some(iter.next().ok_or_else(|| Fault::bad(usage))?)
             }
@@ -468,10 +474,10 @@ pub fn command(db: &Connection, base: &str, root: &Path, args: &[String]) -> Res
     if !matches!(format.as_str(), "wxr" | "mysql") {
         return Err(Fault::bad(usage));
     }
-    let bytes = wxr::limited_read(&paths::ordinary(Path::new(input_file))?, 64 * 1024 * 1024)?;
+    let bytes = wxr::read_dump(&paths::ordinary(Path::new(input_file))?, 64 * 1024 * 1024)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| Fault::bad("Expected UTF-8 input."))?;
     let input = if format == "mysql" {
-        mysql::redirect_input(text, prefix.unwrap_or("wp_"), source_url)?
+        mysql::redirect_input(text, prefix.unwrap_or("wp_"), source_url, blog)?
     } else {
         wxr::redirect_input(text)?
     };
@@ -513,7 +519,14 @@ pub fn command(db: &Connection, base: &str, root: &Path, args: &[String]) -> Res
         clock: Clock::load(&tx)?,
     };
     let plan = plan(&c, &input, format, input_sha256, remove, old_slugs)?;
-    let plan_sha256 = auth::digest(&serde_json::to_string(&plan).map_err(Fault::internal)?);
+    let plan_sha256 = if let Some(id) = blog {
+        auth::digest(
+            &serde_json::to_string(&("network-blog-v1", prefix, id, &plan))
+                .map_err(Fault::internal)?,
+        )
+    } else {
+        auth::digest(&serde_json::to_string(&plan).map_err(Fault::internal)?)
+    };
     let changed = match approved {
         Some(approval) if approval == plan_sha256 => apply(&c, &plan, remove)?,
         Some(_) => {

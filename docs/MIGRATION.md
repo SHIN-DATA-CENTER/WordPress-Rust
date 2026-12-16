@@ -1,5 +1,18 @@
 # WXR 1.2: portable content migration
 
+## Compressed CLI input
+
+Local text dumps may be plain UTF-8 or a single gzip member such as `news.xml.gz` or `backup.sql.gz`. The offline commands `import`, `import-mysql`, `audit-import`, `plugin-inventory`, `import-comments`, `import-redirects` and `import-widgets` use the same bounded reader. A .gz suffix requires gzip data. The reader recognizes gzip by its header even without that suffix. Input and expanded text are each limited to 64 MiB. CRC, length, framing and EOF are checked before parsing. Nested, concatenated, incomplete or trailing data is rejected. No shell, downloads, archive filenames or extracted files. Review hashes of the input text refer to the expanded bytes, **not** the gzip container. Other limits still apply.
+
+```text
+wordpress-rust import news.xml.gz --dry-run
+wordpress-rust import-mysql backup.sql.gz --prefix wp_ --dry-run
+```
+
+This does **not** add support for ZIPs, compressed web uploads, compressed media files or altered bundle members. Use a direct local path without symlinks or directory traversal. Regression: `cargo test --locked --offline --lib --test import_audit`.
+
+## Migration workflow
+
 After importing a local WXR or MySQL export, [compare the source with a read-only snapshot of the chosen site](IMPORT-AUDIT.md).
 
 The baseline is [WordPress 7.2's exporter](https://github.com/WordPress/WordPress/blob/7.2/wp-admin/includes/export.php). This command reads an **existing, local** WordPress eXtended RSS file, not a live WordPress service. It does not connect to the source database or fetch URLs in the file.

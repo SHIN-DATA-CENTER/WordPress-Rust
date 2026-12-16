@@ -3,7 +3,7 @@
 mod catalog;
 use super::{
     CONTENT, DC, EXCERPT, Element, Import, MAX_XML, Report, WP, channel, children, document, field,
-    integer, limited_read, meta, metadata, normalized, retained_key, source_name, stamp, value,
+    integer, meta, metadata, normalized, read_dump, retained_key, source_name, stamp, value,
     values,
 };
 use crate::{
@@ -547,6 +547,7 @@ pub fn command(path: &Path, base: &str, args: &[String]) -> Result<()> {
         _ => return Err(Fault::bad("Expected wxr or mysql.")),
     };
     let mut prefix = None;
+    let mut blog = None;
     let mut source = None;
     let mut permalinks = false;
     let mut strict = false;
@@ -565,6 +566,7 @@ pub fn command(path: &Path, base: &str, args: &[String]) -> Result<()> {
         };
         match flag.as_str() {
             "--prefix" if sql && prefix.is_none() => prefix = Some(value()?),
+            "--blog-id" if sql && blog.is_none() => blog = Some(mysql::blog_id(value()?)?),
             "--source-url" if sql && source.is_none() => source = Some(value()?),
             "--source-permalinks" if sql && !permalinks => permalinks = true,
             "--uploads" if uploads.is_none() => {
@@ -593,12 +595,19 @@ pub fn command(path: &Path, base: &str, args: &[String]) -> Result<()> {
     if !input.is_file() {
         return Err(Fault::bad("A regular export file is required."));
     }
-    let raw = limited_read(&input, MAX_XML)?;
+    let raw = read_dump(&input, MAX_XML)?;
     let text = std::str::from_utf8(&raw).map_err(|_| Fault::bad("Expected a UTF-8 export."))?;
     let scope = if sql {
         Some(
-            mysql::audit_source(text, prefix.unwrap_or("wp_"), source, permalinks, settings)
-                .map_err(|_| Fault::bad("Cannot normalize this dump with the supplied options."))?,
+            mysql::audit_source(
+                text,
+                prefix.unwrap_or("wp_"),
+                source,
+                permalinks,
+                settings,
+                blog,
+            )
+            .map_err(|_| Fault::bad("Cannot normalize this dump with the supplied options."))?,
         )
     } else {
         None

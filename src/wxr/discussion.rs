@@ -1,7 +1,7 @@
 //! Append later discussion without treating another export as an instruction
 //! to replace existing posts, moderator edits or account associations.
 use super::{
-    Element, Import, MAX_XML, WP, channel, children, document, field, integer, limited_read, meta,
+    Element, Import, MAX_XML, WP, channel, children, document, field, integer, meta, read_dump,
     record_meta, source_name, stamp, value,
 };
 use crate::{
@@ -353,16 +353,22 @@ impl<'a, 'xml> Batch<'a, 'xml> {
     }
 }
 
-const USAGE: &str = "Use import-comments wxr|mysql FILE [--prefix wp_] [--source-url URL] [--dry-run | --apply PLAN_SHA256].";
+const USAGE: &str = "Use import-comments wxr|mysql FILE [--prefix wp_] [--source-url URL | --blog-id N] [--dry-run | --apply PLAN_SHA256].";
 pub fn command(db: &Connection, base: &str, args: &[String]) -> Result<()> {
     let [format, file, flags @ ..] = args else {
         return Err(Fault::bad(USAGE));
     };
     let mut iter = flags.iter().map(String::as_str);
     let (mut prefix, mut source_url, mut approval) = (None, None, None);
+    let mut blog = None;
     let mut dry = false;
     while let Some(flag) = iter.next() {
         match flag {
+            "--blog-id" if format == "mysql" && blog.is_none() => {
+                blog = Some(mysql::blog_id(
+                    iter.next().ok_or_else(|| Fault::bad(USAGE))?,
+                )?)
+            }
             "--prefix" if format == "mysql" && prefix.is_none() => {
                 prefix = Some(iter.next().ok_or_else(|| Fault::bad(USAGE))?)
             }
@@ -379,13 +385,14 @@ pub fn command(db: &Connection, base: &str, args: &[String]) -> Result<()> {
     if !matches!(format.as_str(), "wxr" | "mysql") {
         return Err(Fault::bad(USAGE));
     }
-    let input = limited_read(&paths::ordinary(Path::new(file))?, MAX_XML)?;
+    let input = read_dump(&paths::ordinary(Path::new(file))?, MAX_XML)?;
     let text = std::str::from_utf8(&input).map_err(|_| Fault::bad("Expected UTF-8 input."))?;
     let sql = if format == "mysql" {
         Some(mysql::discussion_input(
             text,
             prefix.unwrap_or("wp_"),
             source_url,
+            blog,
         )?)
     } else {
         None
@@ -445,6 +452,9 @@ pub fn command(db: &Connection, base: &str, args: &[String]) -> Result<()> {
         batch.importer.source,
         zone.name()
     ]));
+    if let Some(blog) = blog {
+        batch.record(json!(["network-blog-v1", blog]));
+    }
     batch.inspect(channel)?;
     batch.append()?;
     let mut report = json!({"action":"append-held-comments","format":format,"source":batch.importer.source,"site":site,

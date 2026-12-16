@@ -253,7 +253,7 @@ pub fn command(db: &Connection, base: &str, root: &Path, params: &[String]) -> R
     if !path.is_file() {
         return Err(Fault::bad("Expected a regular local file."));
     }
-    let data = wxr::limited_read(&path, sql::FILE_LIMIT)?;
+    let data = wxr::read_dump(&path, sql::FILE_LIMIT)?;
     let mut report = plan(
         std::str::from_utf8(&data).map_err(|_| Fault::bad("Expected a UTF-8 dump."))?,
         prefix,

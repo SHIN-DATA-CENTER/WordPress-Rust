@@ -2,6 +2,8 @@
 //! Read-only inputs, explicit transactions, no PHP evaluation or network fetching.
 pub mod audit;
 mod bundle;
+mod compression;
+pub(crate) use compression::read_dump;
 pub mod discussion;
 mod links;
 pub(crate) use links::Links as ImportedLinks;
@@ -856,7 +858,7 @@ pub fn read_file(
     uploads: Option<&Path>,
     dry_run: bool,
 ) -> Result<Report> {
-    let raw = limited_read(input, MAX_XML)?;
+    let raw = read_dump(input, MAX_XML)?;
     let text = std::str::from_utf8(&raw).map_err(|_| Fault::bad("Use a UTF-8 WXR file."))?;
     import(db, base, text, uploads, dry_run)
 }

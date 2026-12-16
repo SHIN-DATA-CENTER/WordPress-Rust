@@ -1,5 +1,6 @@
 //! A bounded reader of *data literals*, not an SQL interpreter. No source text
 //! is ever passed to SQLite or to a shell. See docs/MYSQL-IMPORT.md.
+pub(super) mod network;
 use crate::{
     error::{Fault, Result},
     plugin_inventory::Mysql,
@@ -70,6 +71,7 @@ pub(super) struct Dump {
     pub ignored_statements: usize,
     pub discarded_options: usize,
     pub rows: usize,
+    pub network_blog: Option<u32>,
 }
 impl Dump {
     pub fn rows(&self, name: &str) -> &[Row] {
@@ -126,6 +128,7 @@ const OPTIONS: &[&str] = &[
     "upload_url_path",
 ];
 struct Reader<'a> {
+    network: Option<network::Scope<'a>>,
     source_links: bool,
     bytes: &'a [u8],
     at: usize,
@@ -305,11 +308,20 @@ impl Reader<'_> {
             return Err(self.error());
         }
         let table = self.word()?;
-        let Some((name, schema)) = table
-            .strip_prefix(prefix)
-            .and_then(|n| SCHEMA.iter().find(|(k, _)| *k == n))
-            .copied()
-        else {
+        let definition = if let Some(view) = self.network {
+            view.schema(prefix, &table)
+        } else {
+            if inventory.is_none() && !widgets && network::directory(prefix, &table) {
+                return Err(Fault::bad(
+                    "A network directory was found. Explicitly select a public site with --blog-id.",
+                ));
+            }
+            table
+                .strip_prefix(prefix)
+                .and_then(|n| SCHEMA.iter().find(|(k, _)| *k == n))
+                .copied()
+        };
+        let Some((name, schema)) = definition else {
             dump.ignored_inserts += 1;
             if let Some(info) = inventory {
                 match table.strip_prefix(prefix) {
@@ -352,6 +364,20 @@ impl Reader<'_> {
         loop {
             self.space()?;
             self.expect(b'(')?;
+            dump.rows += 1;
+            if dump.rows > ROW_LIMIT {
+                return Err(Fault::bad("Dump exceeds 200,000 core table rows."));
+            }
+            if let Some(view) = self.network
+                && !view.selected(self, name, &columns)?
+            {
+                self.expect(b')')?;
+                self.space()?;
+                if self.take(b',') {
+                    continue;
+                }
+                break;
+            }
             let mut row = Row::new();
             for (i, &field) in columns.iter().enumerate() {
                 if i != 0 {
@@ -380,6 +406,24 @@ impl Reader<'_> {
                         "options" => key == "option_name",
                         _ => false,
                     },
+                    ("users", Some(key)) if self.network.is_some() => {
+                        matches!(
+                            key,
+                            "id" | "user_login" | "display_name" | "spam" | "deleted"
+                        ) || self.source_links && key == "user_nicename"
+                    }
+                    ("blogs", Some(key)) => matches!(
+                        key,
+                        "blog_id"
+                            | "site_id"
+                            | "domain"
+                            | "path"
+                            | "public"
+                            | "archived"
+                            | "spam"
+                            | "deleted"
+                            | "mature"
+                    ),
                     ("users", Some(key)) => {
                         matches!(key, "id" | "user_login" | "user_email" | "display_name")
                             || self.source_links && key == "user_nicename"
@@ -399,10 +443,6 @@ impl Reader<'_> {
             }
             self.expect(b')')?;
             self.space()?;
-            dump.rows += 1;
-            if dump.rows > ROW_LIMIT {
-                return Err(Fault::bad("Dump exceeds 200,000 core table rows."));
-            }
             let excluded = if widgets {
                 !super::widgets::option(row.text("option_name"))
             } else {
@@ -439,13 +479,13 @@ pub(super) fn read(input: &str, prefix: &str) -> Result<Dump> {
     read_mode(input, prefix, None)
 }
 pub(super) fn read_mode(input: &str, prefix: &str, inventory: Option<&mut Mysql>) -> Result<Dump> {
-    project(input, prefix, inventory, false, false)
+    project(input, prefix, inventory, false, false, None)
 }
 pub(super) fn read_widgets(input: &str, prefix: &str) -> Result<Dump> {
-    project(input, prefix, None, true, false)
+    project(input, prefix, None, true, false, None)
 }
 pub(super) fn read_for_links(input: &str, prefix: &str) -> Result<Dump> {
-    project(input, prefix, None, false, true)
+    project(input, prefix, None, false, true, None)
 }
 fn project(
     input: &str,
@@ -453,6 +493,7 @@ fn project(
     mut inventory: Option<&mut Mysql>,
     widgets: bool,
     source_links: bool,
+    network: Option<network::Scope<'_>>,
 ) -> Result<Dump> {
     if input.len() as u64 > FILE_LIMIT
         || prefix.is_empty()
@@ -467,6 +508,7 @@ fn project(
     }
     let mut reader = Reader {
         source_links,
+        network,
         bytes: input.trim_start_matches('\u{feff}').as_bytes(),
         at: 0,
     };
@@ -488,7 +530,10 @@ fn project(
         }
         reader.space()?;
     }
-    if !widgets && dump.rows("posts").is_empty() {
+    if !widgets
+        && !matches!(network, Some(network::Scope::Users(_)))
+        && dump.rows("posts").is_empty()
+    {
         return Err(Fault::bad(
             "No WordPress posts found for this table prefix.",
         ));

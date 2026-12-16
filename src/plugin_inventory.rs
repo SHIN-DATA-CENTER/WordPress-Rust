@@ -29,7 +29,7 @@ pub fn command(args: &[String]) -> Result<()> {
     if !file.is_file() {
         return Err(Fault::bad("Expected a local regular file."));
     }
-    let bytes = wxr::limited_read(&file, 64 * 1024 * 1024)?;
+    let bytes = wxr::read_dump(&file, 64 * 1024 * 1024)?;
     let input = std::str::from_utf8(&bytes).map_err(|_| Fault::bad("Expected a UTF-8 export."))?;
     let report = match prefix {
         Some(prefix) => mysql::inventory(input, prefix, registry.as_ref())?,

@@ -2,6 +2,8 @@
 
 The native service keeps each site's content, accounts, media and configuration in its own SQLite file. This implements a subset of the [WordPress Network Admin](https://developer.wordpress.org/advanced-administration/multisite/administration/) workflow. It is **not** the PHP database layout, shared-user model, domain mapping, a drop-in WP-CLI, or a multi-tenant security boundary. Sites share one origin: only load trusted browser code and trusted theme packages across the entire network. Use separate origins and separate data directories for mutually untrusted sites.
 
+A standard WordPress network blog can be [imported separately](MYSQL-IMPORT.md#select-one-public-multisite-blog) with referenced bylines only. It does not link network identities or give them sign-in rights.
+
 ## Operator access
 
 Install the primary site first. Keep the data directory private and local; never expose it as a document root. Run network commands without setting `WP_SITE`. No account initially has network access, including the first administrator.

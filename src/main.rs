@@ -12,7 +12,7 @@ use wordpress_rust::{
     web::App,
 };
 
-const HELP: &str = "wordpress-rust [serve|install|site-list|network SUBCOMMAND|cron|check|site-health [--strict]|upgrade-db NEW_BACKUP_FILE|user SUBCOMMAND|plugin SUBCOMMAND|theme SUBCOMMAND|backup TARGET|export FILE|export-bundle NEW_DIR|verify-bundle DIR|import-bundle DIR [--dry-run]|import-mysql FILE [--prefix wp_] [--source-url URL] [--source-permalinks] [--uploads DIR] [--settings] [--dry-run]|import FILE [--dry-run] [--uploads DIR]|help]
+const HELP: &str = "wordpress-rust [serve|install|site-list|network SUBCOMMAND|cron|check|site-health [--strict]|upgrade-db NEW_BACKUP_FILE|user SUBCOMMAND|plugin SUBCOMMAND|theme SUBCOMMAND|backup TARGET|export FILE|export-bundle NEW_DIR|verify-bundle DIR|import-bundle DIR [--dry-run]|import-mysql FILE [--prefix wp_] [--source-url URL | --blog-id N [--apply-blog PLAN_SHA256]] [--source-permalinks] [--uploads DIR] [--settings] [--dry-run]|import FILE [--dry-run] [--uploads DIR]|help]
 Offline: version | package-runtime NEW_DIR | verify-runtime DIR
 Network drill: network restore BACKUP_DIR NEW_CONTAINER [--dry-run | --apply PLAN_SHA256]
 Recovery: verify-backup FILE [--expect SHA256] | restore-backup FILE NEW_DATA_DIR [--dry-run | --apply PLAN_SHA256]
@@ -20,9 +20,9 @@ Themes: theme convert SOURCE [NEW_DIRECTORY] [--starter-patterns] [--starter-ima
 Native plugins: plugin list | plugin install FILE.json | plugin activate ID | plugin deactivate ID | plugin history ID | plugin update ID FILE.json [--dry-run | --apply PLAN_SHA256] | plugin rollback ID [--dry-run | --apply PLAN_SHA256]
 Authors: user imported-authors SOURCE_URL | user reassign-import SOURCE_URL FROM_ID TO_ID [--include-nonpublic] [--dry-run | --apply PLAN_SHA256]
 Inventory: plugin-inventory wxr FILE [--check-blocks MANIFEST.json] | plugin-inventory mysql FILE [--prefix wp_] [--check-blocks MANIFEST.json]
-Compare: audit-import wxr FILE [--uploads DIR] [--public-paths [--old-slugs]] [--strict] | audit-import mysql FILE [--prefix wp_] [--source-url URL] [--source-permalinks] [--settings] [--uploads DIR] [--public-paths [--old-slugs]] [--strict]
-Later replies: import-comments wxr|mysql FILE [--prefix wp_] [--source-url URL] [--dry-run | --apply PLAN_SHA256]
-Old paths: import-redirects wxr|mysql FILE [--prefix wp_] [--source-url URL] [--old-slugs] [--remove] [--dry-run | --apply PLAN_SHA256]
+Compare: audit-import wxr FILE [--uploads DIR] [--public-paths [--old-slugs]] [--strict] | audit-import mysql FILE [--prefix wp_] [--source-url URL | --blog-id N] [--source-permalinks] [--settings] [--uploads DIR] [--public-paths [--old-slugs]] [--strict]
+Later replies: import-comments wxr|mysql FILE [--prefix wp_] [--source-url URL | --blog-id N] [--dry-run | --apply PLAN_SHA256]
+Old paths: import-redirects wxr|mysql FILE [--prefix wp_] [--source-url URL | --blog-id N] [--old-slugs] [--remove] [--dry-run | --apply PLAN_SHA256]
 Privacy: privacy export USER_ID --operator ADMIN_ID NEW_DIRECTORY [--dry-run | --apply PLAN_SHA256]
 Comment identity: privacy anonymize-comments USER_ID --operator ADMIN_ID [--dry-run | --apply PLAN_SHA256]
 Guest comments (private JSON on stdin): privacy export-guest --operator ADMIN_ID NEW_DIRECTORY [--dry-run | --verified --apply PLAN_SHA256]

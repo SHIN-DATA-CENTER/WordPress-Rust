@@ -1,6 +1,7 @@
 //! Offline, single-site WordPress database import from MySQL/MariaDB data dumps.
 //! Accept only inert literal rows; share WordPress object remapping and transaction
 //! semantics with WXR. The source database and its users are never contacted.
+mod blog_review;
 pub(crate) mod history;
 mod source_links;
 mod sql;
@@ -19,11 +20,15 @@ use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fmt::Write as _,
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 #[derive(Debug, Default, Serialize)]
 pub struct Report {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_referenced_users: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blog_plan_sha256: Option<String>,
     pub content: wxr::Report,
     pub core_rows: usize,
     pub ignored_inserts: usize,
@@ -198,12 +203,15 @@ fn to_wxr(
     let comments = groups(dump.rows("comments"), "comment_post_id")?;
     let commentmeta = groups(dump.rows("commentmeta"), "comment_id")?;
     let starred = sticky(opts.get("sticky_posts").copied().unwrap_or(""))?;
-    let upload_root = opts
+    let mut upload_root = opts
         .get("upload_url_path")
         .copied()
         .filter(|s| !s.is_empty() && link(s).is_ok())
         .map(|s| s.trim_end_matches('/').to_owned())
         .unwrap_or_else(|| format!("{source}/wp-content/uploads"));
+    if let Some(blog) = dump.network_blog.filter(|id| *id > 1) {
+        write!(upload_root, "/sites/{blog}").unwrap();
+    }
     for (&id, user) in &authors {
         if user.text("user_login").is_empty() {
             return Err(Fault::bad("Author is missing a login name."));
@@ -679,12 +687,39 @@ fn source_options<'a>(
     }
     Ok((opts, source))
 }
+pub(crate) fn blog_id(raw: &str) -> Result<u32> {
+    raw.parse::<u32>()
+        .ok()
+        .filter(|id| *id > 0 && id.to_string() == raw)
+        .ok_or_else(|| Fault::bad("Use a positive decimal blog ID without leading zeros."))
+}
+fn selected(
+    sql: &str,
+    prefix: &str,
+    source_url: Option<&str>,
+    links: bool,
+    blog: Option<u32>,
+) -> Result<Dump> {
+    if let Some(id) = blog {
+        if source_url.is_some() {
+            return Err(Fault::bad(
+                "Do not override an explicitly selected network site's source URL.",
+            ));
+        }
+        sql::network::select(sql, prefix, id, links)
+    } else if links {
+        sql::read_for_links(sql, prefix)
+    } else {
+        sql::read(sql, prefix)
+    }
+}
 pub(crate) fn discussion_input(
     sql: &str,
     prefix: &str,
     source_url: Option<&str>,
+    blog: Option<u32>,
 ) -> Result<(String, Option<crate::clock::Zone>)> {
-    let dump = sql::read(sql, prefix)?;
+    let dump = selected(sql, prefix, source_url, false, blog)?;
     let (opts, source) = source_options(&dump, source_url)?;
     let posts = keyed(dump.rows("posts"), "id")?;
     for row in dump.rows("comments") {
@@ -702,6 +737,8 @@ pub(crate) fn discussion_input(
 }
 #[derive(Default, Serialize)]
 pub(crate) struct AuditInput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    network_referenced_users: Option<usize>,
     #[serde(skip)]
     dump: Dump,
     check_settings: bool,
@@ -729,17 +766,15 @@ pub(crate) fn audit_source(
     source_url: Option<&str>,
     permalinks: bool,
     check_settings: bool,
+    blog: Option<u32>,
 ) -> Result<AuditInput> {
-    let dump = if permalinks {
-        sql::read_for_links(sql, prefix)?
-    } else {
-        sql::read(sql, prefix)?
-    };
+    let dump = selected(sql, prefix, source_url, permalinks, blog)?;
     let (opts, source) = source_options(&dump, source_url)?;
     let mut report = Report::default();
     let xml = to_wxr(&dump, source, &opts, &mut report, permalinks)?;
     let posts = keyed(dump.rows("posts"), "id")?;
     let mut input = AuditInput {
+        network_referenced_users: blog.map(|_| dump.rows("users").len()),
         zone: source_zone(&opts)?,
         xml,
         check_settings,
@@ -809,20 +844,34 @@ pub(crate) fn redirect_input(
     sql: &str,
     prefix: &str,
     source_url: Option<&str>,
+    blog: Option<u32>,
 ) -> Result<crate::legacy_links::Input> {
-    let dump = sql::read_for_links(sql, prefix)?;
+    let dump = selected(sql, prefix, source_url, true, blog)?;
     let (opts, source) = source_options(&dump, source_url)?;
     let xml = to_wxr(&dump, source, &opts, &mut Report::default(), true)?;
     wxr::redirect_input(&xml)
 }
 pub fn import(db: &Connection, base: &str, sql: &str, options: &Options) -> Result<Report> {
+    import_selected(db, base, sql, options, None, None)
+}
+fn import_selected(
+    db: &Connection,
+    base: &str,
+    sql: &str,
+    options: &Options,
+    blog: Option<u32>,
+    approval: Option<&str>,
+) -> Result<Report> {
     let prefix = options.prefix.unwrap_or("wp_");
-    let dump = if options.source_permalinks {
-        sql::read_for_links(sql, prefix)?
-    } else {
-        sql::read(sql, prefix)?
-    };
+    let dump = selected(
+        sql,
+        prefix,
+        options.source_url,
+        options.source_permalinks,
+        blog,
+    )?;
     let mut report = Report {
+        network_referenced_users: blog.map(|_| dump.rows("users").len()),
         core_rows: dump.rows,
         ignored_inserts: dump.ignored_inserts,
         ignored_control_or_schema_statements: dump.ignored_statements,
@@ -855,6 +904,15 @@ pub fn import(db: &Connection, base: &str, sql: &str, options: &Options) -> Resu
     if options.settings {
         settings(db, source, &opts, &mut report)?;
     }
+    if let Some(id) = blog {
+        let proof = blog_review::plan(db, base, source, sql, id, options, &report)?;
+        if !options.dry_run && approval != Some(proof.as_str()) {
+            return Err(Fault::conflict(
+                "Selected blog or import results changed. Review a new dry run.",
+            ));
+        }
+        report.blog_plan_sha256 = Some(proof);
+    }
     if options.dry_run {
         tx.rollback()?;
     } else {
@@ -867,6 +925,7 @@ pub fn command(db: &Connection, base: &str, args: &[String]) -> Result<()> {
         .split_first()
         .ok_or_else(|| Fault::bad("Expected a local dump filename."))?;
     let mut options = Options::default();
+    let (mut blog, mut approval) = (None, None);
     let mut args = params.iter();
     while let Some(flag) = args.next() {
         let mut value = || {
@@ -878,16 +937,26 @@ pub fn command(db: &Connection, base: &str, args: &[String]) -> Result<()> {
             "--dry-run" => options.dry_run = true,
             "--settings" => options.settings = true,
             "--source-permalinks" => options.source_permalinks = true,
-            "--prefix" => options.prefix = Some(value()?),
+            "--blog-id" if blog.is_none() => blog = Some(blog_id(value()?)?),
+            "--apply-blog" if approval.is_none() => approval = Some(value()?),
+            "--prefix" if options.prefix.is_none() => options.prefix = Some(value()?),
             "--source-url" => options.source_url = Some(value()?),
             "--uploads" => options.uploads = Some(Path::new(value()?)),
             _ => return Err(Fault::bad("Unknown dump import flag.")),
         }
     }
-    let path = PathBuf::from(input);
-    let raw = wxr::limited_read(&path, sql::FILE_LIMIT)?;
+    if approval.is_some() && (blog.is_none() || options.dry_run) {
+        return Err(Fault::bad(
+            "Use --apply-blog only with --blog-id, without --dry-run.",
+        ));
+    }
+    if blog.is_some() && approval.is_none() {
+        options.dry_run = true;
+    }
+    let path = crate::paths::ordinary(Path::new(input))?;
+    let raw = wxr::read_dump(&path, sql::FILE_LIMIT)?;
     let text = std::str::from_utf8(&raw).map_err(|_| Fault::bad("Expected a UTF-8 MySQL dump."))?;
-    let result = import(db, base, text, &options)?;
+    let result = import_selected(db, base, text, &options, blog, approval)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&result).map_err(Fault::internal)?

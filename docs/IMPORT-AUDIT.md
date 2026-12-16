@@ -7,7 +7,7 @@ wordpress-rust audit-import wxr original.xml
 wordpress-rust audit-import mysql original.sql --prefix archive_ --source-permalinks --settings --strict
 ```
 
-Use the same `WP_DATA_DIR`, `WP_SITE` and `WP_ORIGIN` that selected the destination at import. Match the original SQL table prefix, optional `--source-url URL` override, and `--source-permalinks` exactly. With no prefix override the default is `wp_`. Use a trusted local file (UTF-8, ≤64 MiB, ordinary path without symlinks or reparse points). The normalized XML must also fit within 64 MiB. The source URL identifies the import; replacing it with the destination URL does not look up the same records.
+Use the same `WP_DATA_DIR`, `WP_SITE` and `WP_ORIGIN` that selected the destination at import. Match the original SQL table prefix, optional `--source-url URL` override, and `--source-permalinks` exactly. For an [explicitly selected Multisite source](MYSQL-IMPORT.md#select-one-public-multisite-blog) repeat `--blog-id N` with the network base prefix, not `--source-url`. With no prefix override the default is `wp_`. Use a trusted local file (UTF-8, ≤64 MiB, ordinary path without symlinks or reparse points). The normalized XML must also fit within 64 MiB. The source URL identifies the import; replacing it with the destination URL does not look up the same records.
 
 ## Reading the result
 

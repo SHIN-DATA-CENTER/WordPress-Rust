@@ -38,7 +38,10 @@ fn run(site: &Site, args: &[&str], success: bool) -> Value {
         .unwrap();
     let out = String::from_utf8(result.stdout).unwrap();
     let err = String::from_utf8(result.stderr).unwrap();
-    assert!(!out.to_lowercase().contains("canary") && !err.to_lowercase().contains("canary"));
+    assert!(
+        !out.to_lowercase().contains("canary") && !err.to_lowercase().contains("canary"),
+        "unexpected data for {args:?}"
+    );
     assert_eq!(result.status.success(), success, "{args:?}: {out} {err}");
     if out.trim().is_empty() {
         assert!(!success);
@@ -620,4 +623,116 @@ fn sql_assignments_follow_relative_term_order_and_expose_export_side_omissions()
         assert_eq!(orphan["mysql"][name], 1, "{name}: {orphan}");
     }
     assert_eq!(orphan["checks"]["differences"]["unpaired_sql_rows"], 5);
+}
+
+fn gzip(data: &[u8]) -> Vec<u8> {
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write;
+    let mut encoder = GzEncoder::new(vec![], Compression::fast());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+#[test]
+fn compressed_dumps_offline_cli_match_plain_text_and_never_create_an_extracted_file() {
+    let site = Site::new(false);
+    let dir = site.temp.path();
+    let data = sql(12)
+        .replace("canary.example.test", "synthetic.example.test")
+        .replace(
+            "('timezone_string','Asia/Tokyo')",
+            "('timezone_string','Asia/Tokyo'),('permalink_structure','/%postname%/')",
+        );
+    fs::write(dir.join("backup.SQL.GZ"), gzip(data.as_bytes())).unwrap();
+    fs::write(dir.join("copy.sql"), &data).unwrap();
+    // Redirect and discussion plans explicitly include the source origin.
+    // Reserve "canary" in this fixture for private data, not public URLs.
+    let xml = WXR.replace("canary.example.test", "news.example.test");
+    fs::write(dir.join("news.xml.gz"), gzip(xml.as_bytes())).unwrap();
+    fs::write(dir.join("original.xml"), xml.as_bytes()).unwrap();
+    for (format, compressed, plain) in [
+        ("mysql", "backup.SQL.GZ", "copy.sql"),
+        ("wxr", "news.xml.gz", "original.xml"),
+    ] {
+        let run_diagnostic = |command: &str, path: &str, dry: bool| {
+            let mut args = vec![command, format, path];
+            if format == "mysql" {
+                args.extend(["--prefix", "lab_"]);
+            }
+            if dry {
+                args.push("--dry-run");
+            }
+            if command == "audit-import" {
+                args.push("--strict");
+            }
+            run(&site, &args, true)
+        };
+        assert_eq!(
+            run_diagnostic("plugin-inventory", compressed, false),
+            run_diagnostic("plugin-inventory", plain, false)
+        );
+        if format == "mysql" {
+            run(
+                &site,
+                &["import-mysql", compressed, "--prefix", "lab_", "--dry-run"],
+                true,
+            );
+            run(
+                &site,
+                &["import-mysql", compressed, "--prefix", "lab_"],
+                true,
+            );
+        } else {
+            run(&site, &["import", compressed, "--dry-run"], true);
+            run(&site, &["import", compressed], true);
+        }
+        let before = version(&site.db());
+        for cmd in ["audit-import", "import-redirects", "import-comments"] {
+            let witness = run_diagnostic(cmd, plain, cmd != "audit-import");
+            let zip = run_diagnostic(cmd, compressed, cmd != "audit-import");
+            assert_eq!(witness, zip, "{cmd}/{format}");
+        }
+        assert_eq!(before, version(&site.db()));
+    }
+    let sidebar =
+        "INSERT INTO wp_options (option_name,option_value) VALUES ('sidebars_widgets','a:0:{}');";
+    fs::write(dir.join("sidebar.sql.gz"), gzip(sidebar.as_bytes())).unwrap();
+    fs::write(dir.join("sidebar-copy.sql"), sidebar).unwrap();
+    let widget_report = |file: &str| {
+        run(
+            &site,
+            &["import-widgets", file, "--author", "1", "--dry-run"],
+            true,
+        )
+    };
+    assert_eq!(
+        widget_report("sidebar.sql.gz"),
+        widget_report("sidebar-copy.sql")
+    );
+    for path in ["backup.SQL", "news.xml", "sidebar.sql"] {
+        assert!(!dir.join(path).exists())
+    }
+}
+#[test]
+fn failed_gzip_read_precedes_any_import_or_publication() {
+    let site = Site::new(true);
+    let file = site.temp.path().join("copy.sql.gz");
+    let encoded = gzip(sql(8).as_bytes());
+    for data in [
+        &encoded[..encoded.len() - 2],
+        b"not gzip".as_slice(),
+        &[encoded.clone(), encoded.clone()].concat(),
+    ] {
+        fs::write(&file, data).unwrap();
+        run(
+            &site,
+            &["import-mysql", "copy.sql.gz", "--prefix", "lab_"],
+            false,
+        );
+        assert_eq!(
+            site.db()
+                .query_row("SELECT count(*) FROM wp_posts", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
 }
