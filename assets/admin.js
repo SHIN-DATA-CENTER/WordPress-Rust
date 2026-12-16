@@ -1201,6 +1201,7 @@
         <div class="actions">${button('outline-copy',t('Duplicate')) }${button('outline-remove',t('Remove'),'danger')}${button('outline-undo',t('Undo list edit'))}</div>
         <div class="actions">
           <label>${e(t('Block type'))} <select data-outline-type></select></label>${button('outline-transform',t('Switch type'))}
+          ${button('outline-line',t('Edit text'))}
           <label>${e(t('New block text'))} <input data-outline-text type="text" maxlength="2048" autocomplete="off"></label>
           ${button('outline-before',t('Insert before'))}${button('outline-after',t('Insert after'))}
         </div>
@@ -1319,6 +1320,7 @@
         kind.innerHTML=types.map(type=>option(type,title(type),selected)).join('');
         kind.disabled=!types.length;
         const transform=chooser.querySelector('[data-action="outline-transform"]');
+        chooser.querySelector('[data-action="outline-line"]').disabled=outline.readLine(index.selectedIndex)===null;
         const text=chooser.querySelector('[data-outline-text]');
         const refreshType=()=>{
           transform.disabled=!!text.value||!outline.canTransform(index.selectedIndex,kind.value);
@@ -1370,6 +1372,19 @@
         area.value=before;
         area.dispatchEvent(new Event('input',{bubbles:true}));
         showOutline(at);listNotice('Restored the previous list edit in source. Save to keep it.');
+        return;
+      }
+      if(op==='outline-line'&&outline&&chooser&&!chooser.hidden){
+        const at=chooser.querySelector('[data-outline-index]').selectedIndex;
+        const previous=outline.readLine(at);
+        if(previous===null)return show(t('Only a single plain line can be edited here.'),true,editorLang);
+        const value=prompt(t('Edit the selected line as plain text. Save the post to keep the change.'),previous);
+        if(value===null||value===previous)return;
+        const before=area.value;
+        const selected=outline.replaceLine(at,value);
+        undoList={before,after:area.value,at};
+        showOutline(selected);
+        listNotice('Changed {block}. Save to keep the change.',outline.labels[selected]);
         return;
       }
       if(['outline-before','outline-after','outline-transform'].includes(op)&&outline&&chooser&&!chooser.hidden){

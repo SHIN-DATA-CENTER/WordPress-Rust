@@ -490,3 +490,57 @@ test('transforms decline formatted, ambiguous or identified text rather than str
     assert.equal(area.value,raw);assert.equal(area.events.length,0);
   }
 });
+
+test('line edits preserve opaque neighbors, named leaves, wrapper spellings and one layer of entities',()=>{
+  const marker='<!-- wp:vendor/legacy {"id":9007199254740995} /-->';
+  const chars='Rice &amp; tea &#127861; &lt;sim&gt; &quot;A&quot; &#x2713; &amp;lt; &apos;x&apos;';
+  const original='Rice & tea 🍵 <sim> "A" ✓ &lt; \'x\'';
+  const next='外は雨 🌱 <em>escaped</em> &amp; <!-- wp:separator /-->';
+  const encoded='外は雨 🌱 &lt;em&gt;escaped&lt;/em&gt; &amp;amp; &lt;!-- wp:separator /--&gt;';
+  for(const [markup,index] of [
+    [group('<!-- wp:paragraph {"metadata":{"name":"保存名"}} -->\n<p>'+chars+'</p>\n<!-- /wp:paragraph -->'),2],
+    ['<!-- wp:heading {"level":4} -->\n<h4 class="wp-block-heading">'+chars+'</h4>\n<!-- /wp:heading -->',1],
+    ['<!-- wp:heading --><h2>'+chars+'</h2><!-- /wp:heading -->',1],
+    ['<!-- wp:list --><ol><!-- wp:list-item --><li>'+chars+'</li><!-- /wp:list-item --></ol><!-- /wp:list -->',2],
+    ['<!-- wp:code --><pre class="wp-block-code"><code>'+chars+'</code></pre><!-- /wp:code -->',1],
+    ['<!-- wp:preformatted --><pre class="wp-block-preformatted">'+chars+'</pre><!-- /wp:preformatted -->',1],
+    ['<!-- wp:verse --><pre class="wp-block-verse">'+chars+'</pre><!-- /wp:verse -->',1],
+  ]){
+    const area=input(marker+markup+marker);
+    const list=window.wprOutline(area);
+    assert.equal(list.readLine(index),original,markup);
+    assert.equal(list.replaceLine(index,original),index);
+    assert.equal(area.value,marker+markup+marker);
+    assert.equal(area.events.length,0);
+    assert.equal(list.replaceLine(index,next),index);
+    assert.equal(area.value,marker+markup.replace(chars,encoded)+marker);
+    assert.equal(area.events.length,1);
+    assert.equal(window.wprOutline(area).readLine(index),next);
+    assert.throws(()=>list.replaceLine(index,'stale'),/changed/);
+  }
+});
+
+test('line edits decline formatting, unknown references, multiline, bindings and locked parents without changing source',()=>{
+  const raw=body=>'<!-- wp:paragraph --><p>'+body+'</p><!-- /wp:paragraph -->';
+  for(const [markup,index=0] of [
+    [raw('Hi <strong>there</strong>')],[raw('&copy;')],[raw('&amp')],[raw('a\nb')],
+    [raw('&#x110000;')],[raw('&#xD800;')],[raw('&#0;')],[raw('&#10;')],[raw('x'.repeat(2049))],
+    ['<!-- wp:heading {"level":4} --><h2>wrong</h2><!-- /wp:heading -->'],
+    ['<!-- wp:paragraph {"metadata":{"bindings":{}}} --><p>Bound</p><!-- /wp:paragraph -->'],
+    ['<!-- wp:paragraph {"metadata":{"name":"a","name":"b"}} --><p>Copy</p><!-- /wp:paragraph -->'],
+    ['<!-- wp:paragraph {"lock":{"move":true}} --><p>No</p><!-- /wp:paragraph -->'],
+    [group(raw('No'),{templateLock:'contentOnly'}),1],
+    ['<!-- wp:quote --><blockquote>'+article+'</blockquote><!-- /wp:quote -->'],
+    ['<!-- wp:list --><ul><!-- wp:list-item --><li>A'+article+'</li><!-- /wp:list-item --></ul><!-- /wp:list -->',1]
+  ]){
+    const area=input(markup),list=window.wprOutline(area);
+    assert.equal(list.readLine(index),null,markup);
+    assert.throws(()=>list.replaceLine(index,'Not accepted'),/single plain line/);
+    assert.equal(area.value,markup);assert.equal(area.events.length,0);
+  }
+  const area=input(article),list=window.wprOutline(area);
+  for(const invalid of ['', '   ', 'a\nb','\u0000Hi','a\u2028b','a\u2029b','\udfff','x'.repeat(2049),42]){
+    assert.throws(()=>list.replaceLine(0,invalid),/plain text/);
+    assert.equal(area.value,article);assert.equal(area.events.length,0);
+  }
+});

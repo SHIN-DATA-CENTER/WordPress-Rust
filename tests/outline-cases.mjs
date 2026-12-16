@@ -96,7 +96,13 @@ export function structuralCases(){
     ['insert nested paragraph after',marker+'<!-- wp:group --><div>'+para+'</div><!-- /wp:group -->',2,'insertText','<p>Rust &lt;HTML&gt;</p>',['after','paragraph','Rust <HTML>'],'Rust &lt;HTML&gt;'],
     ['insert list item','<!-- wp:list --><ul>'+list+'</ul><!-- /wp:list -->'+marker,1,'insertText','<li>Apple</li>',['before','list-item','Apple'],'<li>Apple</li>'],
     ['switch to heading',marker+para,1,'transform','<h2 class="wp-block-heading">Evening dispatch</h2>',['h2'],'Evening dispatch</h2>'],
-    ['switch to paragraph',marker+title,1,'transform','<p>Headlines</p>',['paragraph'],'<p>Headlines</p>']
+    ['switch to paragraph',marker+title,1,'transform','<p>Headlines</p>',['paragraph'],'<p>Headlines</p>'],
+    ['rewrite paragraph',marker+para,1,'replaceLine','<p>自家製 &amp; new</p>',['自家製 & new'],'自家製 &amp; new'],
+    ['rewrite heading',marker+title,1,'replaceLine','<h2>Winter news</h2>',['Winter news'],'Winter news</h2>'],
+    ['rewrite list item','<!-- wp:list --><ul>'+list+'</ul><!-- /wp:list -->'+marker,1,'replaceLine','<li>紅茶</li>',['紅茶'],'<li>紅茶</li>'],
+    ['rewrite code',marker+'<!-- wp:code --><pre class="wp-block-code"><code>old</code></pre><!-- /wp:code -->',1,'replaceLine','<code>a &lt; b</code>',['a < b'],'a &lt; b'],
+    ['rewrite preformatted',marker+'<!-- wp:preformatted --><pre class="wp-block-preformatted">was</pre><!-- /wp:preformatted -->',1,'replaceLine','>new line</pre>',['new line'],'new line</pre>'],
+    ['rewrite verse',marker+'<!-- wp:verse --><pre class="wp-block-verse">old</pre><!-- /wp:verse -->',1,'replaceLine','>雨音</pre>',['雨音'],'雨音</pre>']
   ]){
     const area={value:source,dispatchEvent(event){assert.equal(event.type,'input');}};
     const outline=window.wprOutline(area);

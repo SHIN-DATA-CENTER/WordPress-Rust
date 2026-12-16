@@ -66,7 +66,7 @@ function publicOutput(group,name,id,body,rest){
   }
 }
 
-test('115 saved shapes and eight list operations: edit → working copy → save → process restart → revision restore',async t=>{
+test('115 saved shapes and fourteen list operations: edit → working copy → save → process restart → revision restore',async t=>{
   const binary=resolve(process.env.WPR_BIN||join(import.meta.dirname,'..','target','debug',
     process.platform==='win32'?'wordpress-rust.exe':'wordpress-rust'));
   const temp=mkdtempDisposableSync(join(tmpdir(),'wpr-outline-'));
@@ -103,7 +103,7 @@ test('115 saved shapes and eight list operations: edit → working copy → save
     assert.deepEqual(new Set(cases.map(row=>row.group)),new Set(Object.keys(publicChecks)));
     assert.deepEqual(new Set(found.map(b=>b.name)),new Set(cases.map(b=>b.name)));
     const edits=structuralCases();
-    assert.equal(edits.length,8);
+    assert.equal(edits.length,14);
     for(const {name,group,source,edited,rendered} of [...cases,...edits]){
       const draft=await api('posts',{status:'draft',title:'Probe '+name,content:source},201);
       const item='posts/'+draft.id;
@@ -158,5 +158,5 @@ test('115 saved shapes and eight list operations: edit → working copy → save
       await guest('/wp-json/wp/v2/'+item,404);
     }
   });
-  t.diagnostic('108 metadata.name edits, 7 explicit source edits and 8 list edits. 115 edited clones tested with 18 sets of public HTML and REST markers, plus 5 structural clones. No PHP or visual browser comparison.');
+  t.diagnostic('108 metadata.name edits, 7 explicit source edits and 14 outline edits. 115 edited clones tested with 18 sets of public HTML and REST markers, plus 11 outline clones. No PHP or visual browser comparison.');
 });

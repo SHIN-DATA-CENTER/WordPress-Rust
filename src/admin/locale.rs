@@ -113,6 +113,17 @@ const JAPANESE: &[(&str, &str, &str)] = &[
     ("editor", "Undo list edit", "一覧での編集を取り消す"),
     ("editor", "Block type", "ブロックの種類"),
     ("editor", "Switch type", "種類を変更"),
+    ("editor", "Edit text", "テキストを編集"),
+    (
+        "editor",
+        "Only a single plain line can be edited here.",
+        "ここで編集できるのは装飾のない1行のテキストだけです。",
+    ),
+    (
+        "editor",
+        "Edit the selected line as plain text. Save the post to keep the change.",
+        "選択した行をプレーンテキストで編集します。変更を残すには投稿を保存してください。",
+    ),
     ("editor", "New block text", "追加するテキスト"),
     ("editor", "Insert before", "前に挿入"),
     ("editor", "Insert after", "後に挿入"),

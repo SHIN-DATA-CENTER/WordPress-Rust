@@ -138,6 +138,35 @@
     }
     return true;
   };
+  // Treat saved text as text, never as a fragment to load into the DOM.
+  // Decode a single layer and decline ambiguous references rather than
+  // turning an unknown entity into literal characters on the next edit.
+  const validLine=value=>typeof value==='string'&&value.length<=2048&&!!value.trim()&&
+    !/[\u0000-\u001f\u007f-\u009f\u2028\u2029\ud800-\udfff]/u.test(value);
+  const encodeLine=text=>{
+    if(!validLine(text))throw listError('Enter one line of plain text, up to 2048 characters.');
+    return text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+  };
+  const entities=new Map([['amp','&'],['lt','<'],['gt','>'],['quot','"'],['apos',"'"],['nbsp','\u00a0']]);
+  const decodeLine=html=>{
+    if(/[<>]/.test(html))return null;
+    let ambiguous=false;
+    const value=html.replace(/&(?:(amp|lt|gt|quot|apos|nbsp|#[0-9]{1,7}|#[xX][a-fA-F0-9]{1,6});|(?=[#a-zA-Z]))/g,(_,key)=>{
+      if(!key){ambiguous=true;return '';}
+      if(entities.has(key))return entities.get(key);
+      const point=Number(key.slice(1).replace(/^[xX]/,'0x'));
+      if(point>0x10ffff||point>=0xd800&&point<=0xdfff||point===0){ambiguous=true;return '';}
+      return String.fromCodePoint(point);
+    });
+    return !ambiguous&&validLine(value)?value:null;
+  };
+  const lineShapes=new Map([
+    ['core/paragraph',['<p>','</p>']],
+    ['core/list-item',['<li>','</li>']],
+    ['core/code',['<pre class="wp-block-code"><code>','</code></pre>']],
+    ['core/verse',['<pre class="wp-block-verse">','</pre>']],
+    ['core/preformatted',['<pre class="wp-block-preformatted">','</pre>']]
+  ]);
   function outline(source) {
     if (source.length > 4 * 1024 * 1024) fail();
     const entries = [], stack = [];
@@ -315,6 +344,52 @@
       if(!match||match[2]!== (heading?'h'+level:'p') || (!heading&&match[3]) || !match[4].trim())return null;
       return {kind:heading?match[2]:'paragraph',before:match[1],html:match[4],after:match[5]};
     }
+    // Replace only the text node in one recognized leaf. The raw delimiters,
+    // optional editor-only label, surrounding whitespace and siblings stay put.
+    function line(index){
+      const item=region(index);
+      if(item.end-item.start>65536||!safeContainer(item.parent))return null;
+      const heading=item.name==='core/heading';
+      if(!heading&&!lineShapes.has(item.name))return null;
+      const {metadata,...attrs}=item.attrs;
+      if(!resizable({...item,attrs})||
+        Object.keys(attrs).some(key=>!heading||key!=='level'))return null;
+      if(metadata!==undefined){
+        if(!metadata||typeof metadata.name!=='string'||Object.keys(metadata).length!==1)return null;
+        try{members(members(item.raw).get('metadata').value);}catch{return null;}
+      }
+      const raw=snapshot.slice(item.start,item.end);
+      const begin=raw.indexOf('-->')+3,end=raw.lastIndexOf('<!--');
+      if(end<=begin)return null;
+      const body=raw.slice(begin,end).trim();
+      let wrappers=lineShapes.get(item.name);
+      if(heading){
+        const level=Object.hasOwn(attrs,'level')?attrs.level:2;
+        if(!Number.isInteger(level)||level<1||level>6)return null;
+        const tag='h'+level;
+        wrappers=[body.startsWith('<'+tag+'>')?'<'+tag+'>':'<'+tag+' class="wp-block-heading">','</'+tag+'>'];
+      }
+      const [open,close]=wrappers;
+      if(!body.startsWith(open)||!body.endsWith(close))return null;
+      const html=body.slice(open.length,-close.length);
+      const value=decodeLine(html);
+      if(value===null)return null;
+      const start=item.start+raw.indexOf(body,begin)+open.length;
+      return {start,end:start+html.length,value};
+    }
+    function replaceLine(index,text){
+      const current=line(index);
+      if(!current)throw listError('Only a single plain line can be edited here.');
+      if(current.value===text)return index;
+      const next=snapshot.slice(0,current.start)+encodeLine(text)+snapshot.slice(current.end);
+      if(new TextEncoder().encode(next).length>4*1024*1024)fail();
+      const rows=outline(next);
+      if(rows.length!==entries.length||rows.some((row,i)=>row.name!==entries[i].name||
+          row.depth!==entries[i].depth||row.raw!==entries[i].raw))fail();
+      area.value=next;
+      area.dispatchEvent(new Event('input',{bubbles:true}));
+      return index;
+    }
     function editText(index,position,type,text){
       const from=region(index),transform=position==='transform';
       if(!textTypes(index).includes(type))throw listError('That block is unavailable in this position.');
@@ -326,9 +401,7 @@
       }else{
         if(position!=='before'&&position!=='after')fail();
         if(entries.length>=4096)fail();
-        if(typeof text!=='string'||!text.trim()||text.length>2048||/[\u0000-\u001f\u007f-\u009f\ud800-\udfff]/u.test(text))
-          throw listError('Enter one line of plain text, up to 2048 characters.');
-        html=text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+        html=encodeLine(text);
         before=after='\n';
       }
       const name=type==='paragraph'||type==='list-item'?type:'heading';
@@ -352,6 +425,8 @@
     }
     return {
       textTypes,
+      readLine:index=>line(index)?.value??null,
+      replaceLine,
       canInsert:index=>entries.length<4096&&textTypes(index).length>0,
       canTransform(index,type){
         const existing=plain(index);

@@ -12,7 +12,7 @@ import { parseDocument } from './pinned-parser.mjs';
 const outline = new Script(readFileSync(new URL('../assets/block-focus.js', import.meta.url), 'utf8'));
 
 const admin = new Script(readFileSync(new URL('../assets/admin.js', import.meta.url), 'utf8'));
-async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', starters = [], savedPatterns=[], selectedPattern, extensionBlocks=[], registeredBlock, patternMode, defaultFormat, postFormat, notes, recoveredNotes, blockedNotes=false, secure=true, accept=true, local, reject=0,catalog,blockTypes=[] } = {}) {
+async function editor({ existing = true, recovery = false, status = 'draft', templates = [], template = '', starters = [], savedPatterns=[], selectedPattern, extensionBlocks=[], registeredBlock, patternMode, defaultFormat, postFormat, notes, recoveredNotes, blockedNotes=false, secure=true, accept=true, local, reject=0,catalog,blockTypes=[],prompt=()=>null } = {}) {
   let timer;
   const blockReads=[];
   const notice = {}, writes = [], previews=[],queries=[],stamp={};
@@ -37,12 +37,12 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     focus(){this.focused=true;}
   };
   const kind={set innerHTML(html){this.markup=html;this.value=/<option value="([^"]+)" selected>/.exec(html)?.[1]??'';}};
-  const transform={},newText={value:''},before={},after={};
+  const line={},transform={},newText={value:''},before={},after={};
   const up={},down={},info={},label={},apply={},hint={},copy={},remove={},undo={};
   const review={},output={};
   const chooser={hidden:true,querySelector:sel=>({
     '[data-outline-review]':review,'[data-outline-output]':output,
-    '[data-outline-type]':kind,'[data-outline-text]':newText,'[data-action="outline-transform"]':transform,
+    '[data-action="outline-line"]':line,'[data-outline-type]':kind,'[data-outline-text]':newText,'[data-action="outline-transform"]':transform,
     '[data-action="outline-before"]':before,'[data-action="outline-after"]':after,
     '[data-outline-name]':label,'[data-action="outline-rename"]':apply,'[data-outline-hint]':hint,
     '[data-action="outline-copy"]':copy,'[data-action="outline-remove"]':remove,'[data-action="outline-undo"]':undo,
@@ -122,7 +122,7 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     window.wprMount=()=>{};
     script.onload();
   }};
-  admin.runInNewContext({document,window,fetch,FormData,File:class {},URLSearchParams,Event,crypto,confirm:message=>{queries.push(message);return accept;},
+  admin.runInNewContext({document,window,fetch,prompt,FormData,File:class {},URLSearchParams,Event,crypto,confirm:message=>{queries.push(message);return accept;},
     location:{origin:'https://local.example.test',search:isPattern?'?post=42&post_type=wp_block':existing ? '?post=42' : ''},history:{replaceState(){}},setInterval:fn=>{timer=fn;return 1;},clearInterval(){}});
   await flush();
   assert.match(panel.html,/data-save aria-keyshortcuts="Control\+S Meta\+S"/);
@@ -135,7 +135,7 @@ async function editor({ existing = true, recovery = false, status = 'draft', tem
     return event.defaultPrevented;
   };
   const act=async action=>{panel.onclick({target:{closest:()=>({dataset:{action}})}});await flush();};
-  return {tick:()=>timer?.(),blockReads,form,edit,key,fields,writes,notice,queries,stamp,save,panel,previews,act,noteFields,chooser,list,up,down,info,label,apply,hint,copy,remove,undo,kind,transform,newText,before,after};
+  return {tick:()=>timer?.(),blockReads,form,edit,key,fields,writes,notice,queries,stamp,save,panel,previews,act,noteFields,chooser,list,up,down,info,label,apply,hint,copy,remove,undo,kind,transform,newText,before,after,line};
 }
 
 
@@ -611,6 +611,28 @@ test('confirmation can cancel removal and a changed source cannot be undone from
   await ui.act('outline-undo');
   assert.equal(ui.fields.content.value,'Later source');
   assert.match(ui.notice.textContent,/Undo is unavailable/);
+  assert.equal(ui.writes.length,0);
+});
+
+test('Edit text replaces only a plain line, allows cancellation and one-step undo, and never submits the helper',async()=>{
+  const calls=[];
+  const responses=[null,'Fish & tea','緑 <tea> & coffee'];
+  const ui=await editor({prompt:(message,initial)=>{calls.push([message,initial]);return responses.shift();}});
+  const src='<!-- wp:paragraph --><p>Fish &amp; tea</p><!-- /wp:paragraph -->';
+  ui.fields.content.value=src;
+  await ui.act('outline');
+  assert.equal(ui.line.disabled,false);
+  await ui.act('outline-line');await ui.act('outline-line');
+  assert.equal(ui.fields.content.value,src);assert.equal(ui.undo.disabled,true);
+  await ui.act('outline-line');
+  assert.equal(calls.length,3);assert.ok(calls.every(([,initial])=>initial==='Fish & tea'));
+  assert.equal(ui.fields.content.value,src.replace('Fish &amp; tea','緑 &lt;tea&gt; &amp; coffee'));
+  assert.equal(ui.writes.length,0);assert.equal(ui.undo.disabled,false);
+  await ui.act('outline-undo');assert.equal(ui.fields.content.value,src);
+  ui.fields.content.value=src.replace('Fish','<em>Fish</em>');
+  await ui.act('outline');
+  assert.equal(ui.line.disabled,true);
+  await ui.act('outline-line');assert.equal(calls.length,3);
   assert.equal(ui.writes.length,0);
 });
 
