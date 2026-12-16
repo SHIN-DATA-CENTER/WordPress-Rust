@@ -8,7 +8,7 @@ use std::{fmt::Write as _, sync::LazyLock};
 const MAX_PAGES: usize = 100;
 static BREAK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-    r"(?:<!--\s*wp:(?:core/)?nextpage\s*-->\s*)?<!--nextpage-->(?:\s*<!--\s*/wp:(?:core/)?nextpage\s*-->)?|<!--\s*wp:(?:core/)?nextpage\s*/-->"
+    r"(?:<!--\s*wp:(?:core/)?nextpage(?:\s+\{[^<>\r\n]*\})?\s*-->\s*)?<!--nextpage-->(?:\s*<!--\s*/wp:(?:core/)?nextpage\s*-->)?|<!--\s*wp:(?:core/)?nextpage(?:\s+\{[^<>\r\n]*\})?\s*/-->"
 ).unwrap()
 });
 static MORE: LazyLock<Regex> = LazyLock::new(|| {
@@ -167,7 +167,8 @@ pub(crate) fn public_body(
             .filter(|n| *n > 0 && route_page.is_none_or(|path| path == *n))
             .ok_or_else(Fault::not_found)?,
     };
-    let chunks = pages(&post.content);
+    let source = crate::blocks::article_source(&post.content);
+    let chunks = pages(&source);
     let raw = chunks
         .get(requested.checked_sub(1).ok_or_else(Fault::not_found)?)
         .ok_or_else(Fault::not_found)?;

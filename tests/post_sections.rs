@@ -8,6 +8,92 @@ async fn create(s: &Site, user: &Client, route: &str, body: Value) -> Value {
 }
 
 #[tokio::test]
+async fn a_renamed_page_break_inside_post_content_does_not_disable_adjacent_dynamic_blocks() {
+    let metadata: Value =
+        serde_json::from_str(include_str!("../wp-includes/blocks/nextpage/block.json")).unwrap();
+    assert_eq!(metadata["parent"], json!(["core/post-content"]));
+    let s = Site::new(true);
+    let a = s.admin().await;
+    let source = r#"<!-- wp:site-title {"isLink":false} /-->
+<!-- wp:post-content {"metadata":{"name":"Article"}} -->
+<!-- wp:paragraph --><p>First reach</p><!-- /wp:paragraph -->
+<!-- wp:nextpage {"metadata":{"name":"Second part"}} -->
+<!--nextpage-->
+<!-- /wp:nextpage -->
+<!-- wp:paragraph --><p>Second reach</p><!-- /wp:paragraph -->
+<!-- /wp:post-content -->
+<!-- wp:search {"label":"Find trails"} /-->"#;
+    let story = create(
+        &s,
+        &a,
+        "posts",
+        json!({"title":"Walking","slug":"walking","status":"publish","content":source}),
+    )
+    .await;
+    let id = story["id"].as_i64().unwrap();
+    let first = s.visit("/walking/").await.expect(200).text();
+    assert!(
+        first.contains("wp-block-site-title")
+            && first.contains("First reach")
+            && first.contains("/walking/2/"),
+        "{first}"
+    );
+    assert!(!first.contains("Second reach") && !first.contains("Find trails"));
+    let second = s.visit("/walking/2/").await.expect(200).text();
+    assert!(
+        second.contains("Second reach") && second.contains("Find trails"),
+        "{second}"
+    );
+    assert!(!second.contains("First reach") && !second.contains("wp-block-site-title"));
+    let full = s
+        .visit(&format!("/wp-json/wp/v2/posts/{id}"))
+        .await
+        .expect(200)
+        .json();
+    let rendered = full["content"]["rendered"].as_str().unwrap();
+    assert!(
+        rendered.contains("First reach")
+            && rendered.contains("Second reach")
+            && rendered.contains("Find trails")
+    );
+    let raw = s
+        .api(&a, "GET", &format!("posts/{id}?context=edit"), Value::Null)
+        .await
+        .expect(200)
+        .json();
+    assert_eq!(raw["content"]["raw"], source);
+    s.visit("/walking/3/").await.expect(404);
+}
+
+#[tokio::test]
+async fn only_an_explicit_body_boundary_can_expose_saved_content_and_not_inside_a_template() {
+    let s = Site::new(true);
+    let a = s.admin().await;
+    let source = r#"<!-- wp:post-content --><!-- wp:paragraph --><p>Ordinary wrapper</p><!-- /wp:paragraph --><!-- /wp:post-content -->
+<!-- wp:post-content {"metadata":{"bindings":{}}} --><!-- wp:more --><!--more--><!-- /wp:more --><p>Bound wrapper</p><!-- /wp:post-content -->
+<!-- wp:query --><!-- wp:post-content --><!-- wp:nextpage /--><p>Template wrapper</p><!-- /wp:post-content --><!-- /wp:query -->
+<!-- wp:post-content --><p>Lead</p><!-- wp:more --><!--more Continue--><!-- /wp:more --><p>Tail</p><!-- /wp:post-content -->"#;
+    let story = create(
+        &s,
+        &a,
+        "posts",
+        json!({"title":"Saved boundaries","status":"publish","content":source}),
+    )
+    .await;
+    let rendered = story["content"]["rendered"].as_str().unwrap();
+    assert!(
+        rendered.contains("Lead") && rendered.contains("Tail"),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("Ordinary wrapper")
+            && !rendered.contains("Bound wrapper")
+            && !rendered.contains("Template wrapper"),
+        "{rendered}"
+    );
+}
+
+#[tokio::test]
 async fn classic_more_and_page_breaks_keep_the_editor_original_and_hide_later_excerpt_text() {
     let s = Site::new(true);
     let a = s.admin().await;

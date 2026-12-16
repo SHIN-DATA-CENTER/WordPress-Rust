@@ -105,6 +105,77 @@ pub(crate) fn tree(markup: &str) -> Result<Vec<Block>> {
     Ok(kids)
 }
 
+/// 7.2 permits Page Break inside Post Content. A serialized article can
+/// therefore carry one outer post-content delimiter *across* page boundaries.
+/// Treat only top-level, unbound, label-only wrappers around explicit break
+/// blocks as transparent; never open a query/template, reference or arbitrary
+/// incomplete tree. The persisted source, IDs and revision hashes are untouched.
+pub(crate) fn article_source(raw: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    if !raw.contains("post-content") || (!raw.contains("nextpage") && !raw.contains("<!--more")) {
+        return Cow::Borrowed(raw);
+    }
+    if tree(raw).is_err() {
+        return Cow::Borrowed(raw);
+    }
+    let mut depth = 0usize;
+    let mut opening = None;
+    let mut boundary = false;
+    let mut start = 0;
+    let mut output = String::new();
+    for cap in BLOCK.captures_iter(raw) {
+        let token = cap.get(0).unwrap();
+        let kind = cap[2].strip_prefix("core/").unwrap_or(&cap[2]);
+        if &cap[1] == "/" {
+            depth -= 1;
+            if depth == 0
+                && let Some((at, end)) = opening.take()
+                && boundary
+            {
+                output.push_str(&raw[start..at]);
+                output.push_str(&raw[end..token.start()]);
+                start = token.end();
+            }
+            continue;
+        }
+        let attrs = cap[3].trim();
+        if depth == 1 && matches!(kind, "nextpage" | "more") {
+            boundary = true;
+        }
+        if attrs.ends_with('/') {
+            continue;
+        }
+        if depth == 0 {
+            boundary = false;
+            if kind == "post-content" && transparent(attrs) {
+                opening = Some((token.start(), token.end()));
+            }
+        }
+        depth += 1;
+    }
+    if start == 0 {
+        return Cow::Borrowed(raw);
+    }
+    output.push_str(&raw[start..]);
+    Cow::Owned(output)
+}
+
+fn transparent(raw: &str) -> bool {
+    if raw.is_empty() {
+        return true;
+    }
+    let Ok(Value::Object(fields)) = serde_json::from_str(raw) else {
+        return false;
+    };
+    fields.iter().all(|(name, attr)| {
+        name == "metadata"
+            && attr.as_object().is_some_and(|meta| {
+                meta.iter()
+                    .all(|(key, value)| key == "name" && value.is_string())
+            })
+    })
+}
+
 const DYNAMIC: &[&str] = &[
     "block",
     "pattern",
@@ -722,7 +793,8 @@ fn raw_content(
         let source = crate::extensions::shortcode::expand(c, p, &p.content, &mut remaining)?;
         return crate::shortcodes::render(c, p, &source);
     }
-    let Ok(nodes) = tree(&p.content) else {
+    let markup = article_source(&p.content);
+    let Ok(nodes) = tree(&markup) else {
         return Ok(posts::render(&p.content));
     };
     let mut render = Renderer::new(c);
